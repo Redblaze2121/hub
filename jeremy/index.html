@@ -922,7 +922,7 @@ const CAM = {
   id: '', stream: null, queue: [], busy: false, sent: 0, failed: 0, err: '',
   status() {
     const left = this.queue.length + (this.busy ? 1 : 0);
-    const t = (this.sent ? this.sent + ' saved' : '') + (left ? (this.sent ? ' · ' : '') + left + ' uploading…' : '') + (this.failed ? ' · ' + this.failed + ' failed: ' + this.err : '');
+    const t = (this.sent ? this.sent + ' saved' : '') + (left ? (this.sent ? ' · ' : '') + left + ' uploading' + (this.part ? ' (piece ' + this.part + ')' : '') + '…' : '') + (this.failed ? ' · ' + this.failed + ' failed: ' + this.err : '');
     if (!this.rec) $('#camst').textContent = t || (this.video ? 'Tap the red circle to start recording' : 'Tap the circle to take a photo');
     const bar = $('#upbar'); bar.textContent = '📷 ' + (t || ''); bar.style.display = t && $('#cam').style.display !== 'flex' && (left || this.failed) ? 'block' : 'none';
   },
@@ -971,6 +971,24 @@ const CAM = {
   },
   files(input, id) { this.id = id; [...input.files].forEach(f => this.add(f)); input.value = ''; },
   add(blob) { this.queue.push({ blob: blob, id: this.id, n: Date.now() }); this.status(); this.pump(); },
+  PIECE: 4 * 1024 * 1024,
+  b64(blob) { return new Promise((r, no) => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1] || ''); fr.onerror = () => no(new Error('could not read the clip')); fr.readAsDataURL(blob); }); },
+  /* a clip goes up in 4 MB pieces (Drive resumable upload on the server); each piece is retried up to 3 times */
+  async pieces(job, mime, name) {
+    const size = job.blob.size, total = Math.ceil(size / this.PIECE), upId = 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    for (let i = 0; i < total; i++) {
+      const b64 = await this.b64(job.blob.slice(i * this.PIECE, Math.min(size, (i + 1) * this.PIECE)));
+      let tries = 0;
+      for (;;) {
+        try {
+          this.part = (i + 1) + '/' + total; this.status();
+          await new Promise((ok, no) => google.script.run.withSuccessHandler(ok).withFailureHandler(no).videoPiece(KEY, job.id, upId, i, total, size, b64, mime, name));
+          break;
+        } catch (e) { if (++tries >= 3 || /too big|Only videos|Bad upload|expired|not on your list/i.test(String(e && e.message))) throw e; await new Promise(r => setTimeout(r, 1500 * tries)); }
+      }
+    }
+    this.part = '';
+  },
   async shrink(blob) {
     const img = await createImageBitmap(blob), max = 2400, k = Math.min(1, max / Math.max(img.width, img.height));
     const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
@@ -984,12 +1002,16 @@ const CAM = {
     const job = this.queue.shift();
     try {
       const isV = (job.blob.type || '').indexOf('video/') === 0, stamp = job.id + ' ' + new Date(job.n).toISOString().slice(0, 19).replace(/[T:]/g, '-');
-      if (isV && job.blob.size > 45e6) throw new Error('clip over 45 MB — keep it under a minute');
-      const b64 = isV ? await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1]); fr.readAsDataURL(job.blob); }) : await this.shrink(job.blob);
+      if (isV && job.blob.size > 80e6) throw new Error('clip over 80 MB — keep it under a minute');
       const ext = isV ? (/mp4|quicktime/.test(job.blob.type) ? '.mp4' : '.webm') : '.jpg';
-      await new Promise((ok, no) => google.script.run.withSuccessHandler(ok).withFailureHandler(no).photoUpload(KEY, job.id, b64, isV ? (job.blob.type.split(';')[0] || 'video/webm') : 'image/jpeg', stamp + ext));
+      const mime = isV ? (job.blob.type.split(';')[0] || 'video/webm') : 'image/jpeg';
+      if (isV && job.blob.size > this.PIECE) await this.pieces(job, mime, stamp + ext);
+      else {
+        const b64 = isV ? await this.b64(job.blob) : await this.shrink(job.blob);
+        await new Promise((ok, no) => google.script.run.withSuccessHandler(ok).withFailureHandler(no).photoUpload(KEY, job.id, b64, mime, stamp + ext));
+      }
       this.sent++;
-    } catch (e) { this.failed++; this.err = String((e && e.message) || e).slice(0, 80); }
+    } catch (e) { this.failed++; this.part = ''; this.err = String((e && e.message) || e).slice(0, 140); }
     this.busy = false; this.status();
     if (this.queue.length) this.pump(); else if ($('#cam').style.display !== 'flex') { toast(this.sent + ' file' + (this.sent === 1 ? '' : 's') + ' saved'); load(); }
   },
