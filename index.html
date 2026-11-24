@@ -57,6 +57,11 @@
   .search input { font: inherit; font-size: 14px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card, #fff); color: inherit; width: 220px; max-width: 48vw; }
   .hit .where { font-size: 12px; color: var(--muted, #777); text-transform: uppercase; letter-spacing: .02em; }
   .hit mark { background: #ffe58a; color: inherit; border-radius: 2px; }
+  .sbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 2px 0; }
+  .sbar .sq { font-weight: 600; }
+  .sbar .pills { margin: 0; }
+  .sbar .pill { padding: 3px 10px; font-size: 13px; }
+  .swho { grid-column: 1 / -1; font-size: 13px; white-space: nowrap; overflow-x: auto; padding: 0 2px 2px; color: var(--muted, #777); }
   .clink { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
   .tl { border-left: 2px solid var(--line); margin-left: 6px; padding-left: 12px; }
   .tl .nline { margin-bottom: 8px; }
@@ -139,6 +144,33 @@
   #upbar { position: fixed; left: 8px; bottom: 94px; z-index: 13; background: var(--ink); color: var(--bg); border-radius: 10px; padding: 8px 12px; font-size: 13px; display: none; }
   .card h2.fold { cursor: pointer; user-select: none; }
   .card h2.fold .arr { color: var(--quiet); font-weight: 400; margin-right: 4px; font-size: 12px; }
+  /* --- v0.31 polish: bigger tap targets, clearer cards --- */
+  .card { border-radius: 14px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+  .card h2 { font-size: 16px; margin-bottom: 10px; }
+  .hero h2 { font-size: 18px; }
+  .title { font-weight: 600; }
+  .item { padding: 11px 0; }
+  .sub { font-size: 13.5px; line-height: 1.45; }
+  .next { font-size: 14px; margin-top: 4px; }
+  .cacts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .ca { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); text-decoration: none; font-size: 14px; font-weight: 600; white-space: nowrap; }
+  .ca .ci { font-size: 15px; line-height: 1; }
+  .ca:hover { border-color: var(--accent); }
+  .ca:active { background: var(--accent-soft); border-color: var(--accent); }
+  .cinfo { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+  .detail .cacts { margin-top: 8px; }
+  button.small { min-height: 38px; padding: 7px 14px; font-size: 14px; border-radius: 10px; font-weight: 500; }
+  button.small:active, .tab:active, .pill:active, .ca:active { transform: scale(.97); }
+  .tab { min-height: 38px; }
+  .pill { min-height: 36px; }
+  .more { min-width: 40px; min-height: 40px; font-size: 22px; border-radius: 10px; }
+  .more:active { background: var(--accent-soft); }
+  .detail { border-radius: 10px; padding: 10px 12px; }
+  .item input[type=checkbox] { width: 24px; height: 24px; }
+  .dn { padding: 11px 4px; }
+  .actions { gap: 8px; margin-top: 10px; }
+  form.edit input, form.edit select, form.edit textarea, .actions input, .actions select, form.row input, form.row select { min-height: 40px; border-radius: 10px; }
+  @media (max-width: 720px) { input, select, textarea { font-size: 16px !important; } }
   @media (max-width: 720px) { .wide { grid-column: auto; } main { grid-template-columns: 1fr; } header h1 { display: none; } header { gap: 6px 8px; padding: 8px 12px; } header .meta { font-size: 12px; } header .spacer { display: none; } .tabs { width: 100%; } }
   .lock { position: fixed; inset: 0; background: var(--bg); z-index: 20; display: flex; align-items: flex-start; justify-content: center; padding: 15vh 16px 0; }
   .lockbox { width: 100%; max-width: 360px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
@@ -177,7 +209,7 @@
   <div id="asstLog"></div>
   <div class="live" id="asstLive"></div>
   <form onsubmit="event.preventDefault();ASST.send(this.q.value);this.reset()"><input name="q" placeholder="e.g. push Brianna to next Friday" autocomplete="off"><button class="small primary">Send</button></form>
-  <form id="asstKey" style="display:none" onsubmit="event.preventDefault();ASST.saveKey(this.k.value);this.reset()"><input name="k" type="password" placeholder="Paste Claude API key (sk-ant-…)" autocomplete="off"><button class="small primary">Save key</button></form>
+  <form id="asstKey" style="display:none" onsubmit="event.preventDefault();ASST.saveKey(this.k.value);this.reset()"><input name="k" type="password" placeholder="Paste a key: Claude (sk-ant-…) or Quo" autocomplete="off"><button class="small primary">Save key</button></form>
 </div>
 <button type="button" class="mic" id="mic" title="Hold to talk to the assistant" oncontextmenu="return false">🎙</button>
 
@@ -328,22 +360,29 @@ function clientFetch() {
     .withFailureHandler(e => { CLIENT.err = e.message; render(); }).clientView(KEY, n);
 }
 const SEARCH = { q: '', data: null, err: '' };
-function openSearch(q) { q = String(q || '').trim(); if (q.length < 2) return; SEARCH.q = q; SEARCH.data = null; SEARCH.err = ''; CLIENT.name = ''; window.scrollTo(0, 0); render();
+function openSearch(q) { q = String(q || '').trim(); if (q.length < 2) return; SEARCH.q = q; SEARCH.data = null; SEARCH.err = ''; ['text', 'email', 'task', 'other'].forEach(g => { SHOW['s-' + g] = false; FOLD['srch-' + g] = false; }); CLIENT.name = ''; window.scrollTo(0, 0); render();
   google.script.run.withSuccessHandler(d => { if (SEARCH.q === q) { SEARCH.data = d; render(); } }).withFailureHandler(e => { SEARCH.err = e.message; render(); }).searchAll(KEY, q); }
 function closeSearch() { SEARCH.q = ''; SEARCH.data = null; render(); }
 function hl(text) { let h = esc(text); const terms = (/^"(.+)"$/.exec(SEARCH.q) ? [RegExp.$1] : SEARCH.q.split(/\s+/)).filter(Boolean);
   terms.forEach(t => { try { h = h.replace(new RegExp('(' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig'), '<mark>$1</mark>'); } catch (e) {} }); return h; }
 function searchHtml() {
-  const back = `<button type="button" class="small" onclick="closeSearch()">← Back</button> `;
-  const d = SEARCH.data;
-  if (SEARCH.err) return card(back + 'Search: ' + esc(SEARCH.q), null, `<div class="err">${esc(SEARCH.err)}</div>`, 'wide hero');
-  if (!d) return card(back + 'Search: ' + esc(SEARCH.q), null, '<div class="sub">Looking through texts, emails, notes…</div>', 'wide hero');
-  const who = d.clients.length ? `<div class="sub" style="margin-top:6px">Mentioned: ${d.clients.map(c => clientLink(c.name) + ` <span class="sub">${c.n}</span>`).join(' · ')}</div>` : '';
-  const items = d.hits.map(h => `<div class="item hit"><div class="body"><div class="where">${esc(h.where)}${h.open ? ' · open' : ''}${h.id ? ' · ' + esc(h.id) : ''}</div>
+  const back = `<button type="button" class="small" onclick="closeSearch()">← Back</button>`;
+  const d = SEARCH.data, bar = inner => `<div class="sbar">${back}<span class="sq">${esc(SEARCH.q)}</span>${inner}</div>`;
+  if (SEARCH.err) return bar('') + card('Search', null, `<div class="err">${esc(SEARCH.err)}</div>`, 'wide');
+  if (!d) return bar('<span class="sub">Looking through texts, emails, notes…</span>');
+  const G = [['text', 'Texts'], ['email', 'Emails'], ['task', 'Tasks'], ['other', 'Everything else']];
+  const gOf = h => h.g || (/^Text (in|out)$/.test(h.where) ? 'text' : /^Email (in|out)$/.test(h.where) ? 'email' : h.where === 'Task' ? 'task' : 'other');
+  const by = {}; (d.hits || []).forEach(h => { const g = gOf(h); (by[g] = by[g] || []).push(h); });
+  const cnt = g => d.groups && d.groups[g] != null ? d.groups[g] : (by[g] || []).length;
+  const hit = h => `<div class="item hit"><div class="body"><div class="where">${esc(h.where)}${h.open ? ' · open' : ''}${h.id ? ' · ' + esc(h.id) : ''}</div>
       <div class="title">${h.client ? clientLink(h.client) + ' — ' : ''}${hl(h.text)}</div>
-      <div class="sub">${esc(h.when)}${h.sub ? ' · ' + hl(h.sub) : ''}${h.link ? ` · <a href="${esc(h.link)}" target="_blank">open ↗</a>` : ''}</div></div></div>`).join('');
-  return card(back + 'Search: ' + esc(SEARCH.q), d.total, `<div class="sub">${d.total} hit${d.total === 1 ? '' : 's'}${d.total > d.hits.length ? ', newest ' + d.hits.length + ' shown — add a word to narrow it' : ''}. Put a phrase in quotes to match it exactly.</div>` + who, 'wide hero') +
-    card('Results', null, items || empty('Nothing matched. Try fewer words, or a last name only.'), 'wide');
+      <div class="sub">${esc(h.when)}${h.sub ? ' · ' + hl(h.sub) : ''}${h.link ? ` · <a href="${esc(h.link)}" target="_blank">open ↗</a>` : ''}</div></div></div>`;
+  const jump = G.filter(g => cnt(g[0])).map(g => `<button type="button" class="pill" onclick="FOLD['srch-${g[0]}']=false;render();const e=document.getElementById('s-${g[0]}');if(e)e.scrollIntoView({behavior:'smooth',block:'start'})">${g[1]} <span class="count">${cnt(g[0])}</span></button>`).join('');
+  const who = (d.clients || []).length ? `<div class="swho">Clients: ${d.clients.slice(0, 8).map(c => clientLink(c.name) + ` <span class="sub">${c.n}</span>`).join(' · ')}</div>` : '';
+  if (!d.total) return bar('<span class="sub">0 hits</span>') + card('Nothing matched', null, empty('Try fewer words, or a last name only. Put a phrase in quotes to match it exactly.'), 'wide');
+  return bar(`<span class="sub">${d.total} hit${d.total === 1 ? '' : 's'}</span><span class="pills">${jump}</span>`) + who +
+    G.filter(g => cnt(g[0])).map(g => { const list = by[g[0]] || [];
+      return card(`<span id="s-${g[0]}"></span>${g[1]}`, cnt(g[0]), (cnt(g[0]) > list.length ? `<div class="sub">Newest ${list.length} shown. Add a word to narrow it.</div>` : '') + listBlock('s-' + g[0], list, hit, '', 6), 'wide', 'srch-' + g[0]); }).join('');
 }
 function clientHtml() {
   const back = `<button type="button" class="small" onclick="setTab(TAB)">← Back</button> `;
@@ -352,8 +391,10 @@ function clientHtml() {
   if (!d) return card(back + esc(CLIENT.name), null, '<div class="sub">Pulling everything on this client…</div>', 'wide hero');
   ['phones', 'emails', 'leads', 'followups', 'tasks', 'visits', 'timeline'].forEach(k => { d[k] = d[k] || []; });
   const b = DATA.business || {}, openT = new Set(d.tasks.filter(t => t.open).map(t => t.id));
-  const ph = d.phones.map(p => { const t = p.replace(/[^\d]/g, ''); return `${esc(p)} · <a href="tel:+1${t}">call</a> · <a href="sms:+1${t}">text</a>`; }).join('<br>');
-  const head = ((ph ? ph + '<br>' : '') + d.emails.map(e => `<a href="mailto:${esc(e)}">${esc(e)}</a>`).join('<br>') + (d.address ? `<br>${esc(d.address)} ${mapLink(d.address)}` : '') || '<span class="sub">No phone or email on file.</span>') +
+  const info = [d.address ? '📍 ' + esc(d.address) : ''].concat(d.phones.map(p => '📞 ' + esc(p)), d.emails.map(e => '✉️ ' + esc(e))).filter(String);
+  const head = (info.length ? `<div class="cinfo">${info.join('<br>')}</div>` + contactRow({ phone: d.phones[0], email: d.emails[0], address: d.address }) +
+      d.phones.slice(1).map(p => `<div class="sub" style="margin-top:6px">${esc(p)}</div>` + contactRow({ phone: p })).join('')
+    : '<span class="sub">No phone or email on file.</span>') +
     (d.notes ? `<div class="sub" style="margin-top:6px">📝 ${esc(d.notes)}</div>` : '');
   const openLeads = d.leads.filter(l => l.open), openFu = d.followups.filter(f => f.open);
   const tasks = (b.all || []).filter(t => openT.has(t.id)), visits = d.visits.filter(v => v.status === 'Scheduled');
@@ -588,9 +629,10 @@ function fuItem(f, tag) {
   tag = tag || (isWin(f) ? 'Last try' : '');
   return `<div class="item"><div class="body tap" onclick="tog(event,'${key}')">
     <div class="title">${tag ? badge(tag) + ' ' : ''}${clientLink(f.client)} <span class="sub">— ${esc(/win-back/i.test(f.type) ? 'lost lead, one spring check-in' : /re-engage/i.test(f.type) ? 'stale client, one check-in' : f.type)}</span></div>
-    <div class="sub">${f.state === 'Last try sent' ? `Waiting for a reply · auto-archives ${nice(f.due)}` : f.state === 'Replied' ? '<span class="late">They answered — next step?</span>' : `<span class="${f.overdue ? 'late' : ''}">${nice(f.due)}</span>`} · ${esc(f.owner || 'Unassigned')}${f.phone ? ` · <a href="tel:${esc(f.phone)}">call</a> · <a href="sms:${esc(f.phone)}">text</a>` : ''}${f.email ? ` · <a href="mailto:${esc(f.email)}">email</a>` : ''}</div>
+    <div class="sub">${f.state === 'Last try sent' ? `Waiting for a reply · auto-archives ${nice(f.due)}` : f.state === 'Replied' ? '<span class="late">They answered — next step?</span>' : `<span class="${f.overdue ? 'late' : ''}">${nice(f.due)}</span>`} · ${esc(f.owner || 'Unassigned')}</div>
     ${f.context ? `<div class="next">${esc(f.context)}</div>` : ''}
     ${f.recent ? `<div class="notes">Recent: ${esc(f.recent)}</div>` : ''}
+    ${contactRow({ phone: f.phone, email: f.email })}
     <div class="actions" id="${key}">
       ${notesHtml(f.notes)}${histBtn(f.id)}
       ${isWin(f) ? `<div class="decide"><span class="sub">Done with them?</span><button type="button" class="small primary" onclick="if(this.dataset.ok){call('followupEdit',['${id}',{archive:true}],'Archived — no more follow-ups')}else{this.dataset.ok=1;this.textContent='Sure? Archive'}">Archive</button></div>` : ''}
@@ -616,8 +658,9 @@ function leadItem(l, tag) {
   const stages = STAGES.indexOf(l.stage) < 0 ? STAGES.concat([l.stage]) : STAGES;
   return `<div class="item"><div class="body tap" onclick="tog(event,'${key}')">
     <div class="title">${tag ? badge(tag) + ' ' : ''}${clientLink(l.client)} <span class="sub">— ${esc(l.job)}</span></div>
-    <div class="sub">${l.next ? `<span class="${l.overdue ? 'late' : ''}">${nice(l.next)}</span> · ` : 'No date · '}${esc(l.stage)} · ${esc(l.owner || 'Unassigned')}${l.phone ? ` · <a href="tel:${esc(l.phone)}">call</a> · <a href="sms:${esc(l.phone)}">text</a>` : ''}${l.email ? ` · <a href="mailto:${esc(l.email)}">email</a>` : ''}</div>
+    <div class="sub">${l.next ? `<span class="${l.overdue ? 'late' : ''}">${nice(l.next)}</span> · ` : 'No date · '}${esc(l.stage)} · ${esc(l.owner || 'Unassigned')}</div>
     ${l.action ? `<div class="next">→ ${esc(l.action)}</div>` : ''}
+    ${contactRow({ phone: l.phone, email: l.email })}
     <div class="actions" id="${key}">
       ${notesHtml(l.notes)}${histBtn(l.id)}
       <form class="edit" onsubmit="event.preventDefault();saveForm(this,'leadEdit','${id}',undefined,/lost/i.test(this.stage.value)&&this.stage.value!==this.stage.dataset.was&&!this.archive.checked?'Saved — spring win-back added for Feb 1':'')">
@@ -653,9 +696,10 @@ function inboxItem(x, tag) {
   const who = x.name ? `${clientLink(x.name)} <span class="sub">${esc(x.from)}</span>` : esc(x.from);
   return `<div class="item"><div class="body tap" onclick="tog(event,'${key}')">
     <div class="title">${tag ? badge(tag) + ' ' : ''}${KIND_ICON[x.kind] || '•'} ${who}</div>
-    <div class="sub"><span class="${x.ageH >= 24 ? 'late' : ''}">${esc(x.when)}</span> · ${esc(x.kind)}${x.line ? ' · ' + esc(x.line) : ''} · ${esc(x.owner || 'Unassigned')}${x.match ? ' · ' + esc(x.match) : ''}${x.phone ? ` · <a href="tel:${esc(x.phone)}">call</a> · <a href="sms:${esc(x.phone)}">text</a>` : ''}${x.link ? ` · <a href="${esc(x.link)}" target="_blank">open</a>` : ''}</div>
+    <div class="sub"><span class="${x.ageH >= 24 ? 'late' : ''}">${esc(x.when)}</span> · ${esc(x.kind)}${x.line ? ' · ' + esc(x.line) : ''} · ${esc(x.owner || 'Unassigned')}${x.match ? ' · ' + esc(x.match) : ''}</div>
     ${x.summary ? `<div class="next">${esc(x.summary)}</div>` : ''}
     ${x.replied ? `<span class="why">↩ ${esc(x.replyNote || 'Replied')} — pick the next step</span>` : ''}
+    ${contactRow({ phone: x.phone, link: x.link })}
     <div class="actions" id="${key}">
       <form class="edit" onsubmit="event.preventDefault();call('inboxAction',['${id}','handled',{note:this.note.value}],'Marked handled')">
         <label class="full">Note (optional)<input name="note" placeholder="${x.replied ? 'What was decided' : 'What you did'}"></label>
@@ -678,15 +722,26 @@ function inboxItem(x, tag) {
     <button class="small" onclick="document.getElementById('${key}').classList.toggle('open')">Do</button></div>`;
 }
 
-function mapLink(addr) { return addr ? `<a href="${'https:\/\/maps.google.com/?q=' + encodeURIComponent(addr)}" target="_blank">map</a>` : ''; }
+/* Contact buttons: big enough to hit with a thumb. */
+function telN(p) { const d = String(p || '').replace(/[^\d]/g, ''); return d.length === 10 ? '+1' + d : d ? '+' + d : ''; }
+function mapUrl(addr) { return 'https:\/\/maps.google.com/?q=' + encodeURIComponent(addr); }
+function ca(href, label, ico, blank) { return `<a class="ca" href="${href}"${blank ? ' target="_blank" rel="noopener"' : ''}><span class="ci" aria-hidden="true">${ico}</span>${label}</a>`; }
+function contactRow(o) {
+  const n = telN(o.phone);
+  const h = (n ? ca('tel:' + n, 'Call', '📞') + ca('sms:' + n, 'Text', '💬') : '') + (o.email ? ca('mailto:' + esc(o.email), 'Email', '✉️') : '') +
+    (o.address ? ca(mapUrl(o.address), 'Map', '🗺️', 1) : '') + (o.link ? ca(esc(o.link), 'Open', '↗', 1) : '');
+  return h ? `<div class="cacts">${h}</div>` : '';
+}
+function mapLink(addr) { return addr ? ca(mapUrl(addr), 'Map', '🗺️', 1) : ''; }
 function visitItem(v, tag) {
   const id = esc(v.id), key = 'v-' + id + (tag ? '-' + tag : '');
   return `<div class="item"><div class="body tap" onclick="tog(event,'${key}')">
     <div class="title">${tag ? badge(tag) + ' ' : ''}📍 ${clientLink(v.client)}</div>
-    <div class="sub"><span class="${v.today || (v.past && v.status === 'Scheduled') ? 'late' : ''}">${v.today ? 'Today' : nice(v.date)}${v.past && v.status === 'Scheduled' ? ' — tap Done if it happened' : ''}${v.time ? ' ' + esc(v.time) : ''}</span> · ${esc(v.owner)}${v.photos ? ' · 📷' : ''}${v.status !== 'Scheduled' ? ' · ' + esc(v.status) : ''}${v.address ? ' · ' + mapLink(v.address) : ''}${v.phone ? ` · <a href="tel:${esc(v.phone)}">call</a>` : ''}</div>
+    <div class="sub"><span class="${v.today || (v.past && v.status === 'Scheduled') ? 'late' : ''}">${v.today ? 'Today' : nice(v.date)}${v.past && v.status === 'Scheduled' ? ' — tap Done if it happened' : ''}${v.time ? ' ' + esc(v.time) : ''}</span> · ${esc(v.owner)}${v.photos ? ' · 📷' : ''}${v.status !== 'Scheduled' ? ' · ' + esc(v.status) : ''}</div>
     ${v.purpose ? `<div class="next">${esc(v.purpose)}</div>` : ''}
+    ${contactRow({ address: v.address, phone: v.phone })}
     <div class="actions" id="${key}">
-      <div class="detail"><div class="dlabel">Where</div>${esc(v.address || '—')} ${mapLink(v.address)}<br><span class="sub">Booked by ${esc(v.by)}</span></div>
+      <div class="detail"><div class="dlabel">Where</div>${esc(v.address || '—')}<br><span class="sub">Booked by ${esc(v.by)}</span></div>
       ${photoBar(id, v.photos)}
       ${notesHtml(v.notes)}${histBtn(v.id)}
       <div class="decide"><button type="button" class="small primary" onclick="call('visitEdit',['${id}',{status:'Done'}],'Done — quote step added')">Done</button><button type="button" class="small" onclick="call('visitEdit',['${id}',{status:'Canceled'}],'Canceled')">Cancel visit</button></div>
@@ -880,7 +935,7 @@ function moneyHtml(b) {
     const what = c.inv.map(i => (i.num ? '#' + i.num + ' ' : '') + money(i.bal) + (i.age > 0 ? ' · ' + i.age + 'd late' : i.due ? ' · due ' + nice(i.due) : '')).join('; ');
     const t = 'Chase payment: ' + c.client + ' ' + money(c.bal) + ' (' + c.inv.map(i => i.num ? '#' + i.num : '').filter(String).join(', ') + ')';
     return `<div class="item"><div class="body"><div class="title">${clientLink(c.client)} <span class="${c.age > 30 ? 'late' : ''}">${money(c.bal)}</span></div>
-      <div class="sub">${esc(what)}${ph ? ` · <a href="tel:${esc(ph)}">call</a> · <a href="sms:${esc(ph)}">text</a>` : ''}${em ? ` · <a href="mailto:${esc(em)}">email</a>` : ''}</div></div>
+      <div class="sub">${esc(what)}</div>${contactRow({ phone: ph, email: em })}</div>
       <div class="col"><button type="button" class="small" data-t="${esc(t)}" onclick="call('addTask',['business',this.dataset.t,'${DATA.today}','Alex','Clients & Jobs','Payment reminder — check Yardbook, then text or call.'],'Chase task added for Alex')">Chase</button>
       <button type="button" class="small primary" data-c="${esc(c.client)}" data-w="${esc(what)}" onclick="if(this.dataset.ok){call('collectedMark',[this.dataset.c,this.dataset.w,'Marked paid'],'Marked collected — Alex will enter it in Yardbook')}else{this.dataset.ok=1;this.textContent='Sure? Collected'}">Collected</button></div></div>`; };
   const lc = byClient(late), nc = byClient(notYet);
@@ -1038,7 +1093,7 @@ function reviewHtml(b) {
     const sug = (/Suggest:\s*([^|]+)/.exec(x.notes || '') || [])[1] || '';
     return `<div class="dn ${on ? 'on' : ''}" onclick="RV.open=RV.open==='${id}'?'':'${id}';render()"><span class="nm">${esc(x.name)}${sug ? `<span class="sub" style="display:block;font-weight:400">${esc(sug.trim())}</span>` : ''}</span><span class="dd">${x.last ? 'last ' + esc(x.last) : 'never booked'} · ${esc(x.paid)}</span></div>` +
       (on ? `<div class="dnx"><div class="xbar"><span class="sub">${esc(x.visits)} visits · ${esc(x.paid)} paid</span><button type="button" class="small" onclick="RV.open='';render()">▲ Hide</button></div>
-        <div class="detail">${esc(x.address)} ${mapLink(x.address)}<br>${x.phone ? `<a href="tel:${esc(x.phone)}">call</a> · <a href="sms:${esc(x.phone)}">text</a> · ` : ''}${x.email ? `<a href="mailto:${esc(x.email)}">${esc(x.email)}</a>` : ''}${x.notes ? x.notes.split(' | ').map(n => `<div class="notes">${esc(n)}</div>`).join('') : ''}</div>
+        <div class="detail">${esc(x.address)}${x.email ? ' · ' + esc(x.email) : ''}${contactRow({ phone: x.phone, email: x.email, address: x.address })}${x.notes ? x.notes.split(' | ').map(n => `<div class="notes">${esc(n)}</div>`).join('') : ''}</div>
         <form class="edit" id="rvf" onsubmit="event.preventDefault()">
           <label>Who reaches out<select name="o">${optsV(OWNER_PAIRS(), ME())}</select></label>
           <label>Note (optional)<input name="n" placeholder="Why / what to say"></label>
@@ -1182,7 +1237,7 @@ const ASST = {
   toggleSpeak() { this.speak = !this.speak; try { localStorage.setItem('hubSpeak', this.speak ? '1' : '0'); } catch (e) {} $('#spk').textContent = this.speak ? '🔊 on' : '🔈 off'; },
   keyForm() { this.open(); const f = $('#asstKey'); f.style.display = f.style.display === 'none' ? 'flex' : 'none'; },
   saveKey(k) {
-    google.script.run.withSuccessHandler(r => { $('#asstKey').style.display = 'none'; this.add('', r.ready ? 'Key saved. The assistant is on.' : 'Key removed. The assistant is off.'); })
+    google.script.run.withSuccessHandler(r => { $('#asstKey').style.display = 'none'; this.add('', r.msg || (r.ready ? 'Key saved. The assistant is on.' : 'Key removed. The assistant is off.')); })
       .withFailureHandler(e => this.add('err', e.message)).setClaudeKey(KEY, k);
   },
   say(t) { if (!this.speak || !window.speechSynthesis) return; try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)); } catch (e) {} },
