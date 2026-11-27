@@ -1,0 +1,6 @@
+// Per-environment values. These two are the ONLY settings that differ between deployments;
+// fill them from the deployment (see README.md, "Fill config.js"). Neither is a secret.
+//   API_URL          the Apps Script web app URL ending in /exec
+//   OAUTH_CLIENT_ID  the Google OAuth Web client ID (same value as the script's OAUTH_CLIENT_ID property)
+// Leave API_URL empty to run against the built-in mock (mock/mock-api.js) with no backend.
+window.WWH = { API_URL: 'https://script.google.com/macros/s/AKfycbwv7FOu2-aWy8w8Vdn0NnTJfG5ySSg5ElzhZsPoMxzUbzA-xhCO28rTPp9gmPIfw7W_/exec', OAUTH_CLIENT_ID: '' };

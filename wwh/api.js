@@ -1,0 +1,134 @@
+/* api.js — one door to the Apps Script API (spec 2). Plain text/plain POST, no credentials, so no
+ * CORS preflight. Body {fn, args, idToken, opId}; reply {ok, data|error, opId}. call() never throws.
+ * Errors always come back to callers as error = {code, message}: branch on code (stable server codes, plus
+ * the local ones network / signin_required / bad_response); message is for people. */
+(function () {
+  'use strict';
+  // Retried on network failure with the same opId. uploadPhoto is safe to repeat (server dedupes on event_id).
+  const MUTATING = { postEvents: 1, uploadPhoto: 1, approveInvoice: 1, runBilling: 1, runP4P: 1 };
+  const REFRESH_CODES = { unauthorized_token: 1, unauthorized_missing: 1 };
+  const NET_RETRY_MS = [1000, 3000, 8000];
+  const TOKEN_KEY = 'wwh.idToken';
+  const isMock = !window.WWH || !window.WWH.API_URL;
+  let token = '', exp = 0, waiters = [], gisReady = null;
+
+  function uuid() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+    return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+  }
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  // Server replies carry {code, message}. Fallback for an older backend that sent "code: message" text.
+  function legacyCode(code, msg) {
+    if (code === 'unauthorized') return /missing|malformed/.test(msg) ? 'unauthorized_missing'
+      : /no Employees row/.test(msg) ? 'unknown_employee' : /employee inactive/.test(msg) ? 'inactive_employee' : 'unauthorized_token';
+    return code;
+  }
+  function normErr(e) {
+    if (e && typeof e === 'object') return { code: String(e.code || 'unknown_error'), message: String(e.message || e.code || 'unknown error') };
+    const s = String(e || 'unknown_error'), m = /^([a-z][A-Za-z_]*): ?([\s\S]*)$/.exec(s);
+    if (m) return { code: legacyCode(m[1], m[2]), message: m[2] || m[1] };
+    return { code: /^[a-z][A-Za-z_]*$/.test(s) ? s : 'unknown_error', message: s };
+  }
+  const fail = (code, message, extra) => Object.assign({ ok: false, error: { code, message } }, extra || {});
+  /** Human text for an error object (or a legacy string). */
+  const errText = e => (e && typeof e === 'object' ? e.message || e.code : String(e || ''));
+  const emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
+
+  function claims(jwt) {
+    try { return JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); } catch (e) { return {}; }
+  }
+
+  function setToken(t) {
+    token = t || ''; exp = token ? (isMock ? Date.now() + 3600e3 : (claims(token).exp || 0) * 1000) : 0;
+    try { token ? localStorage.setItem(TOKEN_KEY, token) : localStorage.removeItem(TOKEN_KEY); } catch (e) { /* private mode */ }
+    if (token) { const w = waiters; waiters = []; w.forEach(f => f.ok(token)); emit('wwh:token', { email: claims(token).email || '' }); }
+  }
+  try { const saved = localStorage.getItem(TOKEN_KEY); if (saved) setToken(saved); } catch (e) { /* ignore */ }
+
+  const hasValidToken = () => !!token && exp - 60e3 > Date.now();
+
+  function loadGis() {
+    if (gisReady) return gisReady;
+    gisReady = new Promise((ok, fail) => {
+      const s = document.createElement('script');
+      s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+      s.onload = () => {
+        google.accounts.id.initialize({ client_id: window.WWH.OAUTH_CLIENT_ID, callback: r => setToken(r.credential),
+          auto_select: true, itp_support: true, use_fedcm_for_prompt: true });
+        ok();
+      };
+      s.onerror = () => { gisReady = null; fail(new Error('Google sign-in did not load (offline?)')); };
+      document.head.appendChild(s);
+    });
+    return gisReady;
+  }
+
+  /** Draws the Google button into el (or a mock note). */
+  async function renderButton(el) {
+    if (isMock) return;
+    await loadGis();
+    google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', text: 'signin_with', width: 260 });
+  }
+
+  // Expired or missing token: ask GIS (One Tap) and wait; the app also shows a sign-in banner.
+  function getToken() {
+    if (hasValidToken()) return Promise.resolve(token);
+    if (isMock) { setToken('mock'); return Promise.resolve(token); }
+    if (!navigator.onLine) return Promise.reject(new Error('network: offline'));
+    emit('wwh:needsignin', {});
+    return new Promise((ok, fail) => {
+      const w = { ok, fail }; waiters.push(w);
+      setTimeout(() => { if (waiters.indexOf(w) >= 0) { waiters = waiters.filter(x => x !== w); fail(new Error('signin_required')); } }, 45000);
+      if (navigator.onLine) loadGis().then(() => google.accounts.id.prompt()).catch(() => {});
+    });
+  }
+
+  async function post(body) {
+    if (isMock) return window.WWHMock.handle(JSON.parse(JSON.stringify(body)));
+    const r = await fetch(window.WWH.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body), redirect: 'follow', credentials: 'omit', cache: 'no-store' });
+    if (r.status === 429 || r.status >= 500) throw new Error('HTTP ' + r.status);
+    const text = await r.text();
+    try { return JSON.parse(text); } catch (e) { return fail('bad_response', 'HTTP ' + r.status + ' was not JSON', { opId: body.opId }); }
+  }
+
+  /** call(fn, args) -> {ok, data} | {ok:false, error:{code, message}, network?, auth?}. Mutating calls retry with the same opId. */
+  async function call(fn, args, opts) {
+    const opId = (opts && opts.opId) || uuid();
+    let tries = 0, refreshed = false;
+    for (;;) {
+      let idToken = '';
+      if (fn !== 'ping') {
+        try { idToken = await getToken(); } catch (e) {
+          const net = /^network/.test(e.message);
+          return fail(net ? 'network' : 'signin_required', e.message, { opId, auth: true, network: net });
+        }
+      }
+      let res;
+      try { res = await post({ fn, args: args || {}, idToken, opId }); } catch (e) {
+        if (MUTATING[fn] && tries < NET_RETRY_MS.length && navigator.onLine) { await sleep(NET_RETRY_MS[tries++]); continue; }
+        return fail('network', 'network: ' + e.message, { opId, network: true });
+      }
+      if (!res || typeof res !== 'object') return fail('bad_response', 'empty reply', { opId });
+      if (!res.ok) {
+        res.error = normErr(res.error);
+        if (REFRESH_CODES[res.error.code] && !refreshed) { refreshed = true; setTokenExpired(); continue; }
+      }
+      return res;
+    }
+  }
+
+  function setTokenExpired() { exp = 0; }
+
+  function signOut() {
+    setToken('');
+    if (!isMock && window.google && google.accounts) google.accounts.id.disableAutoSelect();
+  }
+
+  window.WWHApi = { call, uuid, isMock, setToken, hasValidToken, renderButton, signOut, errText, normErr,
+    email: () => (isMock ? '' : String(claims(token).email || '').toLowerCase()) };
+})();
