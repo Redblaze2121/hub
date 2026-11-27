@@ -1,7 +1,7 @@
 /* sw.js — app shell cache. Cache-first for the shell, network-first for config.js (so filling it needs no
  * version bump), and hands off everything cross-origin (the API on script.google.com, Google sign-in)
  * untouched, i.e. network-only. Bump VERSION on every deploy that changes a shell file. */
-const VERSION = 'wwh-shell-v2';
+const VERSION = 'wwh-shell-v3';
 const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'manifest.webmanifest',
   'assets/wrightway_logo_sage_transparent.png', 'assets/icon_192.png', 'assets/icon_512.png', 'assets/icon_512_maskable.png',
   'assets/icon_180_apple.png', 'assets/favicon.ico'];
