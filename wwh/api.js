@@ -5,7 +5,8 @@
 (function () {
   'use strict';
   // Retried on network failure with the same opId. uploadPhoto is safe to repeat (server dedupes on event_id).
-  const MUTATING = { postEvents: 1, uploadPhoto: 1, approveInvoice: 1, runBilling: 1, runP4P: 1 };
+  const MUTATING = { postEvents: 1, uploadPhoto: 1, approveInvoice: 1, runBilling: 1, runP4P: 1, adminImport: 1, rainDay: 1,
+    changeRuleFrequency: 1, moveVisit: 1, addVisit: 1, setRouteOrder: 1 };
   const REFRESH_CODES = { unauthorized_token: 1, unauthorized_missing: 1 };
   const NET_RETRY_MS = [1000, 3000, 8000];
   const TOKEN_KEY = 'wwh.idToken';

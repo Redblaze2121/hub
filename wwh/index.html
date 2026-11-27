@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://accounts.google.com/gsi/; img-src 'self' blob: data: https://*.googleusercontent.com">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://accounts.google.com/gsi/; img-src 'self' blob: data: https://*.googleusercontent.com https://maps.googleapis.com">
   <title>Wright Way Hub</title>
   <meta name="theme-color" content="#415240">
   <link rel="manifest" href="manifest.webmanifest">
@@ -18,13 +18,14 @@
 <body>
   <a class="skip" href="#view">Skip to content</a>
   <header class="top">
+    <div id="topl" class="top-l"></div>
     <img class="wordmark" src="assets/wrightway_logo_sage_transparent.png" alt="Wright Way Landscaping" width="246" height="48">
-    <span id="who" class="who"></span>
-    <button id="signout" class="btn-link" type="button" hidden>Sign out</button>
+    <div id="topr" class="top-r"></div>
   </header>
+  <nav id="nav" class="nav" aria-label="Screens" hidden></nav>
   <div id="banner" class="banner" role="alert" hidden></div>
   <main id="view" tabindex="-1"><h1>Wright Way Hub</h1><p class="muted">Loading…</p></main>
-  <nav id="nav" class="nav" aria-label="Screens" hidden></nav>
+  <div id="sheet" class="sheet" role="dialog" aria-label="Menu" hidden></div>
   <noscript><p class="error">Wright Way Hub needs JavaScript.</p></noscript>
 </body>
 </html>
