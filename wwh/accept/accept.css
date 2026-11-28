@@ -1,0 +1,20 @@
+/* Public quote page (no sign-in). Reuses ../styles.css; these rules add only what that file lacks. */
+body.accept-page { padding-bottom: 32px; }
+.acc-top { background: var(--green); display: flex; justify-content: center; align-items: center; min-height: 64px; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; }
+.acc-top .wordmark { height: 36px; max-width: 70vw; }
+.acc-addr { font-weight: 600; margin: 0 0 12px; }
+.qtable { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: .95rem; }
+.qtable th { text-align: left; font-size: .8rem; color: var(--muted); border-bottom: 2px solid var(--line); padding: 6px 4px; }
+.qtable td { border-bottom: 1px solid var(--line); padding: 10px 4px; vertical-align: top; }
+.qtable .n { text-align: right; white-space: nowrap; }
+.qtable td small { display: block; color: var(--muted); }
+.qtable tfoot td { border-bottom: 0; padding: 4px; }
+.qtable tfoot tr.grand td { font-weight: 800; font-size: 1.1rem; border-top: 2px solid var(--green); padding-top: 8px; }
+details.terms { border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; margin: 12px 0; }
+details.terms summary { min-height: var(--tap); display: flex; align-items: center; font-weight: 700; color: var(--green); cursor: pointer; }
+details.terms .terms-body { padding-bottom: 12px; overflow-wrap: anywhere; }
+.check { display: flex; gap: 12px; align-items: flex-start; font-weight: 600; margin: 14px 0; }
+.check input { width: 28px; height: 28px; flex: none; margin: 0; accent-color: var(--green); }
+.btn-xl { min-height: 64px; font-size: 1.2rem; }
+.thanks { border: 2px solid var(--sage); border-radius: 12px; padding: 14px; background: #f3f6f2; }
+.decline-link { display: block; text-align: center; margin: 24px 0 8px; color: var(--muted); min-height: var(--tap); line-height: var(--tap); }
