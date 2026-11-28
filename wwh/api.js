@@ -1,12 +1,15 @@
 /* api.js — one door to the Apps Script API (spec 2). Plain text/plain POST, no credentials, so no
  * CORS preflight. Body {fn, args, idToken, opId}; reply {ok, data|error, opId}. call() never throws.
  * Errors always come back to callers as error = {code, message}: branch on code (stable server codes, plus
- * the local ones network / signin_required / bad_response); message is for people. */
+ * the local ones network / server / signin_required / bad_response); message is for people.
+ * network = the request never got an answer (offline, DNS, CORS, fetch threw). server = an answer came back but it
+ * was HTTP >= 400 or not JSON (e.g. a 403 page from Google when the deployment is wrong): message "Server error (HTTP n)". */
 (function () {
   'use strict';
   // Retried on network failure with the same opId. uploadPhoto is safe to repeat (server dedupes on event_id).
   const MUTATING = { postEvents: 1, uploadPhoto: 1, approveInvoice: 1, runBilling: 1, runP4P: 1, adminImport: 1, rainDay: 1,
-    changeRuleFrequency: 1, moveVisit: 1, addVisit: 1, setRouteOrder: 1 };
+    changeRuleFrequency: 1, moveVisit: 1, addVisit: 1, setRouteOrder: 1, skipVisit: 1, addTask: 1, createAgreement: 1, updateAgreement: 1,
+    deleteAgreement: 1, sendAgreement: 1, activateAgreement: 1, setVisitAgreement: 1 };
   const REFRESH_CODES = { unauthorized_token: 1, unauthorized_missing: 1 };
   const NET_RETRY_MS = [1000, 3000, 8000];
   const TOKEN_KEY = 'wwh.idToken';
@@ -88,13 +91,15 @@
     });
   }
 
+  // Resolves to the parsed reply, or {__http: status} when the server answered with an error page or non-JSON.
+  // Throws only when no answer came back at all (that is a network failure).
   async function post(body) {
     if (isMock) return window.WWHMock.handle(JSON.parse(JSON.stringify(body)));
     const r = await fetch(window.WWH.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(body), redirect: 'follow', credentials: 'omit', cache: 'no-store' });
-    if (r.status === 429 || r.status >= 500) throw new Error('HTTP ' + r.status);
     const text = await r.text();
-    try { return JSON.parse(text); } catch (e) { return fail('bad_response', 'HTTP ' + r.status + ' was not JSON', { opId: body.opId }); }
+    if (r.status >= 400) return { __http: r.status };
+    try { return JSON.parse(text); } catch (e) { return { __http: r.status, __notJson: true }; }
   }
 
   /** call(fn, args) -> {ok, data} | {ok:false, error:{code, message}, network?, auth?}. Mutating calls retry with the same opId. */
@@ -115,6 +120,11 @@
         return fail('network', 'network: ' + e.message, { opId, network: true });
       }
       if (!res || typeof res !== 'object') return fail('bad_response', 'empty reply', { opId });
+      if (res.__http) {
+        // A busy or failing server (429/5xx) may answer next time; the same opId keeps a retry from running twice.
+        if (MUTATING[fn] && (res.__http === 429 || res.__http >= 500) && tries < NET_RETRY_MS.length) { await sleep(NET_RETRY_MS[tries++]); continue; }
+        return fail('server', 'Server error (HTTP ' + res.__http + (res.__notJson ? ', not JSON' : '') + ')', { opId, http: res.__http });
+      }
       if (res.ok) emit('wwh:apiok', { fn });
       if (!res.ok) {
         res.error = normErr(res.error);
