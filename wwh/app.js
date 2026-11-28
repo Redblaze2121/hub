@@ -1,19 +1,26 @@
-/* app.js — Wright Way Hub PWA: boot, sign-in, hash router and screens (spec 6 crew, spec 7 owner/office).
- * Layout follows UI_NOTES (Justin, 2026-11-27): top bar = clock (left), logo (centre), avatar menu with sync
- * status (right). Crew get exactly two bottom tabs, Route and Job. Owner/Office get Today / Clients /
- * Approvals / Settings: bottom tabs on a phone, top nav from 700 px.
+/* app.js — Wright Way Hub PWA core: shared helpers, top bar (clock, logo + sync indicator, avatar menu), hash router,
+ * sign-in and boot. Screens live in crew.js (Route, Job, Sync) and owner.js (Schedule, Visit, Clients, Property,
+ * Estimates, Invoices, Approvals, Settings); they register themselves on window.WWHApp before boot runs
+ * (all three scripts are deferred, so they run in order before DOMContentLoaded).
+ * Layout: UI_NOTES (Justin, 2026-11-27/28). Top bar = crew clock (left), logo with "Updated N min ago ↻" under it
+ * (centre; tap = sync now: send the queue and reload the screen), avatar menu with sync dot and queue count (right).
+ * Crew get two bottom tabs (Route, Job). Owner/Office get Schedule / Clients / Estimates / Invoices / Approvals
+ * (+ Settings for Owner): bottom tabs on a phone, top nav from 700 px.
  * Role scoping here is cosmetic; the server filters. Crew views still drop every *_cents field. */
 (function () {
   'use strict';
   const Q = window.WWHQueue, A = window.WWHApi, CFG = window.WWH || {};
   const STATUS = { Planned: ['Planned', 'planned'], InProgress: ['Started', 'started'], Done: ['Done', 'done'],
-    Skipped: ['Skipped', 'skipped'], Moved: ['Moved', 'planned'], Cancelled: ['Cancelled', 'planned'] };
+    Skipped: ['Skipped', 'skipped'], Moved: ['Moved', 'planned'], Cancelled: ['Cancelled', 'planned'],
+    Draft: ['Draft', 'planned'], Sent: ['Sent', 'started'], Viewed: ['Viewed', 'started'], Accepted: ['Accepted', 'done'], Signed: ['Signed', 'done'],
+    Active: ['Active', 'done'], Ended: ['Ended', 'planned'], Declined: ['Declined', 'skipped'], Expired: ['Expired', 'skipped'],
+    Lead: ['Lead', 'started'], Prospect: ['Prospect', 'started'], Paused: ['Paused', 'skipped'], Inactive: ['Inactive', 'planned'] };
   const SKIP_REASONS = [['Rain', 'Rain'], ['ClientRequest', 'Client asked'], ['NoAccess', 'No access'], ['Other', 'Other']];
   const CREWS = ['Maintenance', 'Horticulture', 'Landscape', 'Treatment', 'Irrigation'];
-  const MAPS_LEG = 11;   // Google Maps links take origin + 9 waypoints + destination
   const view = document.getElementById('view'), nav = document.getElementById('nav'), banner = document.getElementById('banner');
-  const topL = document.getElementById('topl'), topR = document.getElementById('topr'), sheet = document.getElementById('sheet');
-  let me = null, sync = Q.status(), today = null, local = { date: '', map: {} }, clock = null, serverMins = null, routeMode = 'list';
+  const topL = document.getElementById('topl'), topC = document.getElementById('topc'), topR = document.getElementById('topr'), sheet = document.getElementById('sheet');
+  const U = window.WWHApp = window.WWHApp || {};
+  let me = null, sync = Q.status(), clock = null, serverMins = null, lastFresh = 0, syncing = false;
 
   /* ---------- tiny DOM helpers (textContent only, never innerHTML with data) ---------- */
   function el(tag, attrs, ...kids) {
@@ -29,7 +36,7 @@
   const link = (label, href, cls) => el('a', { href, class: cls || '' }, label);
   const ext = (label, href, cls) => el('a', { href, class: cls || '', target: '_blank', rel: 'noopener' }, label);
   const chip = s => { const m = STATUS[s] || [s || '—', 'planned']; return el('span', { class: 'chip chip-' + m[1] }, m[0]); };
-  const isCrew = () => me && me.role === 'Crew';
+  const isCrew = () => !!me && me.role === 'Crew';
   const toast = msg => { const t = el('div', { class: 'toast', role: 'status' }, msg); document.body.append(t); setTimeout(() => t.remove(), 2600); };
 
   // Crew never renders money, even if a field slips through.
@@ -49,28 +56,63 @@
     if (!same) { h.focus({ preventScroll: true }); window.scrollTo(0, 0); }
   }
   const fmtTime = iso => (iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
+  const fmtWhen = iso => (iso ? new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
   const addr = p => (p ? [p.address1, p.address2, p.city].filter(Boolean).join(', ') : '');
   const fullAddr = p => (p ? [p.address1, p.address2, p.city, [p.state, p.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ') : '');
   const place = p => (p && p.address1 ? fullAddr(p) : (p && p.lat && p.lng ? p.lat + ',' + p.lng : ''));
-  const mapsUrl = p => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(place(p));
+  const mapsUrl = p => (place(p) ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(place(p)) : '');
   const stopMaps = s => s.maps_url || mapsUrl(s.property);
-  // e is the API's {code, message} (or a plain string from older code paths).
-  const errMsg = e => (((e && e.code) === 'network' || /^network/.test(A.errText(e))) ? 'No connection. Try again when you have signal.' : A.errText(e));
+  // e is the API's {code, message}. A dead network and a server fault read differently (UI_NOTES nitpick, Nov 28).
+  function errMsg(e) {
+    const code = e && e.code, text = A.errText(e);
+    if (code === 'network' || /^network/.test(text)) return 'No connection. Try again when you have signal.';
+    if (code === 'server') return 'Server problem — tell Justin (' + (/HTTP \d+/.exec(text) || ['HTTP ?'])[0] + ')';
+    return text;
+  }
   const fmtH = mins => (Math.max(0, Number(mins) || 0) / 60).toFixed(1);
-  const money = c => (c === '' || c === undefined || c === null ? '' : '$' + (Number(c) / 100).toFixed(2));
+  const money = c => (c === '' || c === undefined || c === null ? '' : (Number(c) < 0 ? '-$' : '$') + (Math.abs(Number(c)) / 100).toFixed(2));
   const ymdAdd = (ymd, n) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const dow = ymd => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(ymd + 'T12:00:00Z').getUTCDay()];
+  const kv = (k, v) => (v === '' || v === undefined || v === null ? null : el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('span', {}, v.nodeType ? v : String(v))));
+  const store = { get: k => { try { return localStorage.getItem('wwh.' + k) || ''; } catch (e) { return ''; } }, set: (k, v) => { try { localStorage.setItem('wwh.' + k, v); } catch (e) { /* private mode */ } } };
 
-  /* ---------- top bar: sync dot + avatar menu ---------- */
+  /* ---------- top bar: sync indicator (centre), sync dot + avatar menu (right) ---------- */
   function syncLevel(s) {
     if (s.rejected) return ['bad', s.rejected + ' need attention'];
     if (s.waiting) return ['wait', s.waiting + ' waiting to send' + (s.online ? '' : ' (offline)')];
     return ['ok', s.online ? 'All synced' : 'Offline · nothing waiting'];
   }
+  function ago(t) {
+    if (!t) return 'not yet';
+    const m = Math.floor((Date.now() - t) / 60000);
+    return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.floor(m / 60) + ' h ago';
+  }
+  function drawSync() {
+    if (!me) { topC.querySelector('.syncbtn') && topC.querySelector('.syncbtn').remove(); return; }
+    const [lvl, text] = syncLevel(sync), label = syncing ? 'Syncing…' : (navigator.onLine ? 'Updated ' + ago(lastFresh) : 'Offline · ' + ago(lastFresh)) + ' ↻';
+    let b = topC.querySelector('.syncbtn');
+    if (!b) { b = el('button', { type: 'button', class: 'syncbtn', id: 'syncbtn', onclick: syncNow }); topC.append(b); }
+    b.textContent = label;
+    b.className = 'syncbtn sync-' + lvl;
+    b.setAttribute('aria-label', label.replace(' ↻', '') + '. ' + text + '. Tap to sync now.');
+  }
+  async function syncNow() {
+    if (syncing) return;
+    syncing = true; drawSync();
+    try { await Q.retryAll(); } catch (e) { /* the queue keeps its own error */ }
+    syncing = false;
+    render();   // refetch the current screen; a successful call updates "Updated …"
+  }
+  window.addEventListener('wwh:apiok', () => { lastFresh = Date.now(); drawSync(); });
+  setInterval(() => { if (me) drawSync(); }, 30000);
+  window.addEventListener('online', () => me && drawSync());
+  window.addEventListener('offline', () => me && drawSync());
+
   function drawAvatar() {
     const [lvl, text] = syncLevel(sync), initial = ((me && (me.name || me.email)) || '?').trim().charAt(0).toUpperCase();
     topR.replaceChildren(el('button', { type: 'button', class: 'avatar', id: 'avatar', 'aria-haspopup': 'true', 'aria-expanded': String(!sheet.hidden && sheet.dataset.kind === 'menu'),
       'aria-label': 'Account and sync: ' + text, onclick: toggleMenu }, initial, el('span', { class: 'dot dot-' + lvl, 'aria-hidden': 'true' })));
+    drawSync();
   }
   function closeSheet() { sheet.hidden = true; sheet.dataset.kind = ''; sheet.replaceChildren(); if (me) drawAvatar(); }
   function openSheet(kind, cls, ...kids) {
@@ -78,14 +120,15 @@
     const f = sheet.querySelector('button, a'); if (f) f.focus();
     if (me) drawAvatar();
   }
+  // Sync now lives in the top bar (UI_NOTES Nov 28); the menu keeps the queue count and the queue details link.
   function toggleMenu() {
     if (!sheet.hidden && sheet.dataset.kind === 'menu') return closeSheet();
     const [lvl, text] = syncLevel(sync), s = sync;
     openSheet('menu', 'menu', el('p', { class: 'menu-name' }, me.name || me.email), el('p', { class: 'muted' }, me.role + (me.crew ? ' · ' + me.crew : '')),
       el('div', { class: 'menu-sync' }, el('span', { class: 'dot dot-' + lvl, 'aria-hidden': 'true' }), el('span', {}, text)),
+      el('p', { class: 'muted small', id: 'queue-count' }, 'Queue: ' + (s.waiting || 0) + ' waiting · ' + (s.rejected || 0) + ' need attention'),
       s.lastError && (s.waiting || s.rejected) ? el('p', { class: 'error small' }, 'Last error: ' + s.lastError) : null,
       s.lastOk ? el('p', { class: 'muted small' }, 'Last sent ' + fmtTime(s.lastOk)) : null,
-      btn('Retry now', () => { Q.retryAll(); closeSheet(); toast('Sending…'); }, 'btn-primary', { disabled: s.sending || !(s.waiting || s.rejected) }),
       link('Queue details', '#/sync', 'btn btn-ghost'), btn('Sign out', signOut, 'btn-ghost'));
   }
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) closeSheet(); });
@@ -159,17 +202,7 @@
     if (r.ok) { serverMins = r.data.total_minutes; drawClock(); }
   }
 
-  /* ---------- local status overlay (taps not yet folded by the server) ---------- */
-  async function loadLocal() { local = (await Q.kvGet('local')) || { date: '', map: {} }; if (me && local.date !== me.today) local = { date: me.today, map: {} }; }
-  async function setLocal(id, status) { local.map[id] = status; local.date = me.today; await Q.kvSet('local', local); }
-  function shownStatus(v) {
-    const l = local.map[v.visit_id];
-    if (!l) return v.status;
-    if (v.status === 'Done' || v.status === 'Cancelled' || v.status === 'Moved') return v.status;
-    return l;
-  }
-
-  /* ---------- events ---------- */
+  /* ---------- events (crew taps and owner clock) ---------- */
   function position(ask) {
     if (!navigator.geolocation) return Promise.resolve(null);
     const get = () => new Promise(ok => navigator.geolocation.getCurrentPosition(
@@ -178,13 +211,12 @@
     if (ask || !navigator.permissions) return ask ? get() : Promise.resolve(null);
     return navigator.permissions.query({ name: 'geolocation' }).then(p => (p.state === 'granted' ? get() : null), () => null);
   }
-
   async function tap(type, fields, opts) {
     const gps = await position(opts && opts.askGps);
     return Q.enqueue(Object.assign({ type }, fields, gps || {}), opts && opts.blob);
   }
 
-  /* ---------- data ---------- */
+  /** getToday with an IndexedDB copy for offline use (crew route snapshot). */
   async function loadToday(date) {
     const res = await A.call('getToday', date ? { date } : {});
     if (res.ok) {
@@ -196,318 +228,34 @@
     if (cached && (!date || cached.date === date)) return { snap: cached, fresh: false, error: res.error };
     return { snap: null, error: res.error };
   }
-  const findStop = id => (today && today.stops.find(s => s.visit && s.visit.visit_id === id)) || null;
-  const openStop = s => ['Planned', 'InProgress', 'Moved'].indexOf(shownStatus(s.visit)) >= 0;
-
-  /* ---------- Maps links ---------- */
-  // Turn-by-turn for the stops still to do, in route order. A Maps link carries at most 11 stops, so a
-  // longer day becomes several legs; each leg starts where the last one ended.
-  function routeLegs(stops) {
-    const pts = stops.filter(openStop).map(s => place(s.property)).filter(Boolean), legs = [];
-    if (!pts.length) return legs;
-    if (pts.length === 1) return [{ from: 1, to: 1, url: 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(pts[0]) }];
-    for (let i = 0; i < pts.length - 1; i += MAPS_LEG - 1) {
-      const leg = pts.slice(i, i + MAPS_LEG), mid = leg.slice(1, -1);
-      legs.push({ from: i + 1, to: i + leg.length, url: 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(leg[0]) +
-        '&destination=' + encodeURIComponent(leg[leg.length - 1]) + (mid.length ? '&waypoints=' + mid.map(encodeURIComponent).join('|') : '') + '&travelmode=driving' });
-    }
-    return legs;
-  }
-  // Static map only with a key (WWH.MAPS_KEY); without one the Map toggle is hidden. Labels 1-9 then A-Z.
-  function staticMapUrl(stops) {
-    const lab = i => (i < 9 ? String(i + 1) : String.fromCharCode(56 + i));
-    const marks = stops.slice(0, 35).map((s, i) => 'markers=' + encodeURIComponent('color:0x415240|label:' + lab(i) + '|' + place(s.property))).filter(m => !/%7C$/.test(m));
-    return 'https://maps.googleapis.com/maps/api/staticmap?size=640x480&scale=2&' + marks.join('&') + '&key=' + encodeURIComponent(CFG.MAPS_KEY);
-  }
-
-  /* ---------- crew: Route ---------- */
-  async function crewRoute() {
-    screen('Route', el('p', { class: 'muted' }, 'Loading…'));
-    const r = await loadToday();
-    today = r.snap;
-    if (!today) return screen('Route', el('p', { class: 'error' }, 'Could not load today: ' + errMsg(r.error)), btn('Try again', crewRoute, 'btn-primary'));
-    const stops = today.stops, done = stops.filter(s => shownStatus(s.visit) === 'Done').length, legs = routeLegs(stops);
-    const head = [el('p', { class: 'muted' }, today.date + ' · ' + stops.length + ' stops · ' + done + ' done'),
-      !r.fresh ? el('p', { class: 'note' }, 'Offline copy from ' + fmtTime(today.fetched_at)) : null];
-    if (CFG.MAPS_KEY && stops.length) {
-      head.push(el('div', { class: 'seg', role: 'group', 'aria-label': 'Show as' },
-        btn('List', () => { routeMode = 'list'; crewRoute(); }, 'btn-toggle', { 'aria-pressed': String(routeMode === 'list') }),
-        btn('Map', () => { routeMode = 'map'; crewRoute(); }, 'btn-toggle', { 'aria-pressed': String(routeMode === 'map') })));
-    }
-    const routeLinks = legs.map(l => ext(legs.length > 1 ? 'Open route in Maps (stops ' + l.from + '–' + l.to + ')' : 'Open whole route in Maps', l.url, 'btn btn-sage'));
-    if (!stops.length) return screen('Route', head, el('p', { class: 'muted' }, 'No stops today.'), btn('Refresh', crewRoute, 'btn-ghost'));
-    const body = CFG.MAPS_KEY && routeMode === 'map'
-      ? el('img', { class: 'map', src: staticMapUrl(stops), alt: 'Map of today\'s ' + stops.length + ' stops, numbered in route order', width: '640', height: '480' })
-      : el('ol', { class: 'stops' }, stops.map((s, i) => el('li', { class: 'stop-row' },
-        el('a', { href: '#/job/' + encodeURIComponent(s.visit.visit_id), class: 'stop', onclick: () => Q.kvSet('job', s.visit.visit_id) },
-          el('span', { class: 'num' }, String(i + 1)),
-          el('span', { class: 'stop-main' }, el('strong', {}, s.client_name || 'Stop'), el('span', {}, addr(s.property) || 'No address'),
-            s.visit.title ? el('span', { class: 'muted' }, s.visit.title) : null),
-          chip(shownStatus(s.visit))),
-        ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps'))));
-    screen('Route', head, routeLinks, body, btn('Refresh', crewRoute, 'btn-ghost'));
-  }
-
-  /* ---------- crew: Job ---------- */
-  async function pickJob(id) {
-    if (!today) today = await Q.kvGet('today');
-    if (!today) { const r = await loadToday(); today = r.snap; }
-    if (id) return findStop(id);
-    const saved = await Q.kvGet('job'), s = saved && findStop(saved);
-    if (s) return s;
-    return (today && (today.stops.find(openStop) || today.stops[0])) || null;
-  }
-
-  async function crewJob(id) {
-    const s = await pickJob(id);
-    if (!s) return screen('Job', el('p', { class: 'muted' }, today && today.stops.length ? 'Pick a stop on the Route tab.' : 'No stops today.'), link('Go to Route', '#/route', 'btn btn-primary'));
-    await Q.kvSet('job', s.visit.visit_id);
-    const v = s.visit, p = s.property || {}, refs = { visit_id: v.visit_id, property_id: v.property_id || p.property_id || '' };
-    const panel = el('div', { class: 'panel', hidden: true }), st = shownStatus(v);
-    const again = () => crewJob(v.visit_id);
-    const act = async (type, status, payload) => {
-      await tap(type, Object.assign({}, refs, payload ? { payload } : {}));
-      if (status) await setLocal(v.visit_id, status);
-      toast(status ? 'Saved: ' + STATUS[status][0] : 'Saved'); again();
-    };
-    const closeBtn = () => btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost');
-    const showSkip = () => { panel.hidden = false; panel.replaceChildren(el('h2', {}, 'Skip — why?'),
-      el('div', { class: 'grid2' }, SKIP_REASONS.map(([k, label]) => btn(label, () => act('visit_skip', 'Skipped', { reason: k }), 'btn-amber'))), closeBtn());
-      panel.querySelector('button').focus(); };
-    const showNote = () => {
-      const ta = el('textarea', { id: 'note', rows: '4', maxlength: '1000' });
-      panel.hidden = false;
-      panel.replaceChildren(el('label', { for: 'note' }, 'Note for this stop'), ta,
-        el('div', { class: 'grid2' }, btn('Save note', () => { if (ta.value.trim()) act('note', null, { text: ta.value.trim() }); }, 'btn-primary'), closeBtn()));
-      ta.focus();
-    };
-    const showPhoto = () => { panel.hidden = false; photoPanel(panel, v, refs, again, closeBtn()); };
-    const checklist = [v.title, p.bed_notes, p.turf_sqft ? 'Turf: ' + p.turf_sqft + ' sq ft' : ''].filter(Boolean);
-    const idx = today.stops.indexOf(s), next = today.stops.slice(idx + 1).find(openStop);
-    screen(s.client_name || 'Job',
-      el('div', { class: 'row between' }, chip(st), el('span', { class: 'muted' }, 'Stop ' + (idx + 1) + ' of ' + today.stops.length)),
-      el('p', { class: 'addr' }, addr(p) || 'No address on file'),
-      ext('Open in Maps', stopMaps(s), 'btn btn-ghost'),
-      p.access_notes ? el('div', { class: 'card' }, el('h2', {}, 'Access'), el('p', {}, p.access_notes)) : null,
-      el('div', { class: 'card' }, el('h2', {}, 'Checklist'), checklist.length ? el('ul', {}, checklist.map(t => el('li', {}, t))) : el('p', { class: 'muted' }, 'Nothing listed.')),
-      el('div', { class: 'grid2 actions' },
-        btn('Start', () => act('visit_start', 'InProgress'), 'btn-sage', { disabled: st !== 'Planned' && st !== 'Skipped' && st !== 'Moved' }),
-        btn('Done', () => act('visit_done', 'Done'), 'btn-primary', { disabled: st === 'Done' }),
-        btn('Skip…', showSkip, 'btn-amber', { disabled: st === 'Done' }),
-        btn('Photo', showPhoto, 'btn-ghost'),
-        btn('Note…', showNote, 'btn-ghost'),
-        next ? link('Next stop ›', '#/job/' + encodeURIComponent(next.visit.visit_id), 'btn btn-ghost') : link('‹ Route', '#/route', 'btn btn-ghost')),
-      panel);
-  }
-
-  // Downscale to max 1600 px JPEG ~0.8; shrink further until base64 fits under 1.5 MB.
-  function loadImg(file) {
-    return new Promise((ok, fail) => { const u = URL.createObjectURL(file), i = new Image();
-      i.onload = () => { URL.revokeObjectURL(u); ok(i); }; i.onerror = () => { URL.revokeObjectURL(u); fail(new Error('Not an image')); }; i.src = u; });
-  }
-  async function downscale(file) {
-    const img = await loadImg(file);
-    let max = 1600, q = 0.8, blob;
-    for (let i = 0; i < 6; i++) {
-      const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)), cv = document.createElement('canvas');
-      cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
-      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-      blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', q));
-      if (blob && blob.size * 4 / 3 < 1.45e6) return blob;
-      max = Math.round(max * 0.8); q = Math.max(0.55, q - 0.08);
-    }
-    return blob;
-  }
-
-  // Photo is an action inside Job (UI_NOTES), so capture happens in the Job panel, not on its own screen.
-  function photoPanel(panel, v, refs, done, cancel) {
-    let blob = null;
-    const prev = el('div', { class: 'preview' }), cap = el('input', { id: 'cap', type: 'text', maxlength: '300', placeholder: 'Optional' });
-    const save = btn('Save photo', async () => {
-      if (!blob) return;
-      save.disabled = true;
-      await tap('photo', Object.assign({}, refs, { payload: { caption: cap.value.trim() } }), { askGps: true, blob });
-      toast('Photo saved; it uploads when online'); done();
-    }, 'btn-primary', { disabled: true });
-    const input = el('input', { id: 'cam', type: 'file', accept: 'image/*', capture: 'environment', class: 'visually-hidden', onchange: async e => {
-      const f = e.target.files && e.target.files[0];
-      if (!f) return;
-      prev.replaceChildren(el('p', { class: 'muted' }, 'Preparing…'));
-      try { blob = await downscale(f); prev.replaceChildren(el('img', { src: URL.createObjectURL(blob), alt: 'Photo preview' }),
-        el('p', { class: 'muted' }, Math.round(blob.size / 1024) + ' KB')); save.disabled = false; }
-      catch (err) { prev.replaceChildren(el('p', { class: 'error' }, err.message)); }
-    } });
-    panel.replaceChildren(el('h2', {}, 'Photo'), input,
-      el('label', { for: 'cam', class: 'btn btn-sage', tabindex: '0', onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } } }, 'Take photo'),
-      prev, el('label', { for: 'cap' }, 'Caption'), cap, el('div', { class: 'grid2' }, save, cancel));
-  }
-
-  async function syncScreen() {
-    const items = (await Q.list()).sort((a, b) => a.seq - b.seq), mine = items.filter(r => r.owner === me.email);
-    const s = sync, [lvl, text] = syncLevel(s);
-    screen('Sync', el('div', { class: 'menu-sync' }, el('span', { class: 'dot dot-' + lvl, 'aria-hidden': 'true' }), el('span', {}, text)),
-      btn('Retry now', () => Q.retryAll(), 'btn-primary', { disabled: s.sending }),
-      el('p', { class: 'muted' }, s.sending ? 'Sending…' : s.nextRetryAt ? 'Next try ' + fmtTime(new Date(s.nextRetryAt).toISOString()) : ''),
-      s.lastError ? el('p', { class: 'error' }, 'Last error: ' + s.lastError) : null,
-      s.lastOk ? el('p', { class: 'muted' }, 'Last sent ' + fmtTime(s.lastOk)) : null,
-      s.other ? el('p', { class: 'note' }, s.other + ' event(s) from another account on this phone wait for that person to sign in.') : null,
-      mine.length ? el('ul', { class: 'queue' }, mine.map(r => el('li', { class: r.state === 'rejected' ? 'rej' : '' },
-        el('strong', {}, r.event.type.replace('_', ' ')), ' · ', fmtTime(r.event.device_at), r.event.visit_id ? ' · ' + r.event.visit_id : '',
-        r.blob ? ' · photo ' + Math.round(r.blob.size / 1024) + ' KB' : '',
-        r.error ? el('div', { class: 'error' }, r.error) : null,
-        r.state === 'rejected' ? btn('Delete', () => { if (confirm('Delete this event? It will never reach the office.')) Q.drop(r.seq).then(syncScreen); }, 'btn-ghost btn-sm') : null)))
-        : el('p', { class: 'muted' }, 'Nothing waiting.'),
-      link('‹ Back', isCrew() ? '#/route' : '#/today', 'btn btn-ghost'));
-  }
-
-  /* ---------- owner / office: Today ---------- */
-  function rainPanel(panel, date, reload) {
-    const d = el('input', { id: 'rain-date', type: 'date', value: date, required: true });
-    const c = el('select', { id: 'rain-crew' }, el('option', { value: '' }, 'All crews'), CREWS.map(x => el('option', { value: x }, x)));
-    const go = btn('Mark rain day', async () => {
-      if (!d.value) return;
-      const who = c.value || 'all crews';
-      if (!confirm('Rain day ' + d.value + ' for ' + who + '?\n\nEvery planned or started stop that day becomes Skipped (Rain) and gets a makeup visit on the next work day.')) return;
-      go.disabled = true;
-      const r = await A.call('rainDay', c.value ? { date: d.value, crew: c.value } : { date: d.value });
-      go.disabled = false;
-      if (!r.ok) { toast(errMsg(r.error)); return; }
-      panel.hidden = true;
-      toast(r.data.skipped + ' stop(s) skipped · ' + r.data.makeups.length + ' makeup(s)' + (r.data.held.length ? ' · ' + r.data.held.length + ' held' : ''));
-      reload();
-    }, 'btn-amber');
-    panel.hidden = false;
-    panel.replaceChildren(el('h2', {}, 'Rain day'), el('label', { for: 'rain-date' }, 'Date'), d, el('label', { for: 'rain-crew' }, 'Crew'), c,
-      el('div', { class: 'grid2' }, go, btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost')));
-    d.focus();
-  }
-
-  // Monday-start week around the viewed date; counts come from getSchedule.
-  async function weekStrip(date) {
-    const wd = new Date(date + 'T12:00:00Z').getUTCDay(), from = ymdAdd(date, -((wd + 6) % 7)), to = ymdAdd(from, 6);
-    const box = el('div', { class: 'week', role: 'list', 'aria-label': 'This week' });
-    const r = await A.call('getSchedule', { from, to });
-    for (let d = from; d <= to; d = ymdAdd(d, 1)) {
-      const c = r.ok && r.data.days && r.data.days[d];
-      box.append(el('a', { role: 'listitem', class: 'day' + (d === date ? ' day-on' : ''), href: '#/today/' + d, 'aria-current': d === date ? 'date' : false,
-        'aria-label': dow(d) + ' ' + d + (c ? ': ' + c.total + ' stops' : '') },
-        el('span', { class: 'day-w' }, dow(d)), el('span', { class: 'day-n' }, String(Number(d.slice(8)))), el('span', { class: 'day-c' }, c ? String(c.total) : '·')));
-    }
-    return box;
-  }
-
-  async function ownerToday(date) {
-    date = date || me.today;
-    const reload = () => ownerToday(date);
-    screen('Today', el('p', { class: 'muted' }, 'Loading…'));
-    const [r, strip] = await Promise.all([loadToday(date), weekStrip(date)]);
-    const panel = el('div', { class: 'panel', hidden: true });
-    const head = el('div', { class: 'row between' }, link('‹ Prev', '#/today/' + ymdAdd(date, -1), 'btn btn-ghost btn-sm'), el('strong', {}, dow(date) + ' ' + date),
-      link('Next ›', '#/today/' + ymdAdd(date, 1), 'btn btn-ghost btn-sm'));
-    const rainBtn = btn('Rain day…', () => rainPanel(panel, date, reload), 'btn-amber');
-    if (!r.snap) return screen('Today', strip, head, rainBtn, panel, el('p', { class: 'error' }, errMsg(r.error)));
-    const stops = r.snap.stops, groups = {};
-    stops.forEach(s => { const k = s.visit.crew || 'Unassigned'; (groups[k] = groups[k] || []).push(s); });
-    const counts = st => stops.filter(s => s.visit.status === st).length;
-    screen('Today', strip, head, r.fresh ? null : el('p', { class: 'note' }, 'Offline copy'),
-      el('p', { class: 'muted' }, stops.length + ' stops · ' + counts('Done') + ' done · ' + counts('Skipped') + ' skipped'), rainBtn, panel,
-      Object.keys(groups).sort().map(crew => el('section', {}, el('h2', {}, crew + ' (' + groups[crew].length + ')'), el('ul', { class: 'stops' }, groups[crew].map((s, i) => el('li', { class: 'stop-row' },
-        el('a', { class: 'stop', href: '#/client/' + encodeURIComponent(s.visit.client_id || '') },
-          el('span', { class: 'num' }, String(s.visit.route_order || i + 1)),
-          el('span', { class: 'stop-main' }, el('strong', {}, s.client_name || ''), el('span', { class: 'muted' }, addr(s.property) + (s.visit.title ? ' · ' + s.visit.title : '')),
-            s.visit.kind === 'Makeup' ? el('span', { class: 'muted' }, 'Rain makeup') : null,
-            s.visit.skip_reason ? el('span', { class: 'muted' }, 'Reason: ' + s.visit.skip_reason) : null),
-          chip(s.visit.status)),
-        ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps')))))),
-      stops.length ? null : el('p', { class: 'muted' }, 'No stops on this day.'));
-  }
-
-  /* ---------- owner / office: Clients ---------- */
-  async function clients() {
-    const q = el('input', { id: 'q', type: 'search', placeholder: 'Name, phone or email', autocomplete: 'off' }), out = el('div', {});
-    let t = null, seq = 0;
-    const run = async () => {
-      const my = ++seq; out.replaceChildren(el('p', { class: 'muted' }, 'Searching…'));
-      const r = await A.call('listClients', { q: q.value.trim(), limit: 50 });
-      if (my !== seq) return;
-      if (!r.ok) return out.replaceChildren(el('p', { class: 'error' }, errMsg(r.error)));
-      out.replaceChildren(el('p', { class: 'muted' }, r.data.total + ' found'), el('ul', { class: 'stops' }, r.data.clients.map(c => el('li', {},
-        el('a', { class: 'stop', href: '#/client/' + encodeURIComponent(c.client_id) }, el('span', { class: 'stop-main' }, el('strong', {}, c.display_name),
-          el('span', { class: 'muted' }, [c.billing_city, c.phone].filter(Boolean).join(' · '))), chip(c.status))))));
-    };
-    q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 300); });
-    screen('Clients', el('label', { for: 'q' }, 'Search'), q, out);
-    run();
-  }
-
-  const ruleLine = r => [r.frequency + (r.interval_days ? ' (' + r.interval_days + ' d)' : ''), r.weekday, r.crew].filter(Boolean).join(' · ');
-  async function clientPage(id) {
-    screen('Client', el('p', { class: 'muted' }, 'Loading…'));
-    const [r, rr] = await Promise.all([A.call('getClient', { client_id: id }), A.call('listRules', { client_id: id })]);
-    if (!r.ok) return screen('Client', el('p', { class: 'error' }, errMsg(r.error)), link('‹ Clients', '#/clients', 'btn btn-ghost'));
-    const c = r.data.client || {}, owner = me.role === 'Owner', rules = rr.ok ? rr.data.rules : [], inv = r.data.open_invoices || [];
-    const kv = (k, v) => (v === '' || v === undefined || v === null ? null : el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('span', {}, String(v))));
-    const propName = pid => { const p = (r.data.properties || []).find(x => x.property_id === pid); return p ? addr(p) : pid; };
-    screen(c.display_name || id, chip(c.status),
-      el('div', { class: 'card' }, c.phone ? el('a', { href: 'tel:' + String(c.phone).replace(/[^\d+]/g, ''), class: 'btn btn-ghost' }, 'Call ' + c.phone) : null,
-        kv('Email', c.billing_email), kv('Billing city', c.billing_city), kv('Terms', c.payment_terms),
-        owner ? kv('Usual invoice', money(c.usual_invoice_cents)) : null, owner ? kv('Private note', c.private_note) : null),
-      el('h2', {}, 'Contacts'), el('ul', { class: 'plain' }, (r.data.contacts || []).map(k => el('li', {}, (k.name || '') + (k.role ? ' (' + k.role + ')' : '') + (k.phone ? ' · ' + k.phone : '') + (k.email ? ' · ' + k.email : '')))),
-      el('h2', {}, 'Properties'), (r.data.properties || []).map(p => el('div', { class: 'card' }, el('strong', {}, (p.label ? p.label + ' · ' : '') + addr(p)),
-        p.access_notes ? el('p', {}, 'Access: ' + p.access_notes) : null, kv('Crew', p.crew), kv('Route day', p.route_day),
-        ext('Open in Maps', mapsUrl(p), 'btn btn-ghost btn-sm'))),
-      el('h2', {}, 'Recurring rules'), !rr.ok ? el('p', { class: 'error' }, errMsg(rr.error)) : rules.length ? el('ul', { class: 'plain' }, rules.map(x => el('li', {},
-        el('div', { class: 'row between' }, el('strong', {}, x.title), chip(x.status === 'Active' ? 'Planned' : 'Cancelled')),
-        el('div', { class: 'muted' }, ruleLine(x)), el('div', { class: 'muted small' }, propName(x.property_id) + ' · from ' + x.effective_from + (x.effective_to ? ' to ' + x.effective_to : '') +
-          (x.superseded_by ? ' · then ' + x.superseded_by : '')))))
-        : el('p', { class: 'muted' }, 'No rules.'),
-      el('h2', {}, 'Open invoices'), inv.length ? el('ul', { class: 'plain' }, inv.map(i => el('li', {}, el('div', { class: 'row between' },
-        el('strong', {}, i.invoice_num ? '#' + i.invoice_num : (i.yb_invoice_num ? 'Yardbook #' + i.yb_invoice_num : i.invoice_id)), el('span', {}, money(i.amount_due_cents !== '' ? i.amount_due_cents : i.total_cents))),
-        el('div', { class: 'muted small' }, i.status + (i.due_date ? ' · due ' + i.due_date : '') + (i.hold_reason ? ' · ' + i.hold_reason : '')))))
-        : el('p', { class: 'muted' }, 'None open.'),
-      link('‹ Clients', '#/clients', 'btn btn-ghost'));
-  }
-
-  function approvals() { screen('Approvals', el('div', { class: 'card' }, el('p', {}, 'Invoice approvals are coming in WP7.'))); }
-
-  async function settings() {
-    if (me.role !== 'Owner') return screen('Settings', el('p', { class: 'muted' }, 'Owner only.'));
-    screen('Settings', el('p', { class: 'muted' }, 'Loading…'));
-    const r = await A.call('getSettings');
-    if (!r.ok) return screen('Settings', el('p', { class: 'error' }, errMsg(r.error)));
-    const props = r.data.script_properties || {};
-    screen('Settings', el('p', { class: 'muted' }, 'Read-only. Schema ' + r.data.schema_version + '.'),
-      el('h2', {}, 'Script properties'), el('div', { class: 'card' }, Object.keys(props).map(k => el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('span', {}, props[k])))),
-      el('h2', {}, 'Settings tab'), el('div', { class: 'card' }, (r.data.settings || []).map(s => el('div', { class: 'kv' }, el('span', { class: 'muted' }, s.key), el('span', {}, String(s.value)),
-        s.note ? el('small', { class: 'muted' }, s.note) : null))));
-  }
 
   /* ---------- router ---------- */
   const CREW_TABS = [['#/route', 'Route'], ['#/job', 'Job']];
-  const OFFICE_TABS = [['#/today', 'Today'], ['#/clients', 'Clients'], ['#/approvals', 'Approvals']];
-  const TAB_OF = { stop: 'job', photo: 'job', client: 'clients', today: 'today' };
+  const OFFICE_TABS = [['#/schedule', 'Schedule'], ['#/clients', 'Clients'], ['#/estimates', 'Estimates'], ['#/invoices', 'Invoices'], ['#/approvals', 'Approvals']];
+  const TAB_OF = { stop: 'job', photo: 'job', today: 'schedule', visit: 'schedule', client: 'clients', property: 'clients', estimate: 'estimates' };
+  U.crewScreens = U.crewScreens || {};
+  U.officeScreens = U.officeScreens || {};
   function drawNav() {
     const items = isCrew() ? CREW_TABS : OFFICE_TABS.concat(me.role === 'Owner' ? [['#/settings', 'Settings']] : []);
-    const name = location.hash.split('/')[1] || (isCrew() ? 'route' : 'today'), cur = '#/' + (TAB_OF[name] || name);
+    const name = location.hash.split('/')[1] || (isCrew() ? 'route' : 'schedule'), cur = '#/' + (TAB_OF[name] || name);
     nav.replaceChildren(...items.map(([h, t]) => el('a', { href: h, 'aria-current': h === cur ? 'page' : false }, t)));
+    nav.className = 'nav' + (isCrew() ? '' : ' nav-office');
     nav.hidden = false;
   }
 
   function render() {
     if (!me) return;
     closeSheet();
-    const [, name, arg] = location.hash.split('/'), id = arg ? decodeURIComponent(arg) : '';
-    drawNav(); drawClock();
-    const crew = { route: crewRoute, today: crewRoute, job: () => crewJob(id), stop: () => crewJob(id), photo: () => crewJob(id), sync: syncScreen };
-    const office = { today: () => ownerToday(id), clients, client: () => clientPage(id), approvals, settings, sync: syncScreen };
-    const table = isCrew() ? crew : office, route = table[name] || table[isCrew() ? 'route' : 'today'];
-    Promise.resolve(route()).catch(e => screen('Error', el('p', { class: 'error' }, e.message)));
+    const parts = location.hash.split('/').slice(1).map(x => decodeURIComponent(x || '')), name = parts[0], args = parts.slice(1);
+    drawNav(); drawClock(); drawSync();
+    const table = isCrew() ? U.crewScreens : U.officeScreens, route = table[name] || table[isCrew() ? 'route' : 'schedule'];
+    Promise.resolve(route(args)).catch(e => screen('Error', el('p', { class: 'error' }, e.message)));
   }
   window.addEventListener('hashchange', render);
 
   /* ---------- sign-in and boot ---------- */
   function signInScreen(msg) {
-    nav.hidden = true; topL.replaceChildren(); topR.replaceChildren(); document.body.className = '';
+    nav.hidden = true; topL.replaceChildren(); topR.replaceChildren(); drawSync(); document.body.className = '';
     const box = el('div', { class: 'gbtn' });
     const kids = [el('img', { src: 'assets/icon_192.png', alt: '', class: 'hero', width: '96', height: '96' }),
       el('p', {}, 'Sign in with your Wright Way Google account.'), box, msg ? el('p', { class: 'error' }, msg) : null];
@@ -517,13 +265,15 @@
     if (!A.isMock) A.renderButton(box).catch(e => box.replaceChildren(el('p', { class: 'error' }, e.message)));
   }
 
+  const enterHooks = [];
   async function enter(who) {
     me = who; me.email = String(me.email || '').toLowerCase();
     document.body.className = isCrew() ? 'role-crew' : 'role-office';
-    await loadLocal(); await loadClock();
+    for (const f of enterHooks) await f(me);
+    await loadClock();
     Q.setUser(me.email);
     drawAvatar(); drawClock(); refreshServerHours();
-    const home = isCrew() ? '#/route' : '#/today';
+    const home = isCrew() ? '#/route' : '#/schedule';
     if (!location.hash || location.hash === '#/') location.hash = home; else render();
   }
 
@@ -551,7 +301,8 @@
     if (s.waiting + s.rejected && !confirm('You have unsent events. They stay on this phone and send when you sign back in. Sign out?')) return;
     closeSheet();
     A.signOut(); for (const k of ['me', 'today', 'clock', 'local', 'job']) await Q.kvDel(k); Q.setUser('');
-    me = null; clock = null; serverMins = null; today = null;
+    if (A.isMock && window.WWHMock.reset) window.WWHMock.reset();
+    me = null; clock = null; serverMins = null; lastFresh = 0;
     location.hash = ''; signInScreen();
   }
 
@@ -567,5 +318,9 @@
     if (cached && !A.isMock) { enter(cached); return; }   // offline-friendly: work from the cache; sender asks for sign-in
     signInScreen();
   }
-  boot();
+
+  Object.assign(U, { Q, A, CFG, STATUS, SKIP_REASONS, CREWS, el, btn, link, ext, chip, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
+    mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, loadToday, openSheet, closeSheet, render,
+    me: () => me, sync: () => sync, onEnter: f => enterHooks.push(f) });
+  document.addEventListener('DOMContentLoaded', boot);
 })();

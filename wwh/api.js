@@ -115,6 +115,7 @@
         return fail('network', 'network: ' + e.message, { opId, network: true });
       }
       if (!res || typeof res !== 'object') return fail('bad_response', 'empty reply', { opId });
+      if (res.ok) emit('wwh:apiok', { fn });
       if (!res.ok) {
         res.error = normErr(res.error);
         if (REFRESH_CODES[res.error.code] && !refreshed) { refreshed = true; setTokenExpired(); continue; }

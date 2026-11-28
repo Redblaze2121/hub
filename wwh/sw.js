@@ -3,8 +3,8 @@
  * untouched, i.e. network-only: no API reply is ever cached. The public quote page (accept/) is its own page:
  * its navigations go to the network first (falling back to the cached copy), never to the app's index.html.
  * Bump VERSION on every deploy that changes a shell file. */
-const VERSION = 'wwh-shell-v7';
-const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'manifest.webmanifest',
+const VERSION = 'wwh-shell-v8';
+const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'crew.js', 'owner.js', 'manifest.webmanifest',
   'accept/index.html', 'accept/accept.js', 'accept/accept.css',
   'assets/wrightway_logo_sage_transparent.png', 'assets/icon_192.png', 'assets/icon_512.png', 'assets/icon_512_maskable.png',
   'assets/icon_180_apple.png', 'assets/favicon.ico'];

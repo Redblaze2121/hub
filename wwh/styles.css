@@ -131,3 +131,49 @@ select, input[type=date] { width: 100%; font: inherit; padding: 10px 12px; min-h
 .day-w { font-size: .72rem; color: var(--muted); font-weight: 700; }
 .day-n { font-weight: 800; }
 .day-c { font-size: .8rem; color: var(--green); font-weight: 700; }
+
+/* ---------- session 3 ---------- */
+/* Top bar centre: logo with the sync indicator under it ("Updated 2 min ago ↻"; tap = sync now). */
+.top-c { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; }
+.top-c .wordmark { height: 26px; }
+.syncbtn { border: 0; background: transparent; color: #dfe8dd; font: inherit; font-size: .72rem; font-weight: 600; line-height: 1.1; padding: 4px 8px; margin-top: 2px;
+  min-height: 24px; white-space: nowrap; border-radius: 8px; cursor: pointer; }
+.syncbtn:hover { background: rgba(255,255,255,.08); }
+.syncbtn.sync-wait { color: #ffd27a; } .syncbtn.sync-bad { color: #ffb3a3; }
+/* Owner/Office: six tabs on a phone, so smaller labels than the two crew tabs. */
+.nav.nav-office a { font-size: .74rem; padding: 0 2px; letter-spacing: -.01em; min-width: 0; text-align: center; }
+@media (min-width: 700px) { body.role-office .nav.nav-office a { font-size: 1rem; flex: 0 1 140px; } }
+.btn-toggle.on { background: var(--sage); border-color: var(--sage); color: var(--ink); }
+.seg3 { grid-template-columns: 1fr 1fr 1fr; }
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 8px; }
+.grid3 .btn { padding: 8px 4px; font-size: .92rem; }
+.grid2.tight { align-items: center; }
+.sched-title { text-align: center; flex: 1; }
+.stop-task .num { background: var(--sage); color: var(--ink); }
+.week-day h2 a { text-decoration: none; }
+/* Month grid */
+.month-head, .month { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.month-head span { text-align: center; font-size: .72rem; font-weight: 700; color: var(--muted); padding: 4px 0; }
+.mday { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; min-height: 60px; padding: 4px 2px; border: 1px solid var(--line); border-radius: 8px;
+  color: var(--ink); text-decoration: none; line-height: 1.15; min-width: 0; }
+.mday-out { opacity: .45; }
+.mday-today { border: 2px solid var(--green); background: #eef3ed; }
+.mday-n { font-weight: 800; font-size: .9rem; }
+.mday-c { font-size: .85rem; color: var(--green); font-weight: 700; }
+.mday-s { font-size: .62rem; color: var(--amber); font-weight: 700; }
+/* Estimates */
+.filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.filters .btn { width: auto; margin: 0; }
+.qline { border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin: 8px 0; }
+.qline-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin-top: 6px; align-items: end; }
+.qline-grid input, .qline-grid select { min-height: 44px; }
+label.mini { font-size: .8rem; font-weight: 600; margin: 0; color: var(--muted); }
+label.mini input, label.mini select { margin-top: 2px; color: var(--ink); }
+.check-mini { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.check-mini input { width: 24px; height: 24px; accent-color: var(--green); }
+.btn-del { margin: 0; }
+input[type=number], input[type=email] { width: 100%; font: inherit; padding: 10px 12px; min-height: var(--tap); border: 2px solid var(--line); border-radius: 10px; }
+.picks .btn-pick { justify-content: flex-start; text-align: left; margin: 4px 0; }
+.totals .kv:last-child { font-weight: 800; }
+.row > select { flex: 1; }
+@media (min-width: 700px) { .qline-grid { grid-template-columns: 1fr 1fr 1.2fr auto auto; } }
