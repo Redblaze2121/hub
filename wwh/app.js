@@ -14,7 +14,10 @@
     Skipped: ['Skipped', 'skipped'], Moved: ['Moved', 'planned'], Cancelled: ['Cancelled', 'planned'],
     Draft: ['Draft', 'planned'], Sent: ['Sent', 'started'], Viewed: ['Viewed', 'started'], Accepted: ['Accepted', 'done'], Signed: ['Signed', 'done'],
     Active: ['Active', 'done'], Ended: ['Ended', 'planned'], Declined: ['Declined', 'skipped'], Expired: ['Expired', 'skipped'],
-    Lead: ['Lead', 'started'], Prospect: ['Prospect', 'started'], Paused: ['Paused', 'skipped'], Inactive: ['Inactive', 'planned'] };
+    Lead: ['Lead', 'started'], Prospect: ['Prospect', 'started'], Paused: ['Paused', 'skipped'], Inactive: ['Inactive', 'planned'],
+    Hold: ['On hold', 'skipped'], Held: ['Held', 'skipped'], Approved: ['Approved', 'started'], Pushing: ['Sending', 'started'], Open: ['Open', 'started'],
+    Processing: ['Processing', 'started'], Paid: ['Paid', 'done'], PaidOutOfBand: ['Paid', 'done'], Returned: ['Returned', 'skipped'], Void: ['Void', 'planned'],
+    Uncollectible: ['Uncollectible', 'skipped'], OK: ['OK', 'done'], Reminded: ['Reminded', 'started'], CallNeeded: ['Call needed', 'skipped'], OnHold: ['On hold', 'skipped'] };
   const SKIP_REASONS = [['Rain', 'Rain'], ['ClientRequest', 'Client asked'], ['NoAccess', 'No access'], ['Other', 'Other']];
   const CREWS = ['Maintenance', 'Horticulture', 'Landscape', 'Treatment', 'Irrigation'];
   const view = document.getElementById('view'), nav = document.getElementById('nav'), banner = document.getElementById('banner');
@@ -232,7 +235,7 @@
   /* ---------- router ---------- */
   const CREW_TABS = [['#/route', 'Route'], ['#/job', 'Job']];
   const OFFICE_TABS = [['#/schedule', 'Schedule'], ['#/clients', 'Clients'], ['#/estimates', 'Estimates'], ['#/invoices', 'Invoices'], ['#/approvals', 'Approvals']];
-  const TAB_OF = { stop: 'job', photo: 'job', today: 'schedule', visit: 'schedule', client: 'clients', property: 'clients', estimate: 'estimates' };
+  const TAB_OF = { stop: 'job', photo: 'job', today: 'schedule', visit: 'schedule', client: 'clients', property: 'clients', estimate: 'estimates', invoice: 'invoices' };
   U.crewScreens = U.crewScreens || {};
   U.officeScreens = U.officeScreens || {};
   function drawNav() {

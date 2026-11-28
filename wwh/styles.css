@@ -177,3 +177,17 @@ input[type=number], input[type=email] { width: 100%; font: inherit; padding: 10p
 .totals .kv:last-child { font-weight: 800; }
 .row > select { flex: 1; }
 @media (min-width: 700px) { .qline-grid { grid-template-columns: 1fr 1fr 1.2fr auto auto; } }
+
+/* billing (session 4): badges on Schedule, AR aging strip, hold reasons */
+.flags { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.flags:empty { display: none; }
+.badge { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 14px; border-radius: 999px; background: var(--green); color: var(--white);
+  font-weight: 700; text-decoration: none; font-size: .92rem; }
+.badge-warn { background: var(--amber); }
+.badge-bad { background: var(--red); }
+.aging { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 8px 0 12px; }
+@media (min-width: 520px) { .aging { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.aging-cell { display: flex; flex-wrap: wrap; column-gap: 6px; align-items: baseline; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; }
+.aging-cell strong { font-size: .95rem; white-space: nowrap; }
+.reasons { color: var(--amber); font-size: .85rem; font-weight: 600; }
+.pm { margin: 12px 0; }

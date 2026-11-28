@@ -3,7 +3,9 @@
  *   lines, photos/notes, timeline; Move, Skip, Link to agreement, Open in Maps)
  *   Clients -> client page -> Property page (drill-in, not a top-level section)
  *   Estimates (status filter) -> Estimate editor (tier, lines, terms, Save / Send / Activate / Cancel, timeline)
- *   Invoices and Approvals (placeholders until billing, session 4), Settings (Owner only).
+ *   Approvals (Clean / Held / Needs info, Approve all clean) and Invoices (status tabs, AR aging, search) -> invoice detail
+ *   (lines, totals, Stripe links, visits, payments, timeline; Approve, Edit lines, Hold, Record check/cash, Resend, Copy pay link,
+ *   Release hold, Void for Owner); billing block on the client page; billing badges on Schedule; Settings (Owner only, session 4).
  * Estimates, visits and invoices are separate objects with optional links that can be set at any time.
  * Office sees no prices on visits (the server strips them too). */
 (function () {
@@ -157,7 +159,7 @@
     const prevD = step ? ymdAdd(date, -step) : ymdAdd(date.slice(0, 8) + '01', -1).slice(0, 8) + '01', nextD = step ? ymdAdd(date, step) : ymdAdd(date.slice(0, 8) + '28', 7).slice(0, 8) + '01';
     const panel = el('div', { class: 'panel', hidden: true });
     const crewSel = sel('crew-filter', [['', 'All crews']].concat(CREWS), crew, { onchange: e => { store.set('crewFilter', e.target.value); reload(); } });
-    const top = [
+    const top = [flagsBar(),
       el('div', { class: 'seg seg3', role: 'group', 'aria-label': 'View' }, ['day', 'week', 'month'].map(m =>
         el('a', { href: go(m, date), class: 'btn btn-toggle' + (m === mode ? ' on' : ''), 'aria-current': m === mode ? 'true' : false }, m[0].toUpperCase() + m.slice(1)))),
       el('div', { class: 'row between' }, el('a', { href: go(mode, prevD), class: 'btn btn-ghost btn-sm', 'aria-label': 'Previous ' + mode }, '‹'),
@@ -321,6 +323,7 @@
         el('span', { class: 'stop-main' }, el('strong', {}, (p.label ? p.label + ' · ' : '') + addr(p)), el('span', { class: 'muted' }, [p.crew, p.route_day].filter(Boolean).join(' · '))), el('span', { 'aria-hidden': 'true' }, '›')))))
         : el('p', { class: 'muted' }, 'No properties.'),
       el('h2', {}, 'Estimates and agreements'), agList(r.data.agreements),
+      billingBlock(c, r.data, () => clientPage([id])),
       el('h2', {}, 'Open invoices'), inv.length ? el('ul', { class: 'plain' }, inv.map(i => el('li', {}, el('div', { class: 'row between' },
         el('strong', {}, i.invoice_num ? '#' + i.invoice_num : (i.yb_invoice_num ? 'Yardbook #' + i.yb_invoice_num : i.invoice_id)), el('span', {}, money(i.amount_due_cents !== '' ? i.amount_due_cents : i.total_cents))),
         el('div', { class: 'muted small' }, i.status + (i.due_date ? ' · due ' + i.due_date : '') + (i.hold_reason ? ' · ' + i.hold_reason : '')))))
@@ -562,21 +565,189 @@
       link('‹ Estimates', '#/estimates', 'btn btn-ghost'));
   }
 
-  /* ======================= Invoices, Approvals, Settings ======================= */
+  /* ======================= Billing: flags, Approvals, Invoices, invoice detail (session 4) ======================= */
 
-  function invoices() {
-    screen('Invoices', el('div', { class: 'card' }, el('p', {}, el('strong', {}, 'Billing arrives in the next build.')),
-      el('p', { class: 'muted' }, 'Open invoices from Yardbook show on each client page. Invoice lists, aging and payments come with Stripe in session 4.')));
+  const INV_TABS = [['draft', 'Draft/Held'], ['approved', 'Approved/Sending'], ['open', 'Open'], ['processing', 'Processing'], ['paid', 'Paid'], ['other', 'Other']];
+  const invLabel = i => (i.invoice_num !== '' && i.invoice_num !== undefined ? '#' + i.invoice_num : i.yb_invoice_num ? 'Yardbook #' + i.yb_invoice_num : i.invoice_id);
+  const reasonsOf = r => (Array.isArray(r) ? r : String(r || '').split('; ').filter(Boolean));
+
+  // Badges on top of Schedule/Today: approvals waiting, call list, on hold, push failures, late jobs. Filled after the screen draws.
+  function flagsBar() {
+    const box = el('div', { class: 'flags', id: 'flags', 'aria-live': 'polite' });
+    A.call('getBillingFlags', {}).then(r => {
+      if (!r.ok) return;
+      const f = r.data, items = [[f.approvals_waiting, 'Approvals waiting', '#/approvals'], [f.call_list, 'Call list', '#/invoices/open'],
+        [f.on_hold, 'On hold', '#/invoices/open'], [f.push_failures, 'Push failures', '#/approvals']].filter(x => x[0] > 0)
+        .map(x => link(x[1] + ' ' + x[0], x[2], 'badge' + (x[1] === 'Approvals waiting' ? '' : ' badge-warn')));
+      if (f.late_jobs && f.late_jobs.length) items.push(link('Late: ' + f.late_jobs.join(', '), isOwner() ? '#/settings' : '#/schedule', 'badge badge-bad'));
+      fill(box, items);
+    });
+    return box;
+  }
+
+  function approvalRowEl(r) {
+    return el('li', {}, el('a', { class: 'stop', href: '#/invoice/' + encodeURIComponent(r.invoice_id) },
+      el('span', { class: 'stop-main' }, el('strong', {}, r.client_name),
+        el('span', { class: 'muted' }, money(r.total_cents) + (r.usual_cents ? ' · usual ' + money(r.usual_cents) : '') + ' · ' + r.line_count + ' line(s) · ' + r.kind),
+        r.reasons.length ? el('span', { class: 'reasons' }, r.reasons.join(' · ')) : null), chip(r.status)));
   }
 
   async function approvals() {
     screen('Approvals', el('p', { class: 'muted' }, 'Loading…'));
     const r = await A.call('listApprovals', {});
-    const live = r.ok && r.data && Array.isArray(r.data.items);
-    screen('Approvals', el('div', { class: 'card' }, el('p', {}, el('strong', {}, 'Billing arrives in the next build.')),
-      el('p', { class: 'muted' }, live ? r.data.items.length + ' item(s) waiting.' : 'Invoice drafts to approve will appear here once billing is switched on. Nothing is waiting.')),
-      el('p', { class: 'muted small' }, 'Accepted and signed estimates wait under Estimates → Accepted / Signed for you to activate.'),
+    if (!r.ok) return screen('Approvals', errBox(r.error));
+    const d = r.data, g = d.groups, clean = g.Clean;
+    const all = btn('Approve all clean (' + clean.length + ')', async () => {
+      if (!confirm('Approve ' + clean.length + ' clean invoice(s), ' + money(d.clean_total_cents) + ' in all?\n\nThey go to Stripe on the next send run (every 10 minutes) if billing is on.')) return;
+      all.disabled = true;
+      const res = await A.call('approveAllClean', {});
+      if (!res.ok) { all.disabled = false; return toast(errMsg(res.error)); }
+      toast(res.data.approved + ' approved' + (res.data.skipped.length ? ' · ' + res.data.skipped.length + ' skipped' : '')); approvals();
+    }, 'btn-primary', { id: 'approve-all', disabled: !clean.length });
+    const section = (title, rows, note) => [el('h2', {}, title + ' (' + rows.length + ')'), note ? el('p', { class: 'muted small' }, note) : null,
+      rows.length ? el('ul', { class: 'stops', id: 'grp-' + title.replace(/\s/g, '') }, rows.map(approvalRowEl)) : el('p', { class: 'muted' }, 'None.')];
+    screen('Approvals', all, d.role === 'Office' ? el('p', { class: 'muted small' }, 'Office approves clean drafts up to ' + money(d.office_max_cents) + '. Held ones wait for Justin.') : null,
+      section('Clean', clean), section('Held', g.Held, 'Over a limit, custom pricing, first invoice, or held by hand. Owner approves.'),
+      section('Needs info', g.NeedsInfo, 'Missing billing email or address: fix the client, then open the invoice.'),
+      el('h2', {}, 'Estimates to activate'), el('p', { class: 'muted small' }, 'Accepted and signed estimates wait under Estimates → Accepted / Signed.'),
       link('Estimates to activate', '#/estimates/Accepted', 'btn btn-ghost'));
+  }
+
+  function agingStrip(aging) {
+    return el('div', { class: 'aging', id: 'aging', role: 'list', 'aria-label': 'Money owed by age' }, (aging || []).map(b => el('div', { class: 'aging-cell', role: 'listitem' },
+      el('span', { class: 'muted small' }, b.bucket + ' days'), el('strong', {}, money(b.cents)), el('span', { class: 'muted small' }, b.count + ' inv.'))));
+  }
+
+  function invoiceRow(i) {
+    return el('li', {}, el('a', { class: 'stop', href: '#/invoice/' + encodeURIComponent(i.invoice_id) },
+      el('span', { class: 'stop-main' }, el('strong', {}, i.client_name || i.client_id),
+        el('span', { class: 'muted' }, invLabel(i) + ' · ' + money(i.amount_due_cents !== '' && UNPAID.indexOf(i.status) >= 0 ? i.amount_due_cents : i.total_cents) +
+          (i.due_date ? ' · due ' + i.due_date : '') + (i.days_past_due ? ' · ' + i.days_past_due + ' d late' : '')),
+        i.hold_reason ? el('span', { class: 'reasons' }, i.hold_reason) : null, i.last_error ? el('span', { class: 'error small' }, i.last_error) : null), chip(i.status)));
+  }
+  const UNPAID = ['Open', 'Processing', 'Returned'];
+
+  async function invoices(args) {
+    const tab = INV_TABS.some(x => x[0] === args[0]) ? args[0] : 'draft', q = el('input', { id: 'inv-q', type: 'search', placeholder: 'Client or invoice #', autocomplete: 'off', value: store.get('invQ') });
+    const out = el('div', {});
+    const head = r => [el('div', { class: 'filters', role: 'group', 'aria-label': 'Status' }, INV_TABS.map(([k, t]) => el('a', { href: '#/invoices/' + k,
+      class: 'btn btn-sm btn-toggle' + (k === tab ? ' on' : ''), 'aria-current': k === tab ? 'true' : false }, t + (r && r.counts[k] ? ' ' + r.counts[k] : '')))),
+      r ? agingStrip(r.aging) : null, el('label', { for: 'inv-q', class: 'visually-hidden' }, 'Search'), q];
+    let t = null;
+    const run = async () => {
+      const r = await A.call('listInvoices', { status: tab, q: q.value.trim() });
+      if (!r.ok) return screen('Invoices', head(null), errBox(r.error));
+      fill(out, r.data.invoices.length ? el('ul', { class: 'stops', id: 'inv-list' }, r.data.invoices.map(invoiceRow)) : el('p', { class: 'muted' }, 'No invoices here.'));
+      screen('Invoices', head(r.data), out);
+      q.focus({ preventScroll: true });
+    };
+    q.addEventListener('input', () => { store.set('invQ', q.value); clearTimeout(t); t = setTimeout(run, 300); });
+    screen('Invoices', head(null), el('p', { class: 'muted' }, 'Loading…'));
+    run();
+  }
+
+  function editLinesPanel(panel, d, reload) {
+    const rows = d.lines.map(l => ({ line_id: l.line_id, name: l.name, description: l.description || '', qty: l.qty, unit_price_cents: l.unit_price_cents, taxable: l.taxable === true, source: l.source }));
+    const box = el('div', {}), msg = el('div', {});
+    const draw = () => fill(box, rows.map((l, i) => el('div', { class: 'qline' },
+      el('input', { type: 'text', value: l.name, maxlength: '200', 'aria-label': 'Line ' + (i + 1) + ' name', oninput: e => { l.name = e.target.value; } }),
+      el('div', { class: 'qline-grid' },
+        el('label', { class: 'mini' }, 'Qty', el('input', { type: 'number', value: String(l.qty), min: '0', step: '0.01', inputmode: 'decimal', oninput: e => { l.qty = Number(e.target.value); } })),
+        el('label', { class: 'mini' }, 'Each $', el('input', { type: 'text', value: dollars(l.unit_price_cents), inputmode: 'decimal', oninput: e => { const c = cents(e.target.value); l.unit_price_cents = isNaN(c) || c === '' ? 0 : c; } })),
+        el('label', { class: 'mini check-mini' }, el('input', { type: 'checkbox', checked: l.taxable || false, onchange: e => { l.taxable = e.target.checked; } }), 'Tax'),
+        btn('Delete', () => { rows.splice(i, 1); draw(); }, 'btn-ghost btn-sm btn-del', { 'aria-label': 'Delete line ' + (i + 1) })))));
+    draw();
+    panel.hidden = false;
+    fill(panel, el('h2', {}, 'Edit lines'), el('p', { class: 'muted small' }, 'A deleted visit line is not charged. Changed prices make the invoice custom (Owner approves).'), box,
+      btn('Add line', () => { rows.push({ name: '', qty: 1, unit_price_cents: 0, taxable: false }); draw(); }, 'btn-ghost'), msg,
+      el('div', { class: 'grid2' }, btn('Save lines', async () => {
+        if (rows.some(l => !String(l.name).trim())) return fill(msg, el('p', { class: 'error' }, 'Every line needs a name.'));
+        const r = await A.call('editInvoiceLines', { invoice_id: d.invoice.invoice_id, lines: rows });
+        if (!r.ok) return fill(msg, errBox(r.error));
+        toast('Lines saved'); reload();
+      }, 'btn-primary', { id: 'save-lines' }), btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost')));
+  }
+
+  function paymentPanel(panel, d, reload) {
+    const amt = el('input', { id: 'pay-amt', type: 'text', inputmode: 'decimal', value: dollars(d.invoice.amount_due_cents !== '' ? d.invoice.amount_due_cents : d.invoice.total_cents) });
+    const m = sel('pay-method', ['Check', 'Cash', 'Zelle', 'Other'], 'Check'), dt = el('input', { id: 'pay-date', type: 'date', value: today() });
+    const no = el('input', { id: 'pay-no', type: 'text', maxlength: '40', inputmode: 'numeric' }), note = el('input', { id: 'pay-note', type: 'text', maxlength: '300' }), msg = el('div', {});
+    panel.hidden = false;
+    fill(panel, el('h2', {}, 'Record a payment'), field('Amount ($)', amt), field('Method', m), field('Date', dt), field('Check number', no), field('Note', note), msg,
+      el('div', { class: 'grid2' }, btn('Record', async () => {
+        const c = cents(amt.value);
+        if (!(c > 0)) return fill(msg, el('p', { class: 'error' }, 'Enter the amount received.'));
+        const r = await A.call('recordPayment', { invoice_id: d.invoice.invoice_id, amount_cents: c, method: m.value, date: dt.value, check_no: no.value.trim(), note: note.value.trim() });
+        if (!r.ok) return fill(msg, errBox(r.error));
+        toast(r.data.invoice.status === 'Paid' ? 'Paid in full' : 'Payment recorded'); reload();
+      }, 'btn-primary', { id: 'pay-save' }), btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost')));
+    amt.focus();
+  }
+
+  async function invoiceDetail(args) {
+    const id = args[0] || '';
+    screen('Invoice', el('p', { class: 'muted' }, 'Loading…'));
+    const r = await A.call('getInvoice', { invoice_id: id });
+    if (!r.ok) return screen('Invoice', errBox(r.error), link('‹ Invoices', '#/invoices', 'btn btn-ghost'));
+    const d = r.data, i = d.invoice, can = d.can || {}, panel = el('div', { class: 'panel', hidden: true }), msg = el('div', { 'aria-live': 'polite' }), reload = () => invoiceDetail([id]);
+    const act = async (fn, extra, done) => { const res = await A.call(fn, Object.assign({ invoice_id: i.invoice_id }, extra || {})); if (!res.ok) return fill(msg, errBox(res.error)); toast(done); reload(); };
+    const officeOver = U.me().role === 'Office' && d.office_max_cents !== undefined && Number(i.total_cents) > d.office_max_cents;
+    const holdP = () => { const t = el('input', { id: 'hold-why', type: 'text', maxlength: '200' }); panel.hidden = false;
+      fill(panel, el('h2', {}, 'Hold — why?'), field('Reason', t), el('div', { class: 'grid2' }, btn('Hold', () => (t.value.trim() ? act('holdInvoice', { reason: t.value.trim() }, 'Held') : t.focus()), 'btn-amber'),
+        btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost'))); t.focus(); };
+    const voidP = () => { const rb = el('input', { id: 'void-rebill', type: 'checkbox' }); panel.hidden = false;
+      fill(panel, el('h2', {}, 'Void ' + d.label + '?'), el('p', { class: 'muted small' }, i.stripe_invoice_id ? 'The Stripe invoice is voided too; the client can no longer pay it.' : 'Nothing was sent to Stripe.'),
+        el('label', { class: 'check', for: 'void-rebill' }, rb, el('span', {}, 'Bill these visits again later')),
+        el('div', { class: 'grid2' }, btn('Void', () => act('voidInvoice', { reason: 'voided in the app', release_visits: rb.checked }, 'Voided'), 'btn-amber', { id: 'void-go' }),
+          btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost'))); };
+    const copyLink = async () => { try { await navigator.clipboard.writeText(i.hosted_url); toast('Pay link copied'); } catch (e) { toast(i.hosted_url); } };
+    const actions = el('div', { class: 'grid2 actions', id: 'inv-actions' },
+      can.approve ? btn('Approve', () => act('approveInvoice', {}, 'Approved'), 'btn-primary', { id: 'inv-approve', disabled: officeOver, title: officeOver ? 'Over the Office approval limit' : false }) : null,
+      can.edit ? btn('Edit lines…', () => editLinesPanel(panel, d, reload), 'btn-ghost', { id: 'inv-edit' }) : null,
+      can.hold ? btn('Hold…', holdP, 'btn-amber', { id: 'inv-hold' }) : null,
+      can.record ? btn('Record check/cash…', () => paymentPanel(panel, d, reload), 'btn-sage', { id: 'inv-record' }) : null,
+      can.resend ? btn('Resend', () => act('resendInvoice', {}, 'Sent again'), 'btn-ghost', { id: 'inv-resend' }) : null,
+      i.hosted_url ? btn('Copy pay link', copyLink, 'btn-ghost', { id: 'inv-copy' }) : null,
+      can.release ? btn('Release hold', async () => { const res = await A.call('releaseHold', { client_id: d.client.client_id }); if (!res.ok) return fill(msg, errBox(res.error)); toast(res.data.visits_released + ' visit(s) back on the schedule'); reload(); }, 'btn-primary', { id: 'inv-release' }) : null,
+      can.void ? btn('Void…', voidP, 'btn-ghost', { id: 'inv-void' }) : null);
+    const lineList = el('ul', { class: 'plain', id: 'inv-lines' }, d.lines.map(l => el('li', { class: 'row between' },
+      el('span', {}, (l.description || l.name) + (Number(l.qty) !== 1 ? ' × ' + l.qty : '') + (l.source === 'BankCredit' ? ' · credit' : '')), el('span', {}, money(l.amount_cents)))));
+    screen(d.label + ' · ' + (d.client.display_name || ''),
+      el('div', { class: 'row between' }, chip(i.status), el('span', { class: 'muted' }, i.kind + ' · ' + i.invoice_id + (i.source === 'yardbook_open' ? ' · from Yardbook' : ''))),
+      el('div', { class: 'card' }, kv('Client', link(d.client.display_name || i.client_id, '#/client/' + encodeURIComponent(i.client_id))),
+        d.client.collections_status && d.client.collections_status !== 'OK' ? kv('Collections', chip(d.client.collections_status)) : null,
+        kv('Period', i.period_from && i.period_to ? (i.period_from === i.period_to ? i.period_from : i.period_from + ' – ' + i.period_to) : ''), kv('Due', i.due_date),
+        i.hold_reason ? kv('Held because', i.hold_reason) : null, i.last_error ? kv('Last problem', i.last_error) : null,
+        i.approved_by ? kv('Approved', fmtWhen(i.approved_at) + ' by ' + i.approved_by) : null, i.collection === 'ChargeAutomatically' ? kv('Autopay', 'charged to the saved method') : null),
+      el('div', { class: 'card totals', id: 'inv-totals' }, kv('Subtotal', money(i.subtotal_cents)), Number(i.discount_cents) ? kv('Credits', '-' + money(i.discount_cents)) : null,
+        kv(i.stripe_invoice_id ? 'Tax (Stripe)' : 'Tax (estimate)', money(i.tax_cents)), kv('Total', money(i.total_cents)), kv('Paid', money(i.amount_paid_cents || 0)), kv('Balance due', money(i.amount_due_cents))),
+      d.links.hosted_url || d.links.pdf_url ? el('div', { class: 'grid2' }, d.links.hosted_url ? ext('Open Stripe invoice', d.links.hosted_url, 'btn btn-ghost') : null,
+        d.links.pdf_url ? ext('PDF', d.links.pdf_url, 'btn btn-ghost') : null) : null,
+      msg, actions, panel,
+      el('h2', {}, 'Lines'), d.lines.length ? lineList : el('p', { class: 'muted' }, 'No lines.'),
+      el('h2', {}, 'Visits'), visitList(d.visits),
+      el('h2', {}, 'Payments'), d.payments.length ? el('ul', { class: 'plain', id: 'inv-payments' }, d.payments.map(p => el('li', { class: 'row between' },
+        el('span', {}, p.date + ' · ' + p.method + (p.check_no ? ' #' + p.check_no : '') + ' · ' + p.status), el('span', {}, money(p.amount_cents))))) : el('p', { class: 'muted' }, 'None yet.'),
+      el('h2', {}, 'Timeline'), el('ul', { class: 'plain' }, (d.timeline || []).map(t => el('li', {}, el('strong', {}, t.what), ' · ', fmtWhen(t.at), t.by ? ' · ' + t.by : '', t.detail ? el('div', { class: 'muted small' }, t.detail) : null))),
+      link('‹ Invoices', '#/invoices', 'btn btn-ghost'));
+  }
+
+  // Client page billing block: mode (save), autopay, terms, collections badge, prepay balance, invoices, Build invoice now.
+  function billingBlock(c, d, reload) {
+    const owner = isOwner(), mode = sel('bill-mode', [['PerVisit', 'Per visit (invoice when done)'], ['Monthly', 'Monthly (one invoice on the 1st)']], c.billing_mode || 'PerVisit');
+    const save = btn('Save', async () => { const r = await A.call('setClientBilling', { client_id: c.client_id, billing_mode: mode.value }); if (!r.ok) return toast(errMsg(r.error)); toast('Billing mode saved'); }, 'btn-ghost btn-sm', { id: 'bill-save' });
+    const build = owner ? btn('Build invoice now', async () => {
+      if (!confirm('Make a draft invoice now from every unbilled finished visit of this client?')) return;
+      const r = await A.call('buildDrafts', { client_id: c.client_id });
+      if (!r.ok) return toast(errMsg(r.error));
+      toast(r.data.drafts.length ? 'Draft ' + r.data.drafts.join(', ') + ' ready in Approvals' : 'Nothing unbilled'); reload();
+    }, 'btn-sage', { id: 'bill-build' }) : null;
+    const inv = d.invoices || [];
+    return [el('h2', {}, 'Billing'), el('div', { class: 'card', id: 'billing-block' },
+      el('label', { for: 'bill-mode' }, 'Billing mode'), el('div', { class: 'row' }, mode, save),
+      kv('Collections', chip(c.collections_status || 'OK')), kv('Autopay', c.autopay === true ? (c.pm_default_id ? 'On (saved method)' : 'On, but no saved method yet') : 'Off'),
+      kv('Payment terms', c.payment_terms), d.prepay_balance_cents !== '' && d.prepay_balance_cents !== undefined ? kv('Prepay balance', money(d.prepay_balance_cents)) : null),
+      build, el('h3', {}, 'Invoices'), inv.length ? el('ul', { class: 'stops' }, inv.slice(0, 12).map(invoiceRow)) : el('p', { class: 'muted' }, 'None yet.')];
   }
 
   async function settings() {
@@ -584,8 +755,24 @@
     screen('Settings', el('p', { class: 'muted' }, 'Loading…'));
     const r = await A.call('getSettings');
     if (!r.ok) return screen('Settings', errBox(r.error));
-    const props = r.data.script_properties || {};
-    screen('Settings', el('p', { class: 'muted' }, 'Read-only. Schema ' + r.data.schema_version + '.'),
+    const props = r.data.script_properties || {}, b = r.data.billing || {}, test = b.stripe_mode === 'test';
+    const toggle = (key, on, label) => btn(label + ': ' + (on ? 'ON' : 'off'), async () => {
+      if (!confirm('Turn ' + key + ' ' + (on ? 'off' : 'ON') + ' (Stripe test mode)?')) return;
+      const res = await A.call('setBillingSwitch', { key, value: !on });
+      if (!res.ok) return toast(errMsg(res.error));
+      toast(key + ' ' + (res.data[key === 'AUTO_SEND' ? 'auto_send' : 'billing_enabled'] ? 'on' : 'off')); settings();
+    }, on ? 'btn-amber' : 'btn-ghost', { id: 'sw-' + key, 'aria-pressed': String(!!on) });
+    const caps = b.caps || {}, poll = b.poll_stripe || {};
+    screen('Settings', el('p', { class: 'muted' }, 'Schema ' + r.data.schema_version + '.'),
+      el('h2', {}, 'Billing'), el('div', { class: 'card', id: 'billing-panel' },
+        kv('Stripe mode', el('strong', { id: 'stripe-mode' }, test ? 'TEST' : 'LIVE')), kv('Key for this mode', b.key_present ? 'present' : 'not set'),
+        kv('Ready', b.ready ? 'yes' : 'no (' + (b.ready_why || '?') + ')'), kv('BILLING_ENABLED', b.billing_enabled ? 'true' : 'false'), kv('AUTO_SEND', b.auto_send ? 'true' : 'false'),
+        kv('Caps per send run', caps.max_invoices_per_run + ' invoices / ' + money(caps.max_cents_per_run)), kv('Hold over', money(caps.hold_over_cents) + ' or ' + caps.hold_usual_pct + '% of usual'),
+        kv('Office approves up to', money(caps.office_approve_max_cents)), kv('CUTOVER_DATE', b.cutover_date || '(blank: live refused)'),
+        kv('Last Stripe check', poll.last_ok ? fmtWhen(poll.last_ok) + ' · ' + poll.status : poll.status || 'never')),
+      test ? el('div', { class: 'grid2' }, toggle('BILLING_ENABLED', b.billing_enabled, 'Billing'), toggle('AUTO_SEND', b.auto_send, 'Auto-send')) : null,
+      el('p', { class: 'muted small', id: 'live-note' }, test ? 'These two switches work here in test mode only. In live mode they are changed in the WWH Data → Settings sheet (or the editor), never from the app.'
+        : 'Live mode: billing switches are changed in the WWH Data → Settings sheet only.'),
       el('h2', {}, 'Script properties'), el('div', { class: 'card' }, Object.keys(props).map(k => el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('span', {}, props[k])))),
       el('h2', {}, 'Settings tab'), el('div', { class: 'card' }, (r.data.settings || []).map(s => el('div', { class: 'kv' }, el('span', { class: 'muted' }, s.key), el('span', {}, String(s.value)),
         s.note ? el('small', { class: 'muted' }, s.note) : null))));
@@ -593,6 +780,6 @@
 
   Object.assign(U.officeScreens, {
     schedule, today: args => schedule(['day'].concat(args)), visit: visitDetail, clients, client: clientPage, property: propertyPage,
-    estimates, estimate: estimateEditor, invoices, approvals, settings
+    estimates, estimate: estimateEditor, invoices, invoice: invoiceDetail, approvals, settings
   });
 })();

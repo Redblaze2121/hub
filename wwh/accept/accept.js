@@ -7,7 +7,10 @@
 (function () {
   'use strict';
   const CFG = window.WWH || {}, isMock = !CFG.API_URL, view = document.getElementById('view');
-  const token = decodeURIComponent((location.hash || '').replace(/^#\/?/, '')).trim();
+  // Links are #<token>; Stripe Checkout returns to #pm=ok&token=<token> or #pm=skip&token=<token> (session 4).
+  const hash = decodeURIComponent((location.hash || '').replace(/^#\/?/, '')).trim();
+  const back = /^pm=(ok|skip)&token=([0-9a-fA-F]{64})$/.exec(hash);
+  const token = back ? back[2] : hash, pmReturn = back ? back[1] : '';
   let q = null;
 
   function el(tag, attrs, ...kids) {
@@ -89,6 +92,15 @@
       el('p', {}, 'Please contact Wright Way Landscaping for a new link.'));
   }
 
+  // Optional: save a card or bank account for future invoices (setup-mode Stripe Checkout; nothing is charged).
+  function pmBlock(extra) {
+    if (pmReturn === 'ok') return el('p', { class: 'note', id: 'pm-msg' }, extra && extra.pm_status === 'Saved' ? 'Payment method saved. Thank you!' : 'Thanks! We are confirming your payment method.');
+    if (pmReturn === 'skip') return el('p', { class: 'muted', id: 'pm-msg' }, 'No payment method saved. You can pay each invoice by card or bank from the invoice email.');
+    if (!extra || !extra.checkout_url) return null;
+    return el('div', { class: 'pm' }, el('a', { href: extra.checkout_url, class: 'btn btn-ghost btn-xl', id: 'save-pm', rel: 'noopener' }, 'Save a payment method (optional)'),
+      el('p', { class: 'muted small' }, 'Card or bank account, saved securely with Stripe for your future invoices. Nothing is charged now.'));
+  }
+
   function doneScreen(extra) {
     const signed = q.status === 'Signed' || !!q.signed_at, who = q.accepted_by ? ', ' + q.accepted_by.split(' ')[0] : '';
     show(signed ? 'Signed. Thank you' + who + '!' : 'Accepted. Thank you' + who + '!',
@@ -96,6 +108,7 @@
         el('p', {}, (signed ? 'Your agreement was signed ' : 'Your quote was accepted ') + fmtWhen(q.signed_at || q.accepted_at) + '.'),
         el('p', {}, el('strong', {}, 'What happens next: '), signed ? 'we will call you to set an installation date for your robot mower.' : 'we will confirm your start date and put your first visit on the schedule.'),
         el('p', {}, q.payment_note)),
+      pmBlock(extra),
       extra && extra.emailed_to ? el('p', {}, 'A signed copy was emailed to ' + extra.emailed_to + '.') : (signed ? el('p', {}, 'We will email you a signed copy.') : null),
       el('p', { class: 'acc-addr' }, addressLine(q.property)), lineTable(), terms(false), contactLine());
   }
@@ -125,7 +138,7 @@
       act.disabled = true; msg.replaceChildren(el('p', { class: 'muted' }, 'Sending…'));
       const r = await call('publicAccept', { name: nameIn.value.trim(), email: emailIn.value.trim(), agent: navigator.userAgent });
       act.disabled = false;
-      if (r.ok) { q = r.data; return doneScreen(); }
+      if (r.ok) { q = r.data; return doneScreen(r.data); }
       if (r.error && r.error.code === 'expired') return expired();
       msg.replaceChildren(errorBox(r));
     }
@@ -171,7 +184,10 @@
       return show('Your quote', errorBox(r), el('button', { type: 'button', class: 'btn btn-primary', onclick: boot }, 'Try again'));
     }
     q = r.data;
-    if (r.data.link === 'done') return doneScreen();
+    if (r.data.link === 'done') {
+      if (pmReturn === 'ok') { const pm = await call('publicPaymentMethod', {}); return doneScreen(pm.ok ? pm.data : {}); }
+      return doneScreen();
+    }
     quoteScreen();
   }
   boot();
