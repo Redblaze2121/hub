@@ -96,7 +96,7 @@
         el('p', {}, (signed ? 'Your agreement was signed ' : 'Your quote was accepted ') + fmtWhen(q.signed_at || q.accepted_at) + '.'),
         el('p', {}, el('strong', {}, 'What happens next: '), signed ? 'we will call you to set an installation date for your robot mower.' : 'we will confirm your start date and put your first visit on the schedule.'),
         el('p', {}, q.payment_note)),
-      extra && extra.download_url ? el('a', { class: 'btn btn-primary', href: extra.download_url, target: '_blank', rel: 'noopener' }, 'Download signed copy') : null,
+      extra && extra.emailed_to ? el('p', {}, 'A signed copy was emailed to ' + extra.emailed_to + '.') : (signed ? el('p', {}, 'We will email you a signed copy.') : null),
       el('p', { class: 'acc-addr' }, addressLine(q.property)), lineTable(), terms(false), contactLine());
   }
 
