@@ -7,7 +7,8 @@
 (function () {
   'use strict';
   // Retried on network failure with the same opId. uploadPhoto is safe to repeat (server dedupes on event_id).
-  const MUTATING = { postEvents: 1, uploadPhoto: 1, approveInvoice: 1, runBilling: 1, runP4P: 1, adminImport: 1, rainDay: 1,
+  const MUTATING = { postEvents: 1, uploadPhoto: 1, approveInvoice: 1, approveAllClean: 1, holdInvoice: 1, editInvoiceLines: 1, voidInvoice: 1,
+    recordPayment: 1, resendInvoice: 1, buildDrafts: 1, createPrepayInvoice: 1, releaseHold: 1, setClientBilling: 1, setBillingSwitch: 1, runP4P: 1, adminImport: 1, rainDay: 1,
     changeRuleFrequency: 1, moveVisit: 1, addVisit: 1, setRouteOrder: 1, skipVisit: 1, addTask: 1, createAgreement: 1, updateAgreement: 1,
     deleteAgreement: 1, sendAgreement: 1, activateAgreement: 1, setVisitAgreement: 1 };
   const REFRESH_CODES = { unauthorized_token: 1, unauthorized_missing: 1 };
