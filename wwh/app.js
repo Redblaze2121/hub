@@ -272,7 +272,7 @@
     }
     const res = await A.fetchFor('getToday', date ? { date } : {});
     if (res.ok) {
-      const snap = { date: res.data.date, stops: scrub(res.data.stops || []), by_crew: res.data.by_crew || null, fetched_at: new Date().toISOString() };
+      const snap = { date: res.data.date, stops: scrub(res.data.stops || []), by_crew: res.data.by_crew || null, up_next: res.data.up_next || [], fetched_at: new Date().toISOString() };
       if (own) await Q.kvSet('today', snap);
       return { snap, fresh: true };
     }
@@ -328,13 +328,16 @@
   /* ---------- router ---------- */
   // P4P pass: crew get a small "Me" tab (scorecard + equipment quick log); Office get a Team tab; the Owner opens Team from Settings.
   const CREW_TABS = [['#/route', 'Route'], ['#/job', 'Job'], ['#/all', 'All jobs', 'nav-small'], ['#/me', 'Me', 'nav-small']];
-  const OFFICE_TABS = [['#/schedule', 'Schedule'], ['#/clients', 'Clients'], ['#/estimates', 'Estimates'], ['#/invoices', 'Invoices'], ['#/approvals', 'Approvals']];
-  const TAB_OF = { stop: 'job', photo: 'job', today: 'schedule', visit: 'schedule', client: 'clients', property: 'clients', estimate: 'estimates', invoice: 'invoices' };
+  // Hub merge: Inbox is a top-nav tab on a laptop (nav-wide: hidden under 700 px, where the Dashboard's work row links Inbox / Pipeline / Tasks).
+  const OFFICE_TABS = [['#/inbox', 'Inbox', 'nav-wide'], ['#/schedule', 'Schedule'], ['#/clients', 'Clients'], ['#/estimates', 'Estimates'], ['#/invoices', 'Invoices'], ['#/approvals', 'Approvals']];
+  const TAB_OF = { stop: 'job', photo: 'job', today: 'schedule', visit: 'schedule', client: 'clients', property: 'clients', estimate: 'estimates', invoice: 'invoices',
+    pipeline: 'inbox', tasks: 'inbox' };
   U.crewScreens = U.crewScreens || {};
   U.officeScreens = U.officeScreens || {};
   function drawNav() {
     const items = isCrew() ? CREW_TABS : OFFICE_TABS.concat(me.role === 'Owner' ? [['#/settings', 'Settings']] : [['#/team', 'Team']]);
-    const name = location.hash.split('/')[1] || (isCrew() ? 'route' : 'dashboard'), cur = '#/' + (name === 'team' && me.role === 'Owner' ? 'settings' : TAB_OF[name] || name);
+    const name = location.hash.split('/')[1] || (isCrew() ? 'route' : 'dashboard'),
+      cur = '#/' + ((name === 'team' || name === 'activity') && me.role === 'Owner' ? 'settings' : name === 'activity' ? 'team' : TAB_OF[name] || name);
     nav.replaceChildren(...items.map(([h, t, cls]) => el('a', { href: h, class: cls || false, 'aria-current': h === cur ? 'page' : false }, t)));
     nav.className = 'nav' + (isCrew() ? '' : ' nav-office');
     nav.hidden = false;
@@ -415,7 +418,7 @@
     const d = r.data;
     await Q.kvSet('me', d.me);
     if (d.today && d.me.role === 'Crew') {
-      await Q.kvSet('today', { date: d.today.date, stops: scrub(d.today.stops || []), by_crew: null, fetched_at: new Date().toISOString() });
+      await Q.kvSet('today', { date: d.today.date, stops: scrub(d.today.stops || []), by_crew: null, up_next: d.today.up_next || [], fetched_at: new Date().toISOString() });
     }
     if (d.timesheet && d.me.role === 'Crew') { serverMins = d.timesheet.total_minutes; drawClock(); }
     if (!known) return;

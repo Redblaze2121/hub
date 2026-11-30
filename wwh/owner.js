@@ -485,6 +485,7 @@
         : el('p', { class: 'muted' }, 'None open.'),
       el('h2', {}, 'Upcoming visits'), visitList(r.data.visits_upcoming),
       el('h2', {}, 'Recent visits'), visitList(r.data.visits_recent),
+      U.clientHubBlocks ? U.clientHubBlocks(r.data, () => { A.forceFresh(); clientPage([id]); }) : null,   // hub merge: follow-ups, tasks, site visits, messages
       el('h2', {}, 'Recurring rules'), !rr.ok ? errBox(rr.error) : rules.length ? el('ul', { class: 'plain' }, rules.map(x => el('li', {},
         el('div', { class: 'row between' }, el('strong', {}, x.title), chip(x.status === 'Active' ? 'Active' : 'Ended')),
         el('div', { class: 'muted' }, ruleLine(x)), el('div', { class: 'muted small' }, propName(x.property_id) + ' · from ' + x.effective_from + (x.effective_to ? ' to ' + x.effective_to : '') +
@@ -845,6 +846,8 @@
     const today_ = d.today || { crews: [] }, est = d.estimates || {}, leads = d.leads || {};
     const rev = owner && d.revenue ? d.revenue : null, ch = rev ? pct(rev.mtd.total_cents, rev.ly.total_cents) : null;
     screen('Dashboard', dashTabs(''),
+      U.workNav ? U.workNav('', d.inbox_new) : null,
+      U.doNextBlock ? U.doNextBlock(d.do_next) : null,   // hub merge: Do-next is the top layer (top 5 + show more)
       el('section', { id: 'dash-flags', 'aria-label': 'Needs attention' }, flags.length ? el('div', { class: 'fcards' }, flags)
         : el('p', { class: 'allclear', id: 'dash-clear' }, 'All clear: nothing needs you right now.')),
       el('h2', {}, 'Today'),
@@ -1316,7 +1319,7 @@
       // P4P pass: the Team section (team.js) lives here for the Owner (Office has a Team tab).
       el('h2', {}, 'Team'), el('div', { class: 'card', id: 'team-links' }, el('div', { class: 'grid2' },
         link('People', '#/team/people', 'btn btn-ghost'), link('Timesheets', '#/team/timesheets', 'btn btn-ghost'),
-        link('P4P pay runs', '#/team/p4p', 'btn btn-ghost'), link('Equipment', '#/team/equipment', 'btn btn-ghost'))),
+        link('P4P pay runs', '#/team/p4p', 'btn btn-ghost'), link('Equipment', '#/team/equipment', 'btn btn-ghost'), link('Activity (undo)', '#/activity', 'btn btn-ghost'))),
       el('h2', {}, 'Billing'), el('div', { class: 'card', id: 'billing-panel' },
         kv('Stripe mode', el('strong', { id: 'stripe-mode' }, test ? 'TEST' : 'LIVE')), kv('Key for this mode', b.key_present ? 'present' : 'not set'),
         kv('Ready', b.ready ? 'yes' : 'no (' + (b.ready_why || '?') + ')'), kv('BILLING_ENABLED', b.billing_enabled ? 'true' : 'false'), kv('AUTO_SEND', b.auto_send ? 'true' : 'false'),

@@ -11,7 +11,10 @@
     recordPayment: 1, resendInvoice: 1, buildDrafts: 1, createPrepayInvoice: 1, releaseHold: 1, setClientBilling: 1, setBillingSwitch: 1, adminImport: 1, rainDay: 1,
     changeRuleFrequency: 1, moveVisit: 1, addVisit: 1, setRouteOrder: 1, claimVisit: 1, skipVisit: 1, addTask: 1, createAgreement: 1, updateAgreement: 1,
     deleteAgreement: 1, sendAgreement: 1, activateAgreement: 1, setVisitAgreement: 1, setVisitPinned: 1, setShopProperty: 1, addMarketingSpend: 1, setClientLeadSource: 1,
-    createP4PRun: 1, approveP4PRun: 1, markP4PPaid: 1, voidP4PRun: 1, adjustTimesheet: 1, updateEmployee: 1, addEmployee: 1, saveEquipment: 1, logEquipment: 1, saveServiceInterval: 1 };
+    createP4PRun: 1, approveP4PRun: 1, markP4PPaid: 1, voidP4PRun: 1, adjustTimesheet: 1, updateEmployee: 1, addEmployee: 1, saveEquipment: 1, logEquipment: 1, saveServiceInterval: 1,
+    // hub merge (1.8.0)
+    setInboxStatus: 1, inboxToFollowUp: 1, inboxToTask: 1, linkInboxClient: 1, addFollowUp: 1, updateFollowUp: 1, addOfficeTask: 1, updateOfficeTask: 1,
+    taskPhotosFolder: 1, undo: 1, addSiteVisit: 1, acceptSuggestion: 1, dismissSuggestion: 1, draftReply: 1 };
   const REFRESH_CODES = { unauthorized_token: 1, unauthorized_missing: 1 };
   const NET_RETRY_MS = [1000, 3000, 8000];
   const TOKEN_KEY = 'wwh.idToken';
@@ -165,6 +168,7 @@
   const P4P = ['listP4PRuns', 'getP4PRun', 'previewP4P'], TEAM = ['listEmployees', 'listTimesheets', 'bootstrap', 'getCapacity', 'getDashboard', 'myScorecard', 'getScorecard', 'previewP4P'];
   const INVOICES = ['bootstrap', 'listApprovals', 'listInvoices', 'getInvoice', 'getBillingFlags', 'getClient', 'getSchedule', 'getToday', 'getVisit', 'getDashboard', 'getAnalysis'];
   const AGREEMENTS = ['listAgreements', 'getAgreement', 'getClient', 'getProperty', 'getVisit', 'listRules', 'getSchedule', 'getToday', 'bootstrap', 'getDashboard', 'getCapacity', 'recommendDay'];
+  const HUB = ['listInbox', 'listPipeline', 'listTasks', 'listMyTasks', 'getDoNext', 'getDashboard', 'getClient', 'listSuggestions', 'listActivity', 'getToday', 'bootstrap'];
   const INVALIDATES = {
     postEvents: VISITS.concat(['getBillingFlags', 'listApprovals']), uploadPhoto: ['getVisit', 'getProperty'],
     rainDay: VISITS, moveVisit: VISITS, addVisit: VISITS, setRouteOrder: VISITS, claimVisit: VISITS, skipVisit: VISITS, addTask: VISITS, setVisitAgreement: VISITS.concat(['getAgreement']),
@@ -180,7 +184,11 @@
     // P4P pass
     createP4PRun: P4P, approveP4PRun: P4P, markP4PPaid: P4P, voidP4PRun: P4P, updateEmployee: TEAM, addEmployee: TEAM,
     adjustTimesheet: ['listTimesheets', 'myTimesheet', 'myScorecard', 'getScorecard', 'previewP4P', 'bootstrap'],
-    saveEquipment: ['listEquipment'], logEquipment: ['listEquipment'], saveServiceInterval: ['listEquipment']
+    saveEquipment: ['listEquipment'], logEquipment: ['listEquipment'], saveServiceInterval: ['listEquipment'],
+    // hub merge: inbox, pipeline, tasks, suggestions, activity all feed Do-next and the client page
+    setInboxStatus: HUB, inboxToFollowUp: HUB, inboxToTask: HUB, linkInboxClient: HUB, addFollowUp: HUB, updateFollowUp: HUB, addOfficeTask: HUB,
+    updateOfficeTask: HUB, taskPhotosFolder: HUB, undo: HUB.concat(VISITS), addSiteVisit: HUB.concat(VISITS), acceptSuggestion: HUB.concat(VISITS, AGREEMENTS),
+    dismissSuggestion: HUB, draftReply: HUB
   };   // a mutation not listed here (adminImport) clears everything
   let cdbp = null, forceUntil = 0;
   const pending = {};

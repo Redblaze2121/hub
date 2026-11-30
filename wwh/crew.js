@@ -47,7 +47,7 @@
     const today = r.snap;
     const stops = today.stops, done = stops.filter(s => shownStatus(s.visit) === 'Done').length, legs = routeLegs(stops);
     const head = [el('p', { class: 'muted' }, today.date + ' · ' + stops.length + ' stops · ' + done + ' done'),
-      !r.fresh ? el('p', { class: 'note' }, 'Offline copy from ' + fmtTime(today.fetched_at)) : null];
+      !r.fresh ? el('p', { class: 'note' }, 'Offline copy from ' + fmtTime(today.fetched_at)) : null, upNext(today.up_next)];
     if (CFG.MAPS_KEY && stops.length) {
       head.push(el('div', { class: 'seg', role: 'group', 'aria-label': 'Show as' },
         btn('List', () => { routeMode = 'list'; crewRoute(); }, 'btn-toggle', { 'aria-pressed': String(routeMode === 'list') }),
@@ -188,11 +188,39 @@
     toast('Started: ' + stopTitle(s));
     location.hash = '#/job/' + encodeURIComponent(v.visit_id);
   }
+  // Hub merge: "Up next" at the top of Route = the crew member's own office tasks due and today's site visits (from getToday).
+  function upNext(items) {
+    if (!items || !items.length) return null;
+    return el('section', { class: 'upnext', id: 'upnext', 'aria-label': 'Up next' }, el('h2', {}, 'Up next'),
+      el('ul', { class: 'plain' }, items.map(x => el('li', {}, el('a', { href: x.kind === 'task' ? '#/all/tasks' : (x.href || '#/route'), class: 'row between' },
+        el('span', {}, el('strong', {}, x.title), x.sub ? el('span', { class: 'muted small' }, ' · ' + x.sub) : null), x.overdue ? chip('Late') : null)))));
+  }
+  // All jobs > My tasks: office tasks assigned to this crew member (no money); Done closes one.
+  async function myTasks(seg) {
+    screen('All jobs', seg, el('p', { class: 'muted' }, 'Loading…'));
+    return U.swr([['listMyTasks', {}]], ([r]) => {
+      if (!r.ok) return screen('All jobs', seg, el('p', { class: 'error' }, errMsg(r.error)));
+      const ts = U.scrub(r.data.tasks || []);
+      return screen('All jobs', seg, el('p', { class: 'muted' }, 'Office tasks for you.'),
+        ts.length ? el('ul', { class: 'plain', id: 'my-tasks' }, ts.map(t => {
+          const b = btn('Done', async () => {
+            b.disabled = true;
+            const res = await A.call('updateOfficeTask', { task_id: t.task_id, patch: { status: 'Done' } });
+            if (!res.ok) { b.disabled = false; return toast(errMsg(res.error)); }
+            toast('Done: ' + t.title); A.forceFresh(); allJobs(['tasks']);
+          }, 'btn-sage', { 'aria-label': 'Done: ' + t.title });
+          return el('li', { class: 'card' }, el('strong', {}, t.title), el('div', { class: 'muted small' }, [t.due ? 'due ' + t.due : '', t.client_name, t.address].filter(Boolean).join(' · ')),
+            t.next_step ? el('div', { class: 'small' }, t.next_step) : null, t.instructions ? el('div', { class: 'muted small' }, t.instructions) : null, b);
+        })) : el('p', { class: 'muted' }, 'No tasks for you.'));
+    });
+  }
   async function allJobs(args) {
-    const sub = args[0] === 'routes' ? 'routes' : 'available';
-    const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Show' },
+    const sub = args[0] === 'routes' ? 'routes' : args[0] === 'tasks' ? 'tasks' : 'available';
+    const seg = el('div', { class: 'seg seg3', role: 'group', 'aria-label': 'Show' },
       link('Available', '#/all/available', 'btn btn-toggle' + (sub === 'available' ? ' on' : '')),
-      link('Other routes', '#/all/routes', 'btn btn-toggle' + (sub === 'routes' ? ' on' : '')));
+      link('Other routes', '#/all/routes', 'btn btn-toggle' + (sub === 'routes' ? ' on' : '')),
+      link('My tasks', '#/all/tasks', 'btn btn-toggle' + (sub === 'tasks' ? ' on' : '')));
+    if (sub === 'tasks') return myTasks(seg);
     screen('All jobs', seg, el('p', { class: 'muted' }, 'Loading…'));
     return U.swr([['getToday', { include_others: true }]], ([r]) => {
       if (!r.ok) return screen('All jobs', seg, el('p', { class: 'error' }, errMsg(r.error)), btn('Try again', () => { A.forceFresh(); allJobs(args); }, 'btn-primary'));
