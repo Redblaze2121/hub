@@ -339,3 +339,44 @@ main:has(.pipe) { max-width: 1400px; }
 .form-sheet input, .form-sheet select { width: 100%; }
 .sheet.form-sheet { left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); max-height: 80vh; overflow-y: auto; border-radius: 14px; max-width: 520px; margin: 0 auto; }
 input[type=time] { width: 100%; font: inherit; padding: 10px 12px; min-height: var(--tap); border: 2px solid var(--line); border-radius: 10px; background: var(--white); }
+
+/* ---------- property intelligence (1.9.0): Measure (full-screen satellite map), measurement / AI / calculator cards ---------- */
+.srcbadge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .8rem; font-weight: 700; white-space: nowrap; background: var(--grey); color: #444; }
+.src-Manual { background: var(--green); color: var(--white); }
+.src-Parcel { background: #e6eefa; color: #24446e; }
+.src-AI { background: #fff1d6; color: #7a4f00; }
+.src-Import { background: var(--sage); color: var(--ink); }
+.block { display: block; }
+.small-h { font-size: .95rem; margin: 12px 0 4px; color: var(--green); }
+.sugg-picks .check-mini { align-items: flex-start; padding: 4px 0; }
+.sugg-picks .check-mini input { flex: none; margin-top: 2px; }
+body.measuring { overflow: hidden; }
+.measure-full { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--white); }
+.measure-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: calc(4px + env(safe-area-inset-top)) 12px 4px; background: var(--green); color: var(--white); }
+.measure-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .95rem; }
+.measure-top .btn { width: auto; margin: 0; flex: none; }
+.measure-top .btn:disabled { opacity: .55; }
+.measure-map { flex: 1 1 auto; min-height: 200px; background: #2b3a2a; }
+.stub-map { background: repeating-linear-gradient(45deg, #2f4a2e, #2f4a2e 12px, #355434 12px, #355434 24px); }
+.measure-panel { flex: none; max-height: 48vh; overflow-y: auto; padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); border-top: 2px solid var(--sage); box-sizing: border-box; }
+.measure-panel .btn { margin: 4px 0; }
+.kindseg .btn { width: 100%; }
+.kindseg .kind-Turf[aria-pressed="true"] { background: #4caf50; border-color: #4caf50; color: var(--ink); }
+.kindseg .kind-Bed[aria-pressed="true"] { background: #c47a2c; border-color: #c47a2c; color: var(--white); }
+.kindseg .kind-Hardscape[aria-pressed="true"] { background: #9aa5b1; border-color: #9aa5b1; color: var(--ink); }
+.measure-hint { margin: 4px 0; font-size: .9rem; }
+.measure-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tree-ctl { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.tree-ctl .btn { min-width: var(--tap); }
+.tree-n { min-width: 2ch; text-align: center; font-weight: 700; }
+.measure-totals { margin: 4px 0; }
+.mt-row { display: grid; grid-template-columns: 16px 1fr auto auto; gap: 8px; align-items: center; padding: 3px 0; border-bottom: 1px solid var(--line); font-size: .92rem; }
+.mt-row:last-child { border-bottom: 0; }
+.swatch { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+.swatch-tree { background: #2e7d32; border-radius: 50%; }
+@media (min-width: 900px) {
+  .measure-full { display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: auto minmax(0, 1fr); }
+  .measure-top { grid-column: 1 / -1; }
+  .measure-map { min-height: 0; }
+  .measure-panel { max-height: none; min-height: 0; border-top: 0; border-left: 2px solid var(--sage); }
+}

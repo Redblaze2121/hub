@@ -6,7 +6,8 @@
  *   Approvals (Clean / Held / Needs info, Approve all clean) and Invoices (status tabs, AR aging, search, New invoice by hand) -> invoice detail
  *   (lines, totals, Stripe links, visits, payments, timeline; Approve, Edit lines, Hold, Record check/cash, Resend, Copy pay link,
  *   Release hold, Void for Owner); billing block on the client page; billing badges on Schedule; Settings (Owner only, session 4;
- *   P4P pass: links into the Team section, team.js).
+ *   P4P pass: links into the Team section, team.js). 1.9.0: the property page's measurement / AI / calculator cards, the estimate editor's
+ *   "Suggested from measurements" chips and the Settings "Property intelligence" block come from property.js (U.propIntel).
  * Estimates, visits and invoices are separate objects with optional links that can be set at any time.
  * Office sees no prices on visits (the server strips them too). */
 (function () {
@@ -519,14 +520,17 @@
   function drawProperty(r, id) {
     if (!r.ok) return screen('Property', errBox(r.error), link('‹ Clients', '#/clients', 'btn btn-ghost'));
     const p = r.data.property, c = r.data.client;
+    // property intelligence (1.9.0, property.js): measurement card, AI analysis, calculators
+    const intelBox = el('div', { id: 'prop-intel' });
+    if (U.propIntel) U.propIntel.section(intelBox, p.property_id);
     screen(addr(p) || id, c ? el('p', {}, 'Client: ', link(c.display_name, '#/client/' + encodeURIComponent(c.client_id))) : null,
       el('p', { class: 'muted' }, fullAddr(p)),
       r.data.maps_url ? ext('Open in Maps', r.data.maps_url, 'btn btn-ghost') : null,
-      el('div', { class: 'card' }, kv('Access notes', p.access_notes), kv('Turf', p.turf_sqft ? p.turf_sqft + ' sq ft' : 'not measured'), kv('Beds', p.bed_notes || '—'),
+      el('div', { class: 'card' }, kv('Access notes', p.access_notes), kv('Bed notes', p.bed_notes || '—'),
         kv('Crew', p.crew), kv('Route day', p.route_day), kv('Status', p.status)),
-      el('div', { class: 'grid2' }, el('button', { type: 'button', class: 'btn btn-ghost', disabled: true, title: 'Measuring on the satellite map is coming soon', 'aria-describedby': 'measure-note' }, 'Measure'),
+      el('div', { class: 'grid2' }, link('Measure', '#/measure/' + encodeURIComponent(p.property_id), 'btn btn-ghost', ),
         link('New estimate', '#/estimate/new/' + encodeURIComponent(p.client_id) + '/' + encodeURIComponent(p.property_id), 'btn btn-primary')),
-      el('p', { class: 'muted small', id: 'measure-note' }, 'Measure: coming soon.'),
+      intelBox,
       el('h2', {}, 'Rules'), r.data.rules.length ? el('ul', { class: 'plain' }, r.data.rules.map(x => el('li', {}, el('div', { class: 'row between' }, el('strong', {}, x.title), chip(x.status === 'Active' ? 'Active' : 'Ended')),
         el('div', { class: 'muted' }, ruleLine(x) + ' · from ' + x.effective_from + (x.effective_to ? ' to ' + x.effective_to : ''))))) : el('p', { class: 'muted' }, 'No rules.'),
       el('h2', {}, 'Upcoming visits'), visitList(r.data.visits_upcoming),
@@ -703,8 +707,10 @@
       }, 'btn-ghost btn-sm');
       const ed = lineEditor(lines, o, { cadence: true, onEdit: mark, onDraw: drawTotals, empty: 'No lines yet. Load a tier or add lines.' });
       ed.draw();
+      // 1.9.0: "Suggested from measurements" chips (property.js); a tap adds the line like a catalog pick
+      const sugg = U.propIntel ? U.propIntel.chips(g.property_id, l => { lines.push(l); mark(); ed.draw(); }) : null;
       body = [el('h2', {}, 'Quote'), field('Kind', fields.kind), el('label', { for: 'ag-tier' }, 'Tier'), el('div', { class: 'row' }, fields.tier, loadTier),
-        el('h2', {}, 'Lines'), ed.nodes, totBox,
+        el('h2', {}, 'Lines'), sugg, ed.nodes, totBox,
         el('h2', {}, 'Terms'), field('Billing', fields.billing), field('Terms template', fields.template), field('Start date', fields.start),
         recurringKind(g.kind) ? recommendChips(g.property_id, freqOfLines(lines), d => { fields.start.value = d; dirty = true; }) : null, field('Valid until', fields.valid),
         field('Note to the client (shown on the quote)', fields.note)];
@@ -1330,6 +1336,7 @@
       el('p', { class: 'muted small', id: 'live-note' }, test ? 'These two switches work here in test mode only. In live mode they are changed in the WWH Data → Settings sheet (or the editor), never from the app.'
         : 'Live mode: billing switches are changed in the WWH Data → Settings sheet only.'),
       shopBlock(r.data.shop || {}), marketingBlock(),
+      U.propIntel ? U.propIntel.settingsBlock(r.data.property_intel) : null,
       perfBox(),
       el('h2', {}, 'Script properties'), el('div', { class: 'card' }, Object.keys(props).map(k => el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('span', {}, props[k])))),
       el('h2', {}, 'Settings tab'), el('div', { class: 'card' }, (r.data.settings || []).map(s => el('div', { class: 'kv' }, el('span', { class: 'muted' }, s.key), el('span', {}, String(s.value)),
