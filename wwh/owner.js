@@ -832,7 +832,7 @@
       const c = r.data.client || {}, props = r.data.properties || [], rate = (o && o.tax_rate_bp) || 825, exempt = c.tax_exempt === true;
       const p = sel('ni-prop', [['', 'No property']].concat(props.map(x => [x.property_id, (x.label ? x.label + ' · ' : '') + addr(x)])), props.length === 1 ? props[0].property_id : '');
       const k = sel('ni-kind', INV_KINDS, 'OneOff');
-      const note = el('textarea', { id: 'ni-note', rows: '2', maxlength: '200', placeholder: 'Why this invoice (shown in Approvals)' });
+      const note = el('textarea', { id: 'ni-note', rows: '2', maxlength: '200', placeholder: 'Printed on the invoice (the client sees it)' });
       const lines = [], totBox = el('div', { class: 'card totals', id: 'ni-totals' }), msg = el('div', { 'aria-live': 'polite' });
       const drawTotals = () => { const t = totalsOf(lines, rate, exempt);
         fill(totBox, kv('Subtotal', money(t.sub)), kv(exempt ? 'Tax (exempt)' : 'Estimated tax (' + (rate / 100) + '%)', money(t.tax)), kv('Total', money(t.total))); };
@@ -895,7 +895,7 @@
       el('div', { class: 'card' }, kv('Client', link(d.client.display_name || i.client_id, '#/client/' + encodeURIComponent(i.client_id))),
         d.client.collections_status && d.client.collections_status !== 'OK' ? kv('Collections', chip(d.client.collections_status)) : null,
         kv('Period', i.period_from && i.period_to ? (i.period_from === i.period_to ? i.period_from : i.period_from + ' – ' + i.period_to) : ''), kv('Due', i.due_date),
-        i.hold_reason ? kv('Held because', i.hold_reason) : null, i.last_error ? kv('Last problem', i.last_error) : null,
+        i.note ? kv('Note', i.note) : null, i.hold_reason ? kv('Held because', i.hold_reason) : null, i.last_error ? kv('Last problem', i.last_error) : null,
         i.approved_by ? kv('Approved', fmtWhen(i.approved_at) + ' by ' + i.approved_by) : null, i.collection === 'ChargeAutomatically' ? kv('Autopay', 'charged to the saved method') : null),
       el('div', { class: 'card totals', id: 'inv-totals' }, kv('Subtotal', money(i.subtotal_cents)), Number(i.discount_cents) ? kv('Credits', '-' + money(i.discount_cents)) : null,
         kv(i.stripe_invoice_id ? 'Tax (Stripe)' : 'Tax (estimate)', money(i.tax_cents)), kv('Total', money(i.total_cents)), kv('Paid', money(i.amount_paid_cents || 0)), kv('Balance due', money(i.amount_due_cents))),
