@@ -43,11 +43,23 @@
   }
 
   /* ---------- Route ---------- */
-  async function crewRoute() {
-    screen('Route', el('p', { class: 'muted' }, 'Loading…'));
-    const r = await U.loadToday();
-    today = r.snap;
-    if (!today) return screen('Route', el('p', { class: 'error' }, 'Could not load today: ' + errMsg(r.error)), btn('Try again', crewRoute, 'btn-primary'));
+  // Perf pass: the saved route draws at once; the server copy replaces it only if it changed. A copy under a minute old
+  // (a tab switch) costs no call; Refresh and Sync now always ask the server.
+  async function crewRoute(opts) {
+    const force = !!(opts && opts.force), seq = U.navSeq(), old = await Q.kvGet('today');
+    let shown = '';
+    if (old && old.date === U.me().today) { today = old; drawRoute({ snap: old, fresh: true }); shown = JSON.stringify(old.stops); }
+    else screen('Route', el('p', { class: 'muted' }, 'Loading…'));
+    const r = await U.loadToday(undefined, { force });
+    if (seq !== U.navSeq()) return;
+    if (shown && r.snap && (r.recent || (r.fresh && JSON.stringify(r.snap.stops) === shown))) return;
+    if (r.snap) today = r.snap;
+    drawRoute(r);
+  }
+  const refresh = () => crewRoute({ force: true });
+  function drawRoute(r) {
+    if (!r.snap) return screen('Route', el('p', { class: 'error' }, 'Could not load today: ' + errMsg(r.error)), btn('Try again', refresh, 'btn-primary'));
+    const today = r.snap;
     const stops = today.stops, done = stops.filter(s => shownStatus(s.visit) === 'Done').length, legs = routeLegs(stops);
     const head = [el('p', { class: 'muted' }, today.date + ' · ' + stops.length + ' stops · ' + done + ' done'),
       !r.fresh ? el('p', { class: 'note' }, 'Offline copy from ' + fmtTime(today.fetched_at)) : null];
@@ -57,7 +69,7 @@
         btn('Map', () => { routeMode = 'map'; crewRoute(); }, 'btn-toggle', { 'aria-pressed': String(routeMode === 'map') })));
     }
     const routeLinks = legs.map(l => ext(legs.length > 1 ? 'Open route in Maps (stops ' + l.from + '–' + l.to + ')' : 'Open whole route in Maps', l.url, 'btn btn-sage'));
-    if (!stops.length) return screen('Route', head, el('p', { class: 'muted' }, 'No stops today.'), btn('Refresh', crewRoute, 'btn-ghost'));
+    if (!stops.length) return screen('Route', head, el('p', { class: 'muted' }, 'No stops today.'), btn('Refresh', refresh, 'btn-ghost'));
     const body = CFG.MAPS_KEY && routeMode === 'map'
       ? el('img', { class: 'map', src: staticMapUrl(stops), alt: 'Map of today\'s ' + stops.length + ' stops, numbered in route order', width: '640', height: '480' })
       : el('ol', { class: 'stops' }, stops.map((s, i) => el('li', { class: 'stop-row' + (isTask(s) ? ' stop-task' : '') },
@@ -70,7 +82,7 @@
               s.visit.title ? el('span', { class: 'muted' }, s.visit.title) : null),
           chip(shownStatus(s.visit))),
         stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null)));
-    screen('Route', head, routeLinks, body, btn('Refresh', crewRoute, 'btn-ghost'));
+    screen('Route', head, routeLinks, body, btn('Refresh', refresh, 'btn-ghost'));
   }
 
   /* ---------- Job ---------- */
@@ -192,6 +204,7 @@
   }
 
   const job = args => crewJob(args[0] || '');
-  Object.assign(U.crewScreens, { route: crewRoute, today: crewRoute, job, stop: job, photo: job, sync: syncScreen });
+  const route = () => crewRoute();   // the router passes hash args; a route load is never forced
+  Object.assign(U.crewScreens, { route, today: route, job, stop: job, photo: job, sync: syncScreen });
   U.officeScreens.sync = syncScreen;
 })();

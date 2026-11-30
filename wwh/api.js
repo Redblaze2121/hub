@@ -120,6 +120,7 @@
     let res;
     try { res = await call1(fn, args, opts); } finally { inflight--; }
     noteCall(fn, t0, res);
+    if (res && res.ok && MUTATING[fn]) await invalidate(fn);
     return res;
   }
   async function call1(fn, args, opts) {
@@ -144,7 +145,7 @@
         if (MUTATING[fn] && (res.__http === 429 || res.__http >= 500) && tries < NET_RETRY_MS.length) { await sleep(NET_RETRY_MS[tries++]); continue; }
         return fail('server', 'Server error (HTTP ' + res.__http + (res.__notJson ? ', not JSON' : '') + ')', { opId, http: res.__http });
       }
-      if (res.ok) emit('wwh:apiok', { fn });
+      if (res.ok && !(opts && opts.quiet)) emit('wwh:apiok', { fn });
       if (!res.ok) {
         res.error = normErr(res.error);
         if (REFRESH_CODES[res.error.code] && !refreshed) { refreshed = true; setTokenExpired(); continue; }
@@ -153,13 +154,90 @@
     }
   }
 
+  /* ---------- read cache: stale-while-revalidate (perf pass) ----------
+   * The last good reply per (user, fn, args) lives in IndexedDB 'wwh-cache'. Screens draw it at once, then refresh in the
+   * background (skipped when it is under FRESH_MS old). A successful mutation deletes the related keys (INVALIDATES), so
+   * the screen it reloads asks the server. prime() lets the bootstrap call stand in for the calls it answers. */
+  const FRESH_MS = 60e3, CACHE_DB = 'wwh-cache';
+  const VISITS = ['bootstrap', 'getToday', 'getSchedule', 'getVisit', 'getClient', 'getProperty', 'listRules', 'myTimesheet'];
+  const INVOICES = ['bootstrap', 'listApprovals', 'listInvoices', 'getInvoice', 'getBillingFlags', 'getClient', 'getSchedule', 'getToday', 'getVisit'];
+  const AGREEMENTS = ['listAgreements', 'getAgreement', 'getClient', 'getProperty', 'getVisit', 'listRules', 'getSchedule', 'getToday', 'bootstrap'];
+  const INVALIDATES = {
+    postEvents: VISITS.concat(['getBillingFlags', 'listApprovals']), uploadPhoto: ['getVisit', 'getProperty'],
+    rainDay: VISITS, moveVisit: VISITS, addVisit: VISITS, setRouteOrder: VISITS, skipVisit: VISITS, addTask: VISITS, setVisitAgreement: VISITS.concat(['getAgreement']),
+    changeRuleFrequency: VISITS,
+    approveInvoice: INVOICES, approveAllClean: INVOICES, holdInvoice: INVOICES, editInvoiceLines: INVOICES, voidInvoice: INVOICES, recordPayment: INVOICES,
+    resendInvoice: INVOICES, buildDrafts: INVOICES, createPrepayInvoice: INVOICES, releaseHold: INVOICES,
+    setClientBilling: ['getClient', 'listClients', 'listInvoices', 'getInvoice'],
+    createAgreement: AGREEMENTS, updateAgreement: AGREEMENTS, deleteAgreement: AGREEMENTS, sendAgreement: AGREEMENTS, activateAgreement: AGREEMENTS,
+    setBillingSwitch: ['getSettings', 'bootstrap', 'getBillingStatus']
+  };   // a mutation not listed here (runP4P, adminImport) clears everything
+  let cdbp = null, forceUntil = 0;
+  const pending = {};
+  function cdb() {
+    if (cdbp) return cdbp;
+    cdbp = new Promise((ok, fail) => {
+      const r = indexedDB.open(CACHE_DB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('r');
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => fail(r.error);
+    }).catch(() => null);   // no IndexedDB (private mode): the app still works, uncached
+    return cdbp;
+  }
+  async function ctx(mode, fn) {
+    const d = await cdb();
+    if (!d) return undefined;
+    return new Promise(ok => {
+      let out; const t = d.transaction('r', mode), s = t.objectStore('r'), r = fn(s);
+      if (r) r.onsuccess = () => { out = r.result; };
+      t.oncomplete = () => ok(out); t.onerror = t.onabort = () => ok(undefined);
+    });
+  }
+  const who = () => (isMock ? 'mock:' + (window.WWHMock ? window.WWHMock.getRole() : '') : String(claims(token).email || '').toLowerCase());
+  function sortKeys(o) { if (!o || typeof o !== 'object' || Array.isArray(o)) return o; const r = {}; Object.keys(o).sort().forEach(k => { r[k] = sortKeys(o[k]); }); return r; }
+  const keyOf = (fn, args) => who() + '|' + fn + '|' + JSON.stringify(sortKeys(args || {}));
+  const cacheGet = key => ctx('readonly', s => s.get(key));
+  const cachePut = (key, data) => ctx('readwrite', s => s.put({ data, at: Date.now() }, key));
+  async function invalidate(fn) {
+    const fns = INVALIDATES[fn], me = who() + '|';
+    await ctx('readwrite', s => { const r = s.openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return;
+      const k = String(c.key), f = k.slice(me.length).split('|')[0];
+      if (k.indexOf(me) === 0 && (!fns || fns.indexOf(f) >= 0)) c.delete();
+      c.continue(); }; return null; });
+  }
+  const clearCache = () => ctx('readwrite', s => s.clear());
+  /** Background-refresh even fresh entries for the next ms (Sync now, Refresh buttons). */
+  const forceFresh = ms => { forceUntil = Date.now() + (ms || 3000); };
+  const forced = () => Date.now() <= forceUntil;
+  const isFresh = hit => !!hit && Date.now() - hit.at < FRESH_MS && !forced();
+
+  /** The server reply for (fn, args): a primed bootstrap part if one is on the way, else a call. A good reply is cached. */
+  async function fetchFor(fn, args, opts) {
+    const key = keyOf(fn, args);
+    let r = pending[key] ? await pending[key] : null;
+    if (!r) r = await call(fn, args, opts);
+    if (r && r.ok) await cachePut(key, r.data);
+    return r;
+  }
+  /** parts: {key: [fn, args]} answered by one promise that resolves to a reply whose data has those parts by key. */
+  function prime(parts, promise) {
+    Object.keys(parts).forEach(name => {
+      const [fn, args] = parts[name], key = keyOf(fn, args);
+      const p = promise.then(r => (r && r.ok ? (r.data[name] === undefined ? null : { ok: true, data: r.data[name] }) : r || null), () => null);
+      pending[key] = p;
+      p.then(x => { if (x && x.ok) cachePut(key, x.data); if (pending[key] === p) delete pending[key]; });
+    });
+  }
+
   function setTokenExpired() { exp = 0; }
 
   function signOut() {
+    clearCache();
     setToken('');
     if (!isMock && window.google && google.accounts) google.accounts.id.disableAutoSelect();
   }
 
   window.WWHApi = { call, uuid, isMock, setToken, hasValidToken, renderButton, signOut, errText, normErr, calls: () => callLog.slice(), inflight: () => inflight,
+    keyOf, cacheGet, cachePut, fetchFor, prime, invalidate, clearCache, forceFresh, forced, isFresh, FRESH_MS,
     email: () => (isMock ? '' : String(claims(token).email || '').toLowerCase()) };
 })();

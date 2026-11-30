@@ -25,7 +25,15 @@
   // replaceChildren() does not flatten arrays (field() returns two nodes), so every fill goes through here.
   const fill = (node, ...kids) => node.replaceChildren(...kids.flat(3).filter(k => k !== null && k !== undefined && k !== false && k !== ''));
   let quoteOpts = null;
-  async function options() { if (quoteOpts) return quoteOpts; const r = await A.call('quoteOptions'); if (r.ok) quoteOpts = r.data; return quoteOpts; }
+  // Catalog, tiers and templates change rarely: a saved copy under 10 minutes old is used without a call (perf pass).
+  async function options() {
+    if (quoteOpts) return quoteOpts;
+    const hit = await A.cacheGet(A.keyOf('quoteOptions', {})).catch(() => null);
+    if (hit && Date.now() - hit.at < 600e3) return (quoteOpts = hit.data);
+    const r = await A.fetchFor('quoteOptions', {});
+    quoteOpts = r.ok ? r.data : hit ? hit.data : null;
+    return quoteOpts;
+  }
 
   /* ======================= Schedule ======================= */
 
@@ -142,13 +150,22 @@
     else fill(body, ...clientPicker(c => withClient(c.client_id, c.display_name)), close);
   }
 
-  function scheduleArgs(args) {
-    let [mode, date] = args;
+  function scheduleArgs(args, todayYmd) {
+    let [mode, date] = args || [];
     if (/^\d{4}-\d{2}-\d{2}$/.test(mode || '')) { date = mode; mode = 'day'; }
     if (['day', 'week', 'month'].indexOf(mode) < 0) mode = store.get('schedMode') || 'day';
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) date = today();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) date = todayYmd || today();
     return { mode, date };
   }
+  // The getSchedule window for a Schedule hash; app.js asks for the same one in the bootstrap call on open.
+  function scheduleWindow(args, todayYmd) {
+    const { mode, date } = scheduleArgs(args, todayYmd);
+    let from = date, to = date;
+    if (mode === 'week') { from = mondayOf(date); to = ymdAdd(from, 6); }
+    if (mode === 'month') { from = mondayOf(date.slice(0, 8) + '01'); to = ymdAdd(from, 41); }
+    return { mode, date, from, to };
+  }
+  U.scheduleWindow = scheduleWindow;
 
   async function schedule(args) {
     const { mode, date } = scheduleArgs(args);
@@ -171,10 +188,11 @@
         btn('Add task…', () => taskPanel(panel, date, crew, reload), 'btn-sage')),
       panel];
     screen('Schedule', top, el('p', { class: 'muted' }, 'Loading…'));
-    let from = date, to = date;
-    if (mode === 'week') { from = mondayOf(date); to = ymdAdd(from, 6); }
-    if (mode === 'month') { from = mondayOf(date.slice(0, 8) + '01'); to = ymdAdd(from, 41); }
-    const r = await A.call('getSchedule', { from, to });
+    const { from, to } = scheduleWindow([mode, date]);
+    return U.swr([['getSchedule', { from, to }]], ([r]) => drawSchedule(r, { mode, date, from, to, crew, top, reload, go }));
+  }
+
+  function drawSchedule(r, { mode, date, from, to, crew, top, reload, go }) {
     if (!r.ok) return screen('Schedule', top, errBox(r.error), btn('Try again', reload, 'btn-primary'));
     const stops = r.data.stops.filter(s => !crew || s.visit.crew === crew);
     const byDay = {};
@@ -213,7 +231,9 @@
   async function visitDetail(args) {
     const id = args[0] || '';
     screen('Visit', el('p', { class: 'muted' }, 'Loading…'));
-    const r = await A.call('getVisit', { visit_id: id });
+    return U.swr([['getVisit', { visit_id: id }]], ([r]) => drawVisit(r, id));
+  }
+  function drawVisit(r, id) {
     if (!r.ok) return screen('Visit', errBox(r.error), link('‹ Schedule', '#/schedule', 'btn btn-ghost'));
     const d = r.data, v = d.visit, p = d.property, task = isTask(v), panel = el('div', { class: 'panel', hidden: true }), reload = () => visitDetail([id]);
     const out = el('div', {});
@@ -287,12 +307,13 @@
     let t = null, seq = 0;
     const run = async () => {
       const my = ++seq; fill(out, el('p', { class: 'muted' }, 'Searching…'));
-      const r = await A.call('listClients', { q: q.value.trim(), limit: 50 });
+      return U.swr([['listClients', { q: q.value.trim(), limit: 50 }]], ([r]) => {
       if (my !== seq) return;
       if (!r.ok) return fill(out, errBox(r.error));
       fill(out, el('p', { class: 'muted' }, r.data.total + ' found'), el('ul', { class: 'stops' }, r.data.clients.map(c => el('li', {},
         el('a', { class: 'stop', href: '#/client/' + encodeURIComponent(c.client_id) }, el('span', { class: 'stop-main' }, el('strong', {}, c.display_name),
           el('span', { class: 'muted' }, [c.billing_city, c.phone].filter(Boolean).join(' · '))), chip(c.status))))));
+      });
     };
     q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 300); });
     screen('Clients', el('label', { for: 'q' }, 'Search'), q, out);
@@ -308,7 +329,9 @@
   async function clientPage(args) {
     const id = args[0] || '';
     screen('Client', el('p', { class: 'muted' }, 'Loading…'));
-    const [r, rr] = await Promise.all([A.call('getClient', { client_id: id }), A.call('listRules', { client_id: id })]);
+    return U.swr([['getClient', { client_id: id }], ['listRules', { client_id: id }]], ([r, rr]) => drawClient(r, rr, id));   // both at once
+  }
+  function drawClient(r, rr, id) {
     if (!r.ok) return screen('Client', errBox(r.error), link('‹ Clients', '#/clients', 'btn btn-ghost'));
     const c = r.data.client || {}, owner = isOwner(), rules = rr.ok ? rr.data.rules : [], inv = r.data.open_invoices || [], props = r.data.properties || [];
     const propName = pid => { const p = props.find(x => x.property_id === pid); return p ? addr(p) : pid; };
@@ -341,7 +364,9 @@
   async function propertyPage(args) {
     const id = args[0] || '';
     screen('Property', el('p', { class: 'muted' }, 'Loading…'));
-    const r = await A.call('getProperty', { property_id: id });
+    return U.swr([['getProperty', { property_id: id }]], ([r]) => drawProperty(r, id));
+  }
+  function drawProperty(r, id) {
     if (!r.ok) return screen('Property', errBox(r.error), link('‹ Clients', '#/clients', 'btn btn-ghost'));
     const p = r.data.property, c = r.data.client;
     screen(addr(p) || id, c ? el('p', {}, 'Client: ', link(c.display_name, '#/client/' + encodeURIComponent(c.client_id))) : null,
@@ -366,7 +391,9 @@
   async function estimates(args) {
     const status = AG_STATUSES.indexOf(args[0]) >= 0 ? args[0] : '';
     screen('Estimates', el('p', { class: 'muted' }, 'Loading…'));
-    const r = await A.call('listAgreements', status ? { status } : {});
+    return U.swr([['listAgreements', status ? { status } : {}]], ([r]) => drawEstimates(r, status));
+  }
+  function drawEstimates(r, status) {
     const filters = el('div', { class: 'filters', role: 'group', 'aria-label': 'Status' }, [['', 'All']].concat(AG_STATUSES.map(s => [s, s])).map(([s, t]) =>
       el('a', { href: '#/estimates' + (s ? '/' + s : ''), class: 'btn btn-sm btn-toggle' + (s === status ? ' on' : ''), 'aria-current': s === status ? 'true' : false },
         t + (r.ok && s && r.data.counts[s] ? ' ' + r.data.counts[s] : ''))));
@@ -381,12 +408,12 @@
   // New estimate: client (search or preset) -> property -> kind -> tier -> Create draft.
   async function newEstimate(args) {
     const [clientId, propertyId] = args;
-    const o = await options();
+    const oP = options();   // catalog/tiers load while the client loads (perf pass: in parallel, not one after the other)
     const box = el('div', {}), out = el('div', {});
     screen('New estimate', box);
     async function step2(cid) {
       fill(box, el('p', { class: 'muted' }, 'Loading…'));
-      const r = await A.call('getClient', { client_id: cid });
+      const [r, o] = await Promise.all([A.call('getClient', { client_id: cid }), oP]);
       if (!r.ok) return fill(box, errBox(r.error));
       const props = r.data.properties || [];
       if (!props.length) return fill(box, el('p', { class: 'error' }, 'This client has no property yet. Add one in the sheet first.'));
@@ -574,7 +601,7 @@
   // Badges on top of Schedule/Today: approvals waiting, call list, on hold, push failures, late jobs. Filled after the screen draws.
   function flagsBar() {
     const box = el('div', { class: 'flags', id: 'flags', 'aria-live': 'polite' });
-    A.call('getBillingFlags', {}).then(r => {
+    U.swr([['getBillingFlags', {}]], ([r]) => {
       if (!r.ok) return;
       const f = r.data, items = [[f.approvals_waiting, 'Approvals waiting', '#/approvals'], [f.call_list, 'Call list', '#/invoices/open'],
         [f.on_hold, 'On hold', '#/invoices/open'], [f.push_failures, 'Push failures', '#/approvals']].filter(x => x[0] > 0)
@@ -594,7 +621,9 @@
 
   async function approvals() {
     screen('Approvals', el('p', { class: 'muted' }, 'Loading…'));
-    const r = await A.call('listApprovals', {});
+    return U.swr([['listApprovals', {}]], ([r]) => drawApprovals(r));
+  }
+  function drawApprovals(r) {
     if (!r.ok) return screen('Approvals', errBox(r.error));
     const d = r.data, g = d.groups, clean = g.Clean;
     const all = btn('Approve all clean (' + clean.length + ')', async () => {
@@ -634,13 +663,12 @@
       class: 'btn btn-sm btn-toggle' + (k === tab ? ' on' : ''), 'aria-current': k === tab ? 'true' : false }, t + (r && r.counts[k] ? ' ' + r.counts[k] : '')))),
       r ? agingStrip(r.aging) : null, el('label', { for: 'inv-q', class: 'visually-hidden' }, 'Search'), q];
     let t = null;
-    const run = async () => {
-      const r = await A.call('listInvoices', { status: tab, q: q.value.trim() });
+    const run = () => U.swr([['listInvoices', { status: tab, q: q.value.trim() }]], ([r]) => {
       if (!r.ok) return screen('Invoices', head(null), errBox(r.error));
       fill(out, r.data.invoices.length ? el('ul', { class: 'stops', id: 'inv-list' }, r.data.invoices.map(invoiceRow)) : el('p', { class: 'muted' }, 'No invoices here.'));
       screen('Invoices', head(r.data), out);
       q.focus({ preventScroll: true });
-    };
+    });
     q.addEventListener('input', () => { store.set('invQ', q.value); clearTimeout(t); t = setTimeout(run, 300); });
     screen('Invoices', head(null), el('p', { class: 'muted' }, 'Loading…'));
     run();
@@ -687,7 +715,9 @@
   async function invoiceDetail(args) {
     const id = args[0] || '';
     screen('Invoice', el('p', { class: 'muted' }, 'Loading…'));
-    const r = await A.call('getInvoice', { invoice_id: id });
+    return U.swr([['getInvoice', { invoice_id: id }]], ([r]) => drawInvoice(r, id));
+  }
+  function drawInvoice(r, id) {
     if (!r.ok) return screen('Invoice', errBox(r.error), link('‹ Invoices', '#/invoices', 'btn btn-ghost'));
     const d = r.data, i = d.invoice, can = d.can || {}, panel = el('div', { class: 'panel', hidden: true }), msg = el('div', { 'aria-live': 'polite' }), reload = () => invoiceDetail([id]);
     const act = async (fn, extra, done) => { const res = await A.call(fn, Object.assign({ invoice_id: i.invoice_id }, extra || {})); if (!res.ok) return fill(msg, errBox(res.error)); toast(done); reload(); };
@@ -769,7 +799,9 @@
   async function settings() {
     if (!isOwner()) return screen('Settings', el('p', { class: 'muted' }, 'Owner only.'));
     screen('Settings', el('p', { class: 'muted' }, 'Loading…'));
-    const r = await A.call('getSettings');
+    return U.swr([['getSettings', {}]], ([r]) => drawSettings(r));
+  }
+  function drawSettings(r) {
     if (!r.ok) return screen('Settings', errBox(r.error));
     const props = r.data.script_properties || {}, b = r.data.billing || {}, test = b.stripe_mode === 'test';
     const toggle = (key, on, label) => btn(label + ': ' + (on ? 'ON' : 'off'), async () => {

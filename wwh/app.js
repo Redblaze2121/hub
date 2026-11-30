@@ -23,7 +23,11 @@
   const view = document.getElementById('view'), nav = document.getElementById('nav'), banner = document.getElementById('banner');
   const topL = document.getElementById('topl'), topC = document.getElementById('topc'), topR = document.getElementById('topr'), sheet = document.getElementById('sheet');
   const U = window.WWHApp = window.WWHApp || {};
-  let me = null, sync = Q.status(), clock = null, serverMins = null, lastFresh = 0, syncing = false;
+  let me = null, sync = Q.status(), clock = null, serverMins = null, lastFresh = 0, syncing = false, navSeq = 0;
+  // One quiet line above the screen: "showing a saved copy, could not refresh: …" (perf pass, stale-while-revalidate).
+  const notice = document.createElement('p');
+  notice.id = 'notice'; notice.className = 'notice'; notice.setAttribute('role', 'status'); notice.hidden = true;
+  view.parentNode.insertBefore(notice, view);
 
   /* ---------- tiny DOM helpers (textContent only, never innerHTML with data) ---------- */
   function el(tag, attrs, ...kids) {
@@ -104,9 +108,12 @@
     syncing = true; drawSync();
     try { await Q.retryAll(); } catch (e) { /* the queue keeps its own error */ }
     syncing = false;
-    render();   // refetch the current screen; a successful call updates "Updated …"
+    A.forceFresh();
+    render();   // refetch the current screen (even a fresh cached copy); a successful call updates "Updated …"
   }
-  window.addEventListener('wwh:apiok', () => { lastFresh = Date.now(); drawSync(); });
+  window.addEventListener('wwh:apiok', () => { lastFresh = Date.now(); hideNotice(); drawSync(); });
+  function showNotice(text) { notice.textContent = text; notice.hidden = false; }
+  function hideNotice() { notice.hidden = true; notice.textContent = ''; }
   setInterval(() => { if (me) drawSync(); }, 30000);
   window.addEventListener('online', () => me && drawSync());
   window.addEventListener('offline', () => me && drawSync());
@@ -177,7 +184,7 @@
     await tap(type, payload ? { payload } : {});
     clock.log.push(Object.assign({ at: Date.now() }, logItem));
     await Q.kvSet('clock', clock);
-    if (type === 'clock_in') loadToday();   // spec 6: route snapshot on clock-in
+    if (type === 'clock_in') loadToday(undefined, { force: true });   // spec 6: route snapshot on clock-in
     serverMins = null; drawClock(); refreshServerHours();
   }
   function toggleClock() {
@@ -219,17 +226,69 @@
     return Q.enqueue(Object.assign({ type }, fields, gps || {}), opts && opts.blob);
   }
 
-  /** getToday with an IndexedDB copy for offline use (crew route snapshot). */
-  async function loadToday(date) {
-    const res = await A.call('getToday', date ? { date } : {});
+  /**
+   * getToday with an IndexedDB copy for offline use (crew route snapshot). A snapshot under a minute old is used as is
+   * (tab switches cost no call) unless opts.force; the bootstrap call fills it on app open (A.prime).
+   */
+  async function loadToday(date, opts) {
+    const own = !date || date === me.today;
+    if (own && !(opts && opts.force) && !A.forced()) {
+      const snap = await Q.kvGet('today');
+      if (snap && snap.date === me.today && Date.now() - Date.parse(snap.fetched_at) < A.FRESH_MS) return { snap, fresh: true, recent: true };
+    }
+    const res = await A.fetchFor('getToday', date ? { date } : {});
     if (res.ok) {
       const snap = { date: res.data.date, stops: scrub(res.data.stops || []), by_crew: res.data.by_crew || null, fetched_at: new Date().toISOString() };
-      if (!date || date === me.today) await Q.kvSet('today', snap);
+      if (own) await Q.kvSet('today', snap);
       return { snap, fresh: true };
     }
     const cached = await Q.kvGet('today');
     if (cached && (!date || cached.date === date)) return { snap: cached, fresh: false, error: res.error };
     return { snap: null, error: res.error };
+  }
+
+  /* ---------- stale-while-revalidate screens (perf pass) ---------- */
+
+  // A screen the person is working in (an open panel, focus in a form field) is not redrawn under them.
+  function busy() {
+    const a = document.activeElement;
+    return !!view.querySelector('.panel:not([hidden])') || !!(a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'search');
+  }
+  /**
+   * swr([[fn, args], ...], draw, opts): draw(replies) at once from the saved copies, then refresh in the background
+   * (not when every copy is under a minute old) and draw again only if something changed. A failed refresh keeps the copy
+   * on screen and says so in the notice line. draw gets replies shaped like A.call's ({ok, data} | {ok:false, error}).
+   */
+  async function swr(reqs, draw, opts) {
+    const seq = navSeq, keys = reqs.map(([f, a]) => A.keyOf(f, a));
+    const hits = await Promise.all(keys.map(k => A.cacheGet(k).catch(() => null)));
+    const all = hits.every(Boolean), here = () => seq === navSeq;
+    if (all && here()) {
+      const at = Math.min(...hits.map(h => h.at));
+      lastFresh = at; drawSync();
+      await draw(hits.map(h => ({ ok: true, data: h.data })), { cached: true, at });
+      if (hits.every(A.isFresh)) return;
+    }
+    const res = await Promise.all(reqs.map(([f, a]) => A.fetchFor(f, a, opts && opts.callOpts)));
+    if (!here()) return;
+    const bad = res.find(r => !r.ok);
+    if (all) {
+      if (bad) showNotice('Showing the copy from ' + ago(Math.min(...hits.map(h => h.at))) + '. ' + errMsg(bad.error));
+      const changed = res.some((r, i) => r.ok && JSON.stringify(r.data) !== JSON.stringify(hits[i].data));
+      if (!changed) return;
+      const merged = res.map((r, i) => (r.ok ? r : { ok: true, data: hits[i].data }));
+      if (busy() && !(opts && opts.always)) {
+        showNotice('Newer data is ready.');
+        notice.append(' ', btn('Show it', () => { hideNotice(); draw(merged, { cached: false, changed: true }); }, 'btn-ghost btn-sm'));
+        return;
+      }
+      return draw(merged, { cached: false, changed: true });
+    }
+    return draw(res.map((r, i) => (r.ok || !hits[i] ? r : { ok: true, data: hits[i].data })), { cached: false });
+  }
+  /** Warm the cache for a likely next screen, quietly (no "Updated" change, no redraw). Skipped when the copy is fresh. */
+  async function prefetch(fn, args) {
+    try { const k = A.keyOf(fn, args), hit = await A.cacheGet(k); if (A.isFresh(hit) || !navigator.onLine) return; await A.fetchFor(fn, args, { quiet: true }); } catch (e) { /* only a warm-up */ }
   }
 
   /* ---------- router ---------- */
@@ -248,6 +307,8 @@
 
   function render() {
     if (!me) return;
+    navSeq++;
+    hideNotice();
     closeSheet();
     const parts = location.hash.split('/').slice(1).map(x => decodeURIComponent(x || '')), name = parts[0], args = parts.slice(1);
     drawNav(); drawClock(); drawSync();
@@ -269,25 +330,70 @@
   }
 
   const enterHooks = [];
-  async function enter(who) {
+  async function enter(who, booting) {
     me = who; me.email = String(me.email || '').toLowerCase();
     document.body.className = isCrew() ? 'role-crew' : 'role-office';
     for (const f of enterHooks) await f(me);
     await loadClock();
     Q.setUser(me.email);
-    drawAvatar(); drawClock(); refreshServerHours();
+    drawAvatar(); drawClock();
+    if (!booting) refreshServerHours();   // on open the bootstrap reply carries the hours
     const home = isCrew() ? '#/route' : '#/schedule';
     if (!location.hash || location.hash === '#/') location.hash = home; else render();
   }
 
+  /* ---------- bootstrap: the first screen in one call (perf pass) ---------- */
+  const localYmd = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  // The Schedule window the owner's first screen will ask for, so the bootstrap reply files under the same cache key.
+  function bootArgs(today) {
+    const parts = location.hash.split('/').slice(1).map(x => decodeURIComponent(x || '')), name = parts[0] || 'schedule';
+    if ((name === 'schedule' || name === 'today') && U.scheduleWindow) { const w = U.scheduleWindow(parts.slice(1), today); return { date: today, from: w.from, to: w.to }; }
+    return { date: today };
+  }
+  /** Starts bootstrap and lets it answer whoAmI / getToday / myTimesheet / getSchedule / getBillingFlags for this load. */
+  function startBootstrap(known) {
+    const today = (known && known.today) || localYmd(), args = bootArgs(today), crew = known && known.role === 'Crew';
+    const p = A.call('bootstrap', args);
+    const parts = { me: ['whoAmI', {}] };
+    if (!known || crew) Object.assign(parts, { today: ['getToday', {}], timesheet: ['myTimesheet', {}] });
+    if (!known || !crew) Object.assign(parts, { schedule: ['getSchedule', { from: args.from || today, to: args.to || today }], flags: ['getBillingFlags', {}] });
+    A.prime(parts, p);
+    p.then(r => afterBootstrap(r, known));
+    return p;
+  }
+  async function afterBootstrap(r, known) {
+    if (!r.ok) {
+      if (known && me) showNotice('Showing the last saved copy. ' + errMsg(r.error));
+      if (known && me && r.error && (r.error.code === 'unknown_employee' || r.error.code === 'inactive_employee')) { me = null; signInScreen(notListedMsg); }
+      return;
+    }
+    const d = r.data;
+    await Q.kvSet('me', d.me);
+    if (d.today && d.me.role === 'Crew') {
+      await Q.kvSet('today', { date: d.today.date, stops: scrub(d.today.stops || []), by_crew: null, fetched_at: new Date().toISOString() });
+    }
+    if (d.timesheet && d.me.role === 'Crew') { serverMins = d.timesheet.total_minutes; drawClock(); }
+    if (!known) return;
+    const same = ['role', 'crew', 'today', 'name', 'employee_id'].every(k => String(known[k] || '') === String(d.me[k] || ''));
+    if (!same && me) return enter(d.me);   // a new day or a changed role: start over with the server's answer
+    if (me && !isCrew()) setTimeout(() => prefetch('listClients', { q: '', limit: 50 }), 300);   // likely next screen
+  }
+  const notListedMsg = 'This Google account is not on the Wright Way team list. Ask Justin to add it.';
+
   async function afterSignIn() {
-    const r = await A.call('whoAmI');
-    if (r.ok) { await Q.kvSet('me', r.data); banner.hidden = true; return enter(r.data); }
+    const r = await startBootstrap(null);
+    if (r.ok) {
+      banner.hidden = true;
+      if (r.data.timesheet && r.data.me.role === 'Crew') serverMins = r.data.timesheet.total_minutes;
+      await enter(r.data.me, true);
+      if (!isCrew()) setTimeout(() => prefetch('listClients', { q: '', limit: 50 }), 300);   // likely next screen
+      return;
+    }
     const cached = await Q.kvGet('me');
     if (r.network && cached) return enter(cached);
     const code = r.error && r.error.code, notListed = code === 'unknown_employee' || code === 'inactive_employee' ||
       /no Employees row|employee inactive/.test(A.errText(r.error));   // message match: fallback for an older backend
-    signInScreen(notListed ? 'This Google account is not on the Wright Way team list. Ask Justin to add it.' : errMsg(r.error));
+    signInScreen(notListed ? notListedMsg : errMsg(r.error));
   }
 
   window.addEventListener('wwh:token', () => { if (!me) afterSignIn(); else { banner.hidden = true; Q.flush(); } });
@@ -304,6 +410,7 @@
     if (s.waiting + s.rejected && !confirm('You have unsent events. They stay on this phone and send when you sign back in. Sign out?')) return;
     closeSheet();
     A.signOut(); for (const k of ['me', 'today', 'clock', 'local', 'job']) await Q.kvDel(k); Q.setUser('');
+    hideNotice();
     if (A.isMock && window.WWHMock.reset) window.WWHMock.reset();
     me = null; clock = null; serverMins = null; lastFresh = 0;
     location.hash = ''; signInScreen();
@@ -317,13 +424,18 @@
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
     if (A.isMock) await loadScript('mock/mock-api.js');
     const cached = await Q.kvGet('me').catch(() => null);
-    if (A.hasValidToken()) return afterSignIn();
+    if (A.hasValidToken()) {
+      // Known person: draw the saved screen now and let one bootstrap call refresh it (perf pass). New person: wait for it.
+      if (cached) { startBootstrap(cached); return enter(cached, true); }
+      return afterSignIn();
+    }
     if (cached && !A.isMock) { enter(cached); return; }   // offline-friendly: work from the cache; sender asks for sign-in
     signInScreen();
   }
 
   Object.assign(U, { Q, A, CFG, STATUS, SKIP_REASONS, CREWS, el, btn, link, ext, chip, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
-    mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, loadToday, openSheet, closeSheet, render,
+    mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, loadToday, openSheet, closeSheet, render, swr, prefetch, showNotice, hideNotice,
+    navSeq: () => navSeq,
     me: () => me, sync: () => sync, onEnter: f => enterHooks.push(f) });
   document.addEventListener('DOMContentLoaded', boot);
 })();
