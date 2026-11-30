@@ -1,10 +1,11 @@
 /* crew.js — crew screens (spec 6, UI_NOTES Nov 27): Route (ordered stops, Maps links, optional static map) and Job
  * (the selected stop: address, access, checklist, Start/Done/Skip, Photo, Note), plus the Sync queue screen that every
- * role can open from the avatar menu. Task visits (blades, parts runs) show like a stop with no address or Maps link. */
+ * role can open from the avatar menu. Task visits (blades, parts runs) show like a stop with no address or Maps link.
+ * Routing pass (2026-11-30): a small third tab, All jobs: Available (unassigned and other crews' stops today, Start =
+ * claimVisit then the normal Start) and Other routes (read-only, per crew). Every list: title bold, client + address under. */
 (function () {
   'use strict';
-  const U = window.WWHApp, { Q, CFG, STATUS, SKIP_REASONS, el, btn, link, ext, chip, toast, screen, fmtTime, addr, place, stopMaps, errMsg } = U;
-  const MAPS_LEG = 11;   // Google Maps links take origin + 9 waypoints + destination
+  const U = window.WWHApp, { Q, A, CFG, STATUS, SKIP_REASONS, el, btn, link, ext, chip, toast, screen, fmtTime, addr, place, stopMaps, stopTitle, stopSub, errMsg } = U;
   let today = null, local = { date: '', map: {} }, routeMode = 'list';
 
   /* ---------- local status overlay (taps not yet folded by the server) ---------- */
@@ -21,26 +22,9 @@
   const openStop = s => ['Planned', 'InProgress', 'Moved'].indexOf(shownStatus(s.visit)) >= 0;
   const isTask = s => s.visit && s.visit.kind === 'Task';
 
-  /* ---------- Maps links ---------- */
-  // Turn-by-turn for the stops still to do, in route order. A Maps link carries at most 11 stops, so a
-  // longer day becomes several legs; each leg starts where the last one ended. Tasks have no address and are left out.
-  function routeLegs(stops) {
-    const pts = stops.filter(openStop).map(s => place(s.property)).filter(Boolean), legs = [];
-    if (!pts.length) return legs;
-    if (pts.length === 1) return [{ from: 1, to: 1, url: 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(pts[0]) }];
-    for (let i = 0; i < pts.length - 1; i += MAPS_LEG - 1) {
-      const leg = pts.slice(i, i + MAPS_LEG), mid = leg.slice(1, -1);
-      legs.push({ from: i + 1, to: i + leg.length, url: 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(leg[0]) +
-        '&destination=' + encodeURIComponent(leg[leg.length - 1]) + (mid.length ? '&waypoints=' + mid.map(encodeURIComponent).join('|') : '') + '&travelmode=driving' });
-    }
-    return legs;
-  }
-  // Static map only with a key (WWH.MAPS_KEY); without one the Map toggle is hidden. Labels 1-9 then A-Z.
-  function staticMapUrl(stops) {
-    const lab = i => (i < 9 ? String(i + 1) : String.fromCharCode(56 + i));
-    const marks = stops.slice(0, 35).map((s, i) => (place(s.property) ? 'markers=' + encodeURIComponent('color:0x415240|label:' + lab(i) + '|' + place(s.property)) : '')).filter(Boolean);
-    return 'https://maps.googleapis.com/maps/api/staticmap?size=640x480&scale=2&' + marks.join('&') + '&key=' + encodeURIComponent(CFG.MAPS_KEY);
-  }
+  /* ---------- Maps links (app.js routeLegs / staticMapUrl): the stops still to do, in route order ---------- */
+  const routeLegs = stops => U.routeLegs(stops.filter(openStop));
+  const staticMapUrl = U.staticMapUrl;
 
   /* ---------- Route ---------- */
   // Perf pass: the saved route draws at once; the server copy replaces it only if it changed. A copy under a minute old
@@ -78,8 +62,7 @@
           isTask(s)
             ? el('span', { class: 'stop-main' }, el('strong', {}, s.visit.title || 'Task'), el('span', { class: 'muted' }, 'Task' + (s.visit.est_minutes ? ' · ' + s.visit.est_minutes + ' min' : '')),
               s.visit.notes ? el('span', { class: 'muted' }, s.visit.notes) : null)
-            : el('span', { class: 'stop-main' }, el('strong', {}, s.client_name || 'Stop'), el('span', {}, addr(s.property) || 'No address'),
-              s.visit.title ? el('span', { class: 'muted' }, s.visit.title) : null),
+            : el('span', { class: 'stop-main' }, el('strong', {}, stopTitle(s)), el('span', { class: 'stop-sub' }, stopSub(s) || 'No address')),
           chip(shownStatus(s.visit))),
         stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null)));
     screen('Route', head, routeLinks, body, btn('Refresh', refresh, 'btn-ghost'));
@@ -119,10 +102,11 @@
       ta.focus();
     };
     const showPhoto = () => { panel.hidden = false; photoPanel(panel, refs, again, closeBtn()); };
-    const checklist = [v.title, v.notes, v.est_minutes ? 'About ' + v.est_minutes + ' min' : '', p.bed_notes, p.turf_sqft ? 'Turf: ' + p.turf_sqft + ' sq ft' : ''].filter(Boolean);
+    const checklist = [v.notes, v.est_minutes ? 'About ' + v.est_minutes + ' min' : '', p.bed_notes, p.turf_sqft ? 'Turf: ' + p.turf_sqft + ' sq ft' : ''].filter(Boolean);
     const idx = today.stops.indexOf(s), next = today.stops.slice(idx + 1).find(openStop);
-    screen(task ? (v.title || 'Task') : (s.client_name || 'Job'),
+    screen(task ? (v.title || 'Task') : stopTitle(s),
       el('div', { class: 'row between' }, chip(st), el('span', { class: 'muted' }, 'Stop ' + (idx + 1) + ' of ' + today.stops.length)),
+      !task && s.client_name ? el('p', { class: 'client-line' }, s.client_name) : null,
       task ? el('p', { class: 'addr' }, 'Task (no address)') : el('p', { class: 'addr' }, addr(p) || 'No address on file'),
       !task && stopMaps(s) ? ext('Open in Maps', stopMaps(s), 'btn btn-ghost') : null,
       p.access_notes ? el('div', { class: 'card' }, el('h2', {}, 'Access'), el('p', {}, p.access_notes)) : null,
@@ -179,6 +163,56 @@
       prev, el('label', { for: 'cap' }, 'Caption'), cap, el('div', { class: 'grid2' }, save, cancel));
   }
 
+  /* ---------- All jobs (small third tab): Available + Other routes ---------- */
+  const CLAIMABLE = ['Planned'];
+  const crewName = v => v.crew || 'Unassigned';
+  function otherRow(s, i, action) {
+    const v = s.visit;
+    return el('li', { class: 'claim-row' + (isTask(s) ? ' stop-task' : '') },
+      el('span', { class: 'num' }, String(i + 1)),
+      el('span', { class: 'stop-main' }, el('strong', {}, stopTitle(s)), el('span', { class: 'stop-sub' }, isTask(s) ? 'Task' : (stopSub(s) || 'No address')),
+        el('span', { class: 'crew-tag' }, crewName(v))),
+      action || chip(v.status));
+  }
+  async function claimAndStart(s, b) {
+    const v = s.visit;
+    if (!confirm('Take "' + stopTitle(s) + '" onto your route and start it?')) return;
+    b.disabled = true;
+    const r = await A.call('claimVisit', { visit_id: v.visit_id });
+    if (!r.ok) { b.disabled = false; toast(r.error && (r.error.code === 'network' || /^network/.test(A.errText(r.error))) ? 'Taking a stop needs a connection.' : errMsg(r.error)); return; }
+    await U.tap('visit_start', { visit_id: v.visit_id, property_id: v.property_id || (s.property && s.property.property_id) || '' });
+    await setLocal(v.visit_id, 'InProgress');
+    await U.loadToday(undefined, { force: true });   // the claimed stop is on our route now; Job needs it in the saved route
+    today = null;
+    toast('Started: ' + stopTitle(s));
+    location.hash = '#/job/' + encodeURIComponent(v.visit_id);
+  }
+  async function allJobs(args) {
+    const sub = args[0] === 'routes' ? 'routes' : 'available';
+    const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Show' },
+      link('Available', '#/all/available', 'btn btn-toggle' + (sub === 'available' ? ' on' : '')),
+      link('Other routes', '#/all/routes', 'btn btn-toggle' + (sub === 'routes' ? ' on' : '')));
+    screen('All jobs', seg, el('p', { class: 'muted' }, 'Loading…'));
+    return U.swr([['getToday', { include_others: true }]], ([r]) => {
+      if (!r.ok) return screen('All jobs', seg, el('p', { class: 'error' }, errMsg(r.error)), btn('Try again', () => { A.forceFresh(); allJobs(args); }, 'btn-primary'));
+      const others = U.scrub(r.data.others || []);
+      if (sub === 'available') {
+        const avail = others.filter(s => s.claimable !== false && CLAIMABLE.indexOf(s.visit.status) >= 0);
+        return screen('All jobs', seg, el('p', { class: 'muted' }, 'Unassigned stops and other crews\' stops today. Start takes one onto your route.'),
+          avail.length ? el('ol', { class: 'stops', id: 'avail' }, avail.map((s, i) => {
+            const b = btn('Start', () => claimAndStart(s, b), 'btn-sage', { 'aria-label': 'Take and start: ' + stopTitle(s) });
+            return otherRow(s, i, b);
+          })) : el('p', { class: 'muted' }, 'Nothing waiting today.'));
+      }
+      const by = {};
+      others.filter(s => s.visit.crew).forEach(s => { (by[s.visit.crew] = by[s.visit.crew] || []).push(s); });
+      const crews = Object.keys(by).sort();
+      return screen('All jobs', seg, el('p', { class: 'muted' }, 'Other crews\' routes today (read only).'),
+        crews.length ? crews.map(c => el('section', { class: 'other-route' }, el('h2', {}, c + ' (' + by[c].length + ')'),
+          el('ol', { class: 'stops' }, by[c].map((s, i) => otherRow(s, i, null))))) : el('p', { class: 'muted' }, 'No other routes today.'));
+    });
+  }
+
   /* ---------- Sync queue (every role) ---------- */
   function syncLevel(s) {
     if (s.rejected) return ['bad', s.rejected + ' need attention'];
@@ -200,11 +234,11 @@
         r.error ? el('div', { class: 'error' }, r.error) : null,
         r.state === 'rejected' ? btn('Delete', () => { if (confirm('Delete this event? It will never reach the office.')) Q.drop(r.seq).then(syncScreen); }, 'btn-ghost btn-sm') : null)))
         : el('p', { class: 'muted' }, 'Nothing waiting.'),
-      link('‹ Back', U.isCrew() ? '#/route' : '#/schedule', 'btn btn-ghost'));
+      link('‹ Back', U.homeRoute(), 'btn btn-ghost'));
   }
 
   const job = args => crewJob(args[0] || '');
   const route = () => crewRoute();   // the router passes hash args; a route load is never forced
-  Object.assign(U.crewScreens, { route, today: route, job, stop: job, photo: job, sync: syncScreen });
+  Object.assign(U.crewScreens, { route, today: route, job, stop: job, photo: job, sync: syncScreen, all: allJobs });
   U.officeScreens.sync = syncScreen;
 })();

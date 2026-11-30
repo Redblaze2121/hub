@@ -6,7 +6,7 @@
  * first (falling back to the cached copy), never to the app's index.html.
  * Bump VERSION on every deploy that changes a shell file: install re-downloads every shell file past the browser's
  * HTTP cache (cache: 'reload') and activate deletes the old version's cache. */
-const VERSION = 'wwh-shell-v13';
+const VERSION = 'wwh-shell-v14';
 const CONFIG_WAIT_MS = 1500;
 const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'crew.js', 'owner.js', 'manifest.webmanifest',
   'accept/index.html', 'accept/accept.js', 'accept/accept.css',
