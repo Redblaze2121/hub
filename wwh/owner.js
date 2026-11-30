@@ -721,7 +721,7 @@
     return el('li', {}, el('a', { class: 'stop', href: '#/invoice/' + encodeURIComponent(r.invoice_id) },
       el('span', { class: 'stop-main' }, el('strong', {}, r.client_name),
         el('span', { class: 'muted' }, money(r.total_cents) + (r.usual_cents ? ' · usual ' + money(r.usual_cents) : '') + ' · ' + r.line_count + ' line(s) · ' + r.kind),
-        r.reasons.length ? el('span', { class: 'reasons' }, r.reasons.join(' · ')) : null), chip(r.status)));
+        r.reasons.length ? el('span', { class: 'reasons' }, r.reasons.join(' · ')) : null, r.note ? el('span', { class: 'muted small' }, 'Note: ' + r.note) : null), chip(r.status)));
   }
 
   async function approvals() {
@@ -859,6 +859,62 @@
     else fill(box, ...clientPicker(c => withClient(c.client_id), 'Client'), back);
   }
 
+  /* Send sheet (invoice send pass, Justin 2026-11-30): Approve and Resend open it. Email (prefilled: this invoice's, else the
+   * client's invoice email, else billing email; "save to client"), phone + "Text to phone" (off until Quo: TEXTING_ENABLED), the
+   * invoice note, then Approve & send / Resend. Approve: the Hub emails it when it reaches Stripe (next send run); Resend: now. */
+  const okEmail = e => /^[^@\s,;<>"']+@[^@\s,;<>"']+\.[^@\s,;<>"']{2,}$/.test(e);
+  function sendSheet(d, mode, done) {
+    const i = d.invoice, s = d.send || { defaults: {} }, resend = mode === 'resend', c = d.client || {};
+    const close = () => { back.remove(); document.removeEventListener('keydown', esc); opener && opener.focus && opener.focus(); };
+    const esc = e => { if (e.key === 'Escape') close(); };
+    const opener = document.activeElement;
+    const email = el('input', { id: 'send-email', type: 'email', autocomplete: 'off', inputmode: 'email', value: s.defaults.email || '' });
+    const save = el('input', { id: 'send-save', type: 'checkbox' });
+    const phone = el('input', { id: 'send-phone', type: 'tel', autocomplete: 'off', inputmode: 'tel', value: s.defaults.phone || '' });
+    const text = el('input', { id: 'send-text', type: 'checkbox', checked: !!s.text && !!s.text_enabled, disabled: !s.text_enabled });
+    const note = el('textarea', { id: 'send-note', rows: '3', maxlength: '500', placeholder: 'Printed on the invoice and in the email (optional)' });
+    note.value = i.note || '';
+    const msg = el('div', { 'aria-live': 'polite' });
+    const go = btn(resend ? 'Resend' : 'Approve & send', async () => {
+      const em = email.value.trim();
+      if (!text.checked && !okEmail(em)) { fill(msg, el('p', { class: 'error', role: 'alert' }, em ? 'That is not an email address.' : 'Enter the email address to send it to.')); return email.focus(); }
+      go.disabled = true;
+      const res = await A.call(resend ? 'resendInvoice' : 'approveInvoice', { invoice_id: i.invoice_id, send_to_email: em, send_to_phone: phone.value.trim(), send_text: text.checked,
+        note: note.value.trim(), save_to_client: save.checked });
+      go.disabled = false;
+      if (!res.ok) return fill(msg, errBox(res.error));
+      close();
+      toast(resend ? 'Sent to ' + (res.data.to || em) : 'Approved · emails to ' + em + ' when it goes to Stripe');
+      done();
+    }, 'btn-primary', { id: 'send-go' });
+    const box = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'send-title', id: 'send-sheet' },
+      el('h2', { id: 'send-title' }, (resend ? 'Resend ' : 'Send ') + 'invoice' + (d.label && !/^INV-/.test(d.label) ? ' ' + d.label : '')),
+      el('p', { class: 'muted small' }, (c.display_name || '') + ' · ' + money(i.amount_due_cents !== '' && i.amount_due_cents !== undefined && i.stripe_invoice_id ? i.amount_due_cents : i.total_cents)),
+      field('Send to (email)', email),
+      el('label', { class: 'check-mini', for: 'send-save' }, save, el('span', {}, 'Save as this client\'s invoice email')),
+      field('Text to (phone)', phone),
+      el('label', { class: 'check-mini', for: 'send-text' }, text, el('span', {}, 'Text the pay link too')),
+      s.text_enabled ? null : el('p', { class: 'muted small', id: 'send-text-note' }, 'Texting arrives with Quo.'),
+      field('Note on the invoice', note), msg,
+      el('p', { class: 'muted small' }, resend ? 'The client gets the invoice email again now, with the PDF.' : 'It goes to Stripe on the next send run (every 10 minutes, when billing is on); the Hub emails it then, with the PDF.'),
+      el('div', { class: 'grid2' }, go, btn('Cancel', close, 'btn-ghost', { id: 'send-cancel' })));
+    const back = el('div', { class: 'modal-back', onclick: e => { if (e.target === back) close(); } }, box);
+    document.body.appendChild(back);
+    document.addEventListener('keydown', esc);
+    email.focus();
+  }
+
+  // The branded invoice as the client gets it (InvoiceSend.gs), in a sandboxed frame (no scripts).
+  async function previewPanel(panel, d) {
+    panel.hidden = false;
+    fill(panel, el('p', { class: 'muted' }, 'Loading…'));
+    const r = await A.call('previewInvoiceHtml', { invoice_id: d.invoice.invoice_id });
+    if (!r.ok) return fill(panel, errBox(r.error));
+    const frame = el('iframe', { id: 'inv-frame', class: 'inv-frame', title: 'Invoice preview', sandbox: 'allow-same-origin' });
+    frame.srcdoc = r.data.html;
+    fill(panel, el('h2', {}, 'Invoice as the client sees it'), frame, btn('Close preview', () => { panel.hidden = true; }, 'btn-ghost'));
+  }
+
   async function invoiceDetail(args) {
     const id = args[0] || '';
     if (id === 'new') return newInvoice(args.slice(1));
@@ -880,11 +936,12 @@
           btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost'))); };
     const copyLink = async () => { try { await navigator.clipboard.writeText(i.hosted_url); toast('Pay link copied'); } catch (e) { toast(i.hosted_url); } };
     const actions = el('div', { class: 'grid2 actions', id: 'inv-actions' },
-      can.approve ? btn('Approve', () => act('approveInvoice', {}, 'Approved'), 'btn-primary', { id: 'inv-approve', disabled: officeOver, title: officeOver ? 'Over the Office approval limit' : false }) : null,
+      can.approve ? btn('Approve…', () => sendSheet(d, 'approve', reload), 'btn-primary', { id: 'inv-approve', disabled: officeOver, title: officeOver ? 'Over the Office approval limit' : false }) : null,
       can.edit ? btn('Edit lines…', () => editLinesPanel(panel, d, reload), 'btn-ghost', { id: 'inv-edit' }) : null,
       can.hold ? btn('Hold…', holdP, 'btn-amber', { id: 'inv-hold' }) : null,
       can.record ? btn('Record check/cash…', () => paymentPanel(panel, d, reload), 'btn-sage', { id: 'inv-record' }) : null,
-      can.resend ? btn('Resend', () => act('resendInvoice', {}, 'Sent again'), 'btn-ghost', { id: 'inv-resend' }) : null,
+      can.resend ? btn('Resend…', () => sendSheet(d, 'resend', reload), 'btn-ghost', { id: 'inv-resend' }) : null,
+      can.preview ? btn('Preview invoice', () => previewPanel(panel, d), 'btn-ghost', { id: 'inv-preview' }) : null,
       i.hosted_url ? btn('Copy pay link', copyLink, 'btn-ghost', { id: 'inv-copy' }) : null,
       can.release ? btn('Release hold', async () => { const res = await A.call('releaseHold', { client_id: d.client.client_id }); if (!res.ok) return fill(msg, errBox(res.error)); toast(res.data.visits_released + ' visit(s) back on the schedule'); reload(); }, 'btn-primary', { id: 'inv-release' }) : null,
       can.void ? btn('Void…', voidP, 'btn-ghost', { id: 'inv-void' }) : null);
@@ -896,7 +953,9 @@
         d.client.collections_status && d.client.collections_status !== 'OK' ? kv('Collections', chip(d.client.collections_status)) : null,
         kv('Period', i.period_from && i.period_to ? (i.period_from === i.period_to ? i.period_from : i.period_from + ' – ' + i.period_to) : ''), kv('Due', i.due_date),
         i.note ? kv('Note', i.note) : null, i.hold_reason ? kv('Held because', i.hold_reason) : null, i.last_error ? kv('Last problem', i.last_error) : null,
-        i.approved_by ? kv('Approved', fmtWhen(i.approved_at) + ' by ' + i.approved_by) : null, i.collection === 'ChargeAutomatically' ? kv('Autopay', 'charged to the saved method') : null),
+        i.approved_by ? kv('Approved', fmtWhen(i.approved_at) + ' by ' + i.approved_by) : null,
+        d.send && d.send.sent_at ? kv('Sent to', (d.send.to || '') + ' at ' + fmtWhen(d.send.sent_at) + (d.send.count ? ' · ' + (d.send.count + 1) + ' emails' : ''))
+          : (d.send && d.send.to && i.status === 'Approved' ? kv('Sends to', d.send.to + ' (when it goes to Stripe)') : null), i.collection === 'ChargeAutomatically' ? kv('Autopay', 'charged to the saved method') : null),
       el('div', { class: 'card totals', id: 'inv-totals' }, kv('Subtotal', money(i.subtotal_cents)), Number(i.discount_cents) ? kv('Credits', '-' + money(i.discount_cents)) : null,
         kv(i.stripe_invoice_id ? 'Tax (Stripe)' : 'Tax (estimate)', money(i.tax_cents)), kv('Total', money(i.total_cents)), kv('Paid', money(i.amount_paid_cents || 0)), kv('Balance due', money(i.amount_due_cents))),
       d.links.hosted_url || d.links.pdf_url ? el('div', { class: 'grid2' }, d.links.hosted_url ? ext('Open Stripe invoice', d.links.hosted_url, 'btn btn-ghost') : null,
