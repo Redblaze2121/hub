@@ -74,7 +74,9 @@
   const mapsUrl = p => (place(p) ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(place(p)) : '');
   const stopMaps = s => s.maps_url || mapsUrl(s.property);
   // "Title on top, client + address under it" (UI_NOTES Titles, 2026-11-30) for every schedule / route / job list.
-  const stopTitle = s => (s.visit && s.visit.title) || s.client_name || (s.visit && s.visit.kind === 'Task' ? 'Task' : 'Stop');
+  // Rule titles join the crew names of the rule's lines; rules made before the de-dup fix can read "Bed care + Bed care". Shown once.
+  const cleanTitle = t => { const p = String(t || '').split(' + ').map(x => x.trim()); return p.filter((x, i) => x && p.findIndex(y => y.toLowerCase() === x.toLowerCase()) === i).join(' + '); };
+  const stopTitle = s => cleanTitle(s.visit && s.visit.title) || s.client_name || (s.visit && s.visit.kind === 'Task' ? 'Task' : 'Stop');
   const stopSub = s => [s.client_name, addr(s.property)].filter(Boolean).join(' · ');
   // Turn-by-turn Maps links for stops in order (at most 11 per link, so a long day becomes legs; each leg starts where the
   // last one ended). Stops with no address or lat/lng (Tasks) are left out. Shared by crew Route and owner Routing.
@@ -467,7 +469,7 @@
     signInScreen();
   }
 
-  Object.assign(U, { Q, A, CFG, STATUS, SKIP_REASONS, CREWS, HOME_ROUTE, homeRoute, stopTitle, stopSub, routeLegs, staticMapUrl, el, btn, link, ext, chip, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
+  Object.assign(U, { Q, A, CFG, STATUS, SKIP_REASONS, CREWS, HOME_ROUTE, homeRoute, cleanTitle, stopTitle, stopSub, routeLegs, staticMapUrl, el, btn, link, ext, chip, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
     mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, loadToday, openSheet, closeSheet, render, swr, prefetch, showNotice, hideNotice,
     navSeq: () => navSeq,
     me: () => me, sync: () => sync, onEnter: f => enterHooks.push(f) });

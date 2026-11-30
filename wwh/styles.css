@@ -235,3 +235,17 @@ body.role-office .top-c .syncbtn { padding-left: 6px; }
 .modal input[type=tel] { width: 100%; font: inherit; padding: 10px 12px; min-height: var(--tap); border: 2px solid var(--line); border-radius: 10px; }
 @media (min-width: 700px) { .modal-back { align-items: center; } .modal { border-radius: 16px; } }
 .inv-frame { display: block; width: 100%; height: 70vh; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+/* Crew top bar on a narrow phone (UI nit 2026-11-30): at 360 px the clock + Lunch/Drive "▾" were wider than a third of the bar
+   and ran under the centred logo. Below 480 px the side columns take what they need, the logo + "Updated …" shrink into the middle
+   column (centred in it), and the clock/▾ are compacted. Nothing overlaps; the logo stays a >= 44 px Home button. */
+@media (max-width: 480px) {
+  body.role-crew .top { grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px; padding-left: 8px; padding-right: 8px; }
+  body.role-crew .top-l { gap: 0; }
+  body.role-crew .clock { min-width: 0; padding: 4px 8px; }
+  body.role-crew .clock-state { font-size: .66rem; letter-spacing: 0; }
+  body.role-crew .clock-more { width: 30px; padding: 0; }
+  body.role-crew .top-c { justify-self: stretch; overflow: hidden; }
+  body.role-crew .homebtn { max-width: 100%; padding: 4px 2px; }
+  body.role-crew .top-c .wordmark { height: auto; max-height: 26px; max-width: 100%; }
+  body.role-crew .syncbtn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: .66rem; padding: 4px 2px; }
+}

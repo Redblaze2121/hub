@@ -10,7 +10,7 @@
  * Office sees no prices on visits (the server strips them too). */
 (function () {
   'use strict';
-  const U = window.WWHApp, { A, CFG, CREWS, SKIP_REASONS, el, btn, link, ext, chip, toast, screen, fmtWhen, addr, fullAddr, mapsUrl, stopMaps, stopTitle, stopSub, routeLegs, staticMapUrl, errMsg, money, ymdAdd, dow, kv, store } = U;
+  const U = window.WWHApp, { A, CFG, CREWS, SKIP_REASONS, el, btn, link, ext, chip, toast, screen, fmtWhen, addr, fullAddr, mapsUrl, stopMaps, cleanTitle, stopTitle, stopSub, routeLegs, staticMapUrl, errMsg, money, ymdAdd, dow, kv, store } = U;
   const isOwner = () => U.me().role === 'Owner';
   const KINDS = ['Recurring', 'OneOff', 'Robot', 'Commercial'];
   const KIND_LABEL = { Recurring: 'Recurring service', OneOff: 'One-off job', Robot: 'Robot rental', Commercial: 'Commercial' };
@@ -361,7 +361,8 @@
       }, 'btn-primary'), closeBtn()));
     };
     const tl = d.timeline || [];
-    screen(v.title || (task ? 'Task' : 'Visit'),
+    const title = cleanTitle(v.title), ruleT = d.rule ? cleanTitle(d.rule.title) : '';
+    screen(title || (task ? 'Task' : 'Visit'),
       el('div', { class: 'row between' }, chip(v.status), el('span', { class: 'muted' }, (task ? 'Task' : v.kind) + ' · ' + v.visit_id)),
       el('div', { class: 'card' },
         task ? kv('Client', 'None (task)') : kv('Client', v.client_id ? link(d.client_name || v.client_id, '#/client/' + encodeURIComponent(v.client_id)) : '—'),
@@ -372,7 +373,8 @@
         v.skip_reason ? kv('Skip reason', v.skip_reason) : null,
         v.started_at ? kv('Started', fmtWhen(v.started_at)) : null, v.done_at ? kv('Done', fmtWhen(v.done_at)) : null,
         isOwner() && !task && v.price_cents !== '' && v.price_cents !== undefined ? kv('Price', money(v.price_cents)) : null,
-        d.rule ? kv('Rule', d.rule.title + ' · ' + d.rule.frequency) : null,
+        // UI nit 2026-11-30: the rule row repeated the visit's own title ("Bed care" twice); it names the rule only when it differs.
+        d.rule ? kv('Rule', (ruleT && ruleT !== title ? ruleT + ' · ' : '') + d.rule.frequency + ' · ' + d.rule.rule_id) : null,
         kv('Agreement', d.agreement ? link(d.agreement.agreement_id + ' · ' + (KIND_LABEL[d.agreement.kind] || d.agreement.kind) + ' · ' + d.agreement.status, '#/estimate/' + encodeURIComponent(d.agreement.agreement_id)) : (task ? '—' : 'None')),
         v.invoice_id ? kv('Invoice', v.invoice_id) : null),
       v.notes ? el('div', { class: 'note' }, v.notes) : null,
@@ -417,7 +419,7 @@
 
   const ruleLine = r => [r.frequency + (r.interval_days ? ' (' + r.interval_days + ' d)' : ''), r.weekday, r.crew].filter(Boolean).join(' · ');
   const visitList = vs => (vs && vs.length ? el('ul', { class: 'plain' }, vs.map(v => el('li', {}, el('a', { href: '#/visit/' + encodeURIComponent(v.visit_id), class: 'row between' },
-    el('span', {}, nice(v.date) + ' · ' + (v.title || v.kind)), chip(v.status))))) : el('p', { class: 'muted' }, 'None.'));
+    el('span', {}, nice(v.date) + ' · ' + (cleanTitle(v.title) || v.kind)), chip(v.status))))) : el('p', { class: 'muted' }, 'None.'));
   const agList = ags => (ags && ags.length ? el('ul', { class: 'plain' }, ags.map(g => el('li', {}, el('a', { href: '#/estimate/' + encodeURIComponent(g.agreement_id), class: 'row between' },
     el('span', {}, g.agreement_id + ' · ' + (KIND_LABEL[g.kind] || g.kind) + (g.address ? ' · ' + g.address : '') + ' · ' + money(g.subtotal_cents)), chip(g.status))))) : el('p', { class: 'muted' }, 'None yet.'));
 

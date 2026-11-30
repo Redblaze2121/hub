@@ -104,7 +104,7 @@
     const showPhoto = () => { panel.hidden = false; photoPanel(panel, refs, again, closeBtn()); };
     const checklist = [v.notes, v.est_minutes ? 'About ' + v.est_minutes + ' min' : '', p.bed_notes, p.turf_sqft ? 'Turf: ' + p.turf_sqft + ' sq ft' : ''].filter(Boolean);
     const idx = today.stops.indexOf(s), next = today.stops.slice(idx + 1).find(openStop);
-    screen(task ? (v.title || 'Task') : stopTitle(s),
+    screen(task ? (U.cleanTitle(v.title) || 'Task') : stopTitle(s),
       el('div', { class: 'row between' }, chip(st), el('span', { class: 'muted' }, 'Stop ' + (idx + 1) + ' of ' + today.stops.length)),
       !task && s.client_name ? el('p', { class: 'client-line' }, s.client_name) : null,
       task ? el('p', { class: 'addr' }, 'Task (no address)') : el('p', { class: 'addr' }, addr(p) || 'No address on file'),
