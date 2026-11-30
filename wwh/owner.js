@@ -1,9 +1,9 @@
 /* owner.js — Owner/Office screens (spec 7 as decided by Justin on 2026-11-28):
  *   Schedule (Day / Week / Month, crew filter, Rain day, Add visit, Add task) -> Visit detail (client and property links,
  *   lines, photos/notes, timeline; Move, Skip, Link to agreement, Open in Maps)
- *   Clients -> client page -> Property page (drill-in, not a top-level section)
+ *   Clients (search by name, phone, email or any property address; primary address under each name) -> client page -> Property page
  *   Estimates (status filter) -> Estimate editor (tier, lines, terms, Save / Send / Activate / Cancel, timeline)
- *   Approvals (Clean / Held / Needs info, Approve all clean) and Invoices (status tabs, AR aging, search) -> invoice detail
+ *   Approvals (Clean / Held / Needs info, Approve all clean) and Invoices (status tabs, AR aging, search, New invoice by hand) -> invoice detail
  *   (lines, totals, Stripe links, visits, payments, timeline; Approve, Edit lines, Hold, Record check/cash, Resend, Copy pay link,
  *   Release hold, Void for Owner); billing block on the client page; billing badges on Schedule; Settings (Owner only, session 4).
  * Estimates, visits and invoices are separate objects with optional links that can be set at any time.
@@ -98,7 +98,7 @@
 
   // Client search -> property -> title/date/crew (+ price for Owner, + agreement link). preset: {client_id, property_id, agreement_id, title}
   function clientPicker(onPick, label) {
-    const q = el('input', { id: 'pick-q', type: 'search', placeholder: 'Client name, phone or email', autocomplete: 'off' }), list = el('div', {});
+    const q = el('input', { id: 'pick-q', type: 'search', placeholder: 'Name, phone, email or address', autocomplete: 'off' }), list = el('div', {});
     let t = null, seq = 0;
     q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(async () => {
       const my = ++seq, v = q.value.trim();
@@ -106,7 +106,8 @@
       const r = await A.call('listClients', { q: v, limit: 8 });
       if (my !== seq) return;
       if (!r.ok) return fill(list, errBox(r.error));
-      fill(list, el('ul', { class: 'plain picks' }, r.data.clients.map(c => el('li', {}, btn(c.display_name + (c.billing_city ? ' · ' + c.billing_city : ''), () => onPick(c), 'btn-ghost btn-pick')))));
+      fill(list, el('ul', { class: 'plain picks' }, r.data.clients.map(c => el('li', {}, btn(c.display_name + (c.address ? ' · ' + c.address : c.billing_city ? ' · ' + c.billing_city : '') +
+        (c.match_hint ? ' (' + c.match_hint + ')' : ''), () => onPick(c), 'btn-ghost btn-pick')))));
     }, 250); });
     return [el('label', { for: 'pick-q' }, label || 'Client'), q, list];
   }
@@ -303,7 +304,7 @@
   /* ======================= Clients ======================= */
 
   async function clients() {
-    const q = el('input', { id: 'q', type: 'search', placeholder: 'Name, phone or email', autocomplete: 'off' }), out = el('div', {});
+    const q = el('input', { id: 'q', type: 'search', placeholder: 'Name, phone, email or address', autocomplete: 'off' }), out = el('div', {});
     let t = null, seq = 0;
     const run = async () => {
       const my = ++seq; fill(out, el('p', { class: 'muted' }, 'Searching…'));
@@ -312,7 +313,8 @@
       if (!r.ok) return fill(out, errBox(r.error));
       fill(out, el('p', { class: 'muted' }, r.data.total + ' found'), el('ul', { class: 'stops' }, r.data.clients.map(c => el('li', {},
         el('a', { class: 'stop', href: '#/client/' + encodeURIComponent(c.client_id) }, el('span', { class: 'stop-main' }, el('strong', {}, c.display_name),
-          el('span', { class: 'muted' }, [c.billing_city, c.phone].filter(Boolean).join(' · '))), chip(c.status))))));
+          el('span', { class: 'muted client-addr' }, c.address || c.billing_city || 'No property yet'), c.phone ? el('span', { class: 'muted small' }, c.phone) : null,
+          c.match_hint ? el('span', { class: 'reasons match-hint' }, 'Matched ' + c.match_hint) : null), chip(c.status))))));
       });
     };
     q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 300); });
@@ -445,6 +447,44 @@
     return { sub, tax, total: sub + tax };
   }
 
+  /* The line editor of the estimate editor, also used by the new-invoice form: one row per line (name, qty, each $, repeats when
+   * opts.cadence, tax, delete), catalog search, Add custom line. lines ([{item_id, name, qty, price_cents, taxable, cadence?, inclusion?}])
+   * is edited in place; opts.onEdit runs after every change, opts.onDraw after every redraw. */
+  function lineEditor(lines, o, opts) {
+    const linesBox = el('div', {}), edit = () => { if (opts.onEdit) opts.onEdit(); };
+    const drawLines = () => {
+      fill(linesBox, ...lines.map((l, i) => {
+        const name = el('input', { type: 'text', value: l.name, 'aria-label': 'Line ' + (i + 1) + ' name', maxlength: '200', oninput: e => { l.name = e.target.value; edit(); } });
+        const qty = el('input', { type: 'number', value: String(l.qty), min: '0', step: 'any', inputmode: 'decimal', 'aria-label': 'Line ' + (i + 1) + ' quantity', oninput: e => { l.qty = Number(e.target.value); edit(); } });
+        const price = el('input', { type: 'text', value: dollars(l.price_cents), inputmode: 'decimal', 'aria-label': 'Line ' + (i + 1) + ' unit price in dollars', oninput: e => { const c = cents(e.target.value); l.price_cents = isNaN(c) || c === '' ? 0 : c; edit(); } });
+        const tax = el('input', { type: 'checkbox', checked: l.taxable || false, 'aria-label': 'Line ' + (i + 1) + ' taxable', onchange: e => { l.taxable = e.target.checked; edit(); } });
+        let cad = null;
+        if (opts.cadence) {
+          cad = sel('', CADENCES.map(c => [c, c || 'no repeat']).concat(CADENCES.indexOf(l.cadence) < 0 ? [[l.cadence, l.cadence]] : []), l.cadence, { 'aria-label': 'Line ' + (i + 1) + ' repeats', onchange: e => { l.cadence = e.target.value; edit(); } });
+          cad.removeAttribute('id');
+        }
+        return el('div', { class: 'qline' }, name,
+          el('div', { class: 'qline-grid' }, el('label', { class: 'mini' }, 'Qty', qty), el('label', { class: 'mini' }, 'Each $', price),
+            cad ? el('label', { class: 'mini' }, 'Repeats', cad) : null, el('label', { class: 'mini check-mini' }, tax, 'Tax'),
+            btn('Delete', () => { lines.splice(i, 1); edit(); drawLines(); }, 'btn-ghost btn-sm btn-del', { 'aria-label': 'Delete line ' + (i + 1) })));
+      }), lines.length ? '' : el('p', { class: 'muted' }, opts.empty || 'No lines yet.'));
+      if (opts.onDraw) opts.onDraw();
+    };
+    const catQ = el('input', { id: 'cat-q', type: 'search', placeholder: 'Search the catalog', autocomplete: 'off' }), catOut = el('div', {});
+    catQ.addEventListener('input', () => {
+      const v = catQ.value.trim().toLowerCase();
+      if (!v) return fill(catOut);
+      const hits = (o ? o.catalog : []).filter(c => (c.name + ' ' + c.item_id + ' ' + (c.category || '')).toLowerCase().indexOf(v) >= 0).slice(0, 8);
+      fill(catOut, el('ul', { class: 'plain picks' }, hits.map(c => el('li', {}, btn(c.name + ' · ' + (c.default_price_cents !== '' ? money(c.default_price_cents) : (c.price_rule || 'no price')), () => {
+        lines.push({ item_id: c.item_id, name: c.name, qty: 1, price_cents: c.default_price_cents === '' ? 0 : c.default_price_cents, taxable: c.taxable === true, cadence: c.cadence || '', inclusion: 'Included' });
+        catQ.value = ''; fill(catOut); edit(); drawLines();
+      }, 'btn-ghost btn-pick')))), hits.length ? '' : el('p', { class: 'muted small' }, 'No match.'));
+    });
+    const addCustom = btn('Add custom line', () => { lines.push({ item_id: '', name: '', qty: 1, price_cents: 0, taxable: false, cadence: '', inclusion: 'Included' }); edit(); drawLines();
+      const ins = linesBox.querySelectorAll('.qline input[type=text]'); if (ins.length) ins[ins.length - 2].focus(); }, 'btn-ghost', { id: 'add-custom-line' });
+    return { draw: drawLines, nodes: [linesBox, field('Add from catalog', catQ), catOut, addCustom] };
+  }
+
   async function estimateEditor(args) {
     const id = args[0] || '';
     if (id === 'new') return newEstimate(args.slice(1));
@@ -490,38 +530,10 @@
         if (res.data.warnings && res.data.warnings.length) toast(res.data.warnings.join('; '));
         reload();
       }, 'btn-ghost btn-sm');
-      const linesBox = el('div', {});
-      const drawLines = () => {
-        fill(linesBox, ...lines.map((l, i) => {
-          const name = el('input', { type: 'text', value: l.name, 'aria-label': 'Line ' + (i + 1) + ' name', maxlength: '200', oninput: e => { l.name = e.target.value; mark(); } });
-          const qty = el('input', { type: 'number', value: String(l.qty), min: '0', step: 'any', inputmode: 'decimal', 'aria-label': 'Line ' + (i + 1) + ' quantity', oninput: e => { l.qty = Number(e.target.value); mark(); } });
-          const price = el('input', { type: 'text', value: dollars(l.price_cents), inputmode: 'decimal', 'aria-label': 'Line ' + (i + 1) + ' unit price in dollars', oninput: e => { const c = cents(e.target.value); l.price_cents = isNaN(c) || c === '' ? 0 : c; mark(); } });
-          const tax = el('input', { type: 'checkbox', checked: l.taxable || false, 'aria-label': 'Line ' + (i + 1) + ' taxable', onchange: e => { l.taxable = e.target.checked; mark(); } });
-          const cad = sel('', CADENCES.map(c => [c, c || 'no repeat']).concat(CADENCES.indexOf(l.cadence) < 0 ? [[l.cadence, l.cadence]] : []), l.cadence, { 'aria-label': 'Line ' + (i + 1) + ' repeats', onchange: e => { l.cadence = e.target.value; mark(); } });
-          cad.removeAttribute('id');
-          return el('div', { class: 'qline' }, name,
-            el('div', { class: 'qline-grid' }, el('label', { class: 'mini' }, 'Qty', qty), el('label', { class: 'mini' }, 'Each $', price),
-              el('label', { class: 'mini' }, 'Repeats', cad), el('label', { class: 'mini check-mini' }, tax, 'Tax'),
-              btn('Delete', () => { lines.splice(i, 1); mark(); drawLines(); }, 'btn-ghost btn-sm btn-del', { 'aria-label': 'Delete line ' + (i + 1) })));
-        }), lines.length ? '' : el('p', { class: 'muted' }, 'No lines yet. Load a tier or add lines.'));
-        drawTotals();
-      };
-      const catQ = el('input', { id: 'cat-q', type: 'search', placeholder: 'Search the catalog', autocomplete: 'off' }), catOut = el('div', {});
-      catQ.addEventListener('input', () => {
-        const v = catQ.value.trim().toLowerCase();
-        if (!v) return fill(catOut);
-        const hits = (o ? o.catalog : []).filter(c => (c.name + ' ' + c.item_id + ' ' + (c.category || '')).toLowerCase().indexOf(v) >= 0).slice(0, 8);
-        fill(catOut, el('ul', { class: 'plain picks' }, hits.map(c => el('li', {}, btn(c.name + ' · ' + (c.default_price_cents !== '' ? money(c.default_price_cents) : (c.price_rule || 'no price')), () => {
-          lines.push({ item_id: c.item_id, name: c.name, qty: 1, price_cents: c.default_price_cents === '' ? 0 : c.default_price_cents, taxable: c.taxable === true, cadence: c.cadence || '', inclusion: 'Included' });
-          catQ.value = ''; fill(catOut); mark(); drawLines();
-        }, 'btn-ghost btn-pick')))), hits.length ? '' : el('p', { class: 'muted small' }, 'No match.'));
-      });
-      drawLines();
+      const ed = lineEditor(lines, o, { cadence: true, onEdit: mark, onDraw: drawTotals, empty: 'No lines yet. Load a tier or add lines.' });
+      ed.draw();
       body = [el('h2', {}, 'Quote'), field('Kind', fields.kind), el('label', { for: 'ag-tier' }, 'Tier'), el('div', { class: 'row' }, fields.tier, loadTier),
-        el('h2', {}, 'Lines'), linesBox, field('Add from catalog', catQ), catOut,
-        btn('Add custom line', () => { lines.push({ item_id: '', name: '', qty: 1, price_cents: 0, taxable: false, cadence: '', inclusion: 'Included' }); mark(); drawLines();
-          const ins = linesBox.querySelectorAll('.qline input[type=text]'); if (ins.length) ins[ins.length - 2].focus(); }, 'btn-ghost'),
-        totBox,
+        el('h2', {}, 'Lines'), ed.nodes, totBox,
         el('h2', {}, 'Terms'), field('Billing', fields.billing), field('Terms template', fields.template), field('Start date', fields.start), field('Valid until', fields.valid),
         field('Note to the client (shown on the quote)', fields.note)];
     } else {
@@ -659,7 +671,8 @@
   async function invoices(args) {
     const tab = INV_TABS.some(x => x[0] === args[0]) ? args[0] : 'draft', q = el('input', { id: 'inv-q', type: 'search', placeholder: 'Client or invoice #', autocomplete: 'off', value: store.get('invQ') });
     const out = el('div', {});
-    const head = r => [el('div', { class: 'filters', role: 'group', 'aria-label': 'Status' }, INV_TABS.map(([k, t]) => el('a', { href: '#/invoices/' + k,
+    const head = r => [el('a', { href: '#/invoice/new', class: 'btn btn-primary', id: 'inv-new' }, 'New invoice'),
+      el('div', { class: 'filters', role: 'group', 'aria-label': 'Status' }, INV_TABS.map(([k, t]) => el('a', { href: '#/invoices/' + k,
       class: 'btn btn-sm btn-toggle' + (k === tab ? ' on' : ''), 'aria-current': k === tab ? 'true' : false }, t + (r && r.counts[k] ? ' ' + r.counts[k] : '')))),
       r ? agingStrip(r.aging) : null, el('label', { for: 'inv-q', class: 'visually-hidden' }, 'Search'), q];
     let t = null;
@@ -712,8 +725,50 @@
     amt.focus();
   }
 
+  // New invoice by hand (owner 2026-11-30: an invoice must not need a visit): client (search or preset) -> property (optional),
+  // kind, lines (the estimate editor's line editor), note -> createInvoice. It is always Held "custom pricing" until the Owner approves.
+  const INV_KINDS = [['OneOff', 'One-off job'], ['Project', 'Project'], ['Maintenance', 'Maintenance']];
+  async function newInvoice(args) {
+    const oP = options(), box = el('div', {});
+    const back = link('‹ Invoices', '#/invoices', 'btn btn-ghost');
+    screen('New invoice', box);
+    async function withClient(cid) {
+      fill(box, el('p', { class: 'muted' }, 'Loading…'));
+      const [r, o] = await Promise.all([A.call('getClient', { client_id: cid }), oP]);
+      if (!r.ok) return fill(box, errBox(r.error), back);
+      const c = r.data.client || {}, props = r.data.properties || [], rate = (o && o.tax_rate_bp) || 825, exempt = c.tax_exempt === true;
+      const p = sel('ni-prop', [['', 'No property']].concat(props.map(x => [x.property_id, (x.label ? x.label + ' · ' : '') + addr(x)])), props.length === 1 ? props[0].property_id : '');
+      const k = sel('ni-kind', INV_KINDS, 'OneOff');
+      const note = el('textarea', { id: 'ni-note', rows: '2', maxlength: '200', placeholder: 'Why this invoice (shown in Approvals)' });
+      const lines = [], totBox = el('div', { class: 'card totals', id: 'ni-totals' }), msg = el('div', { 'aria-live': 'polite' });
+      const drawTotals = () => { const t = totalsOf(lines, rate, exempt);
+        fill(totBox, kv('Subtotal', money(t.sub)), kv(exempt ? 'Tax (exempt)' : 'Estimated tax (' + (rate / 100) + '%)', money(t.tax)), kv('Total', money(t.total))); };
+      const ed = lineEditor(lines, o, { onEdit: drawTotals, onDraw: drawTotals, empty: 'No lines yet. Search the catalog or add a custom line.' });
+      const save = btn('Save', async () => {
+        if (!lines.length) return fill(msg, el('p', { class: 'error', role: 'alert' }, 'Add at least one line.'));
+        const bad = lines.findIndex(l => !String(l.name || '').trim());
+        if (bad >= 0) return fill(msg, el('p', { class: 'error', role: 'alert' }, 'Line ' + (bad + 1) + ' needs a name.'));
+        save.disabled = true;
+        const res = await A.call('createInvoice', { client_id: cid, property_id: p.value, kind: k.value, note: note.value.trim(),
+          lines: lines.map(l => ({ item_id: l.item_id || '', name: String(l.name).trim(), qty: l.qty, unit_price_cents: l.price_cents, taxable: l.taxable === true })) });
+        save.disabled = false;
+        if (!res.ok) return fill(msg, errBox(res.error));
+        toast('Saved · Held for approval');
+        location.hash = '#/invoice/' + encodeURIComponent(res.data.invoice.invoice_id);
+      }, 'btn-primary', { id: 'ni-save' });
+      ed.draw();
+      fill(box, el('div', { class: 'card' }, kv('Client', link(c.display_name || cid, '#/client/' + encodeURIComponent(cid))), c.billing_email ? kv('Email', c.billing_email) : null),
+        field('Property (optional)', p), field('Kind', k), el('h2', {}, 'Lines'), ed.nodes, totBox, field('Note', note),
+        el('p', { class: 'muted small' }, 'A hand-made invoice is always held (custom pricing) until Justin approves it in Approvals.'), msg,
+        el('div', { class: 'grid2 actions' }, save, back));
+    }
+    if (args[0]) withClient(args[0]);
+    else fill(box, ...clientPicker(c => withClient(c.client_id), 'Client'), back);
+  }
+
   async function invoiceDetail(args) {
     const id = args[0] || '';
+    if (id === 'new') return newInvoice(args.slice(1));
     screen('Invoice', el('p', { class: 'muted' }, 'Loading…'));
     return U.swr([['getInvoice', { invoice_id: id }]], ([r]) => drawInvoice(r, id));
   }
@@ -777,7 +832,8 @@
       el('label', { for: 'bill-mode' }, 'Billing mode'), el('div', { class: 'row' }, mode, save),
       kv('Collections', chip(c.collections_status || 'OK')), kv('Autopay', c.autopay === true ? (c.pm_default_id ? 'On (saved method)' : 'On, but no saved method yet') : 'Off'),
       kv('Payment terms', c.payment_terms), d.prepay_balance_cents !== '' && d.prepay_balance_cents !== undefined ? kv('Prepay balance', money(d.prepay_balance_cents)) : null),
-      build, el('h3', {}, 'Invoices'), inv.length ? el('ul', { class: 'stops' }, inv.slice(0, 12).map(invoiceRow)) : el('p', { class: 'muted' }, 'None yet.')];
+      el('div', { class: 'grid2' }, el('a', { href: '#/invoice/new/' + encodeURIComponent(c.client_id), class: 'btn btn-primary', id: 'bill-new-inv' }, 'New invoice'), build),
+      el('h3', {}, 'Invoices'), inv.length ? el('ul', { class: 'stops' }, inv.slice(0, 12).map(invoiceRow)) : el('p', { class: 'muted' }, 'None yet.')];
   }
 
   // Perf pass: the last 20 API calls from this phone (server ms vs total ms) and, on demand, the server's own last 200.
