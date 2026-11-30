@@ -16,6 +16,15 @@
   const TOKEN_KEY = 'wwh.idToken';
   const isMock = !window.WWH || !window.WWH.API_URL;
   let token = '', exp = 0, waiters = [], gisReady = null;
+  // Perf pass: every call's wall time (total) next to the server's own ms and reads; Settings shows the last 20.
+  const CALL_LOG_MAX = 100, callLog = [];
+  function noteCall(fn, t0, res) {
+    const rec = { fn, total: Math.round(performance.now() - t0), server: res && typeof res.ms === 'number' ? res.ms : null,
+      reads: res && res.reads ? res.reads.n : null, rows: res && res.reads ? res.reads.rows : null, ok: !!(res && res.ok), at: Date.now() };
+    callLog.push(rec);
+    if (callLog.length > CALL_LOG_MAX) callLog.shift();
+    emit('wwh:apicall', rec);
+  }
 
   function uuid() {
     if (crypto.randomUUID) return crypto.randomUUID();
@@ -104,7 +113,16 @@
   }
 
   /** call(fn, args) -> {ok, data} | {ok:false, error:{code, message}, network?, auth?}. Mutating calls retry with the same opId. */
+  let inflight = 0;
   async function call(fn, args, opts) {
+    const t0 = performance.now();
+    inflight++;
+    let res;
+    try { res = await call1(fn, args, opts); } finally { inflight--; }
+    noteCall(fn, t0, res);
+    return res;
+  }
+  async function call1(fn, args, opts) {
     const opId = (opts && opts.opId) || uuid();
     let tries = 0, refreshed = false;
     for (;;) {
@@ -142,6 +160,6 @@
     if (!isMock && window.google && google.accounts) google.accounts.id.disableAutoSelect();
   }
 
-  window.WWHApi = { call, uuid, isMock, setToken, hasValidToken, renderButton, signOut, errText, normErr,
+  window.WWHApi = { call, uuid, isMock, setToken, hasValidToken, renderButton, signOut, errText, normErr, calls: () => callLog.slice(), inflight: () => inflight,
     email: () => (isMock ? '' : String(claims(token).email || '').toLowerCase()) };
 })();

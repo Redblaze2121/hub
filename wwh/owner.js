@@ -750,6 +750,22 @@
       build, el('h3', {}, 'Invoices'), inv.length ? el('ul', { class: 'stops' }, inv.slice(0, 12).map(invoiceRow)) : el('p', { class: 'muted' }, 'None yet.')];
   }
 
+  // Perf pass: the last 20 API calls from this phone (server ms vs total ms) and, on demand, the server's own last 200.
+  function perfBox() {
+    const calls = A.calls().slice(-20).reverse(), out = el('div', { id: 'perf-server' });
+    const row = (k, v) => el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('span', {}, v));
+    const server = btn('Server timings', async () => {
+      const r = await A.call('apiStats', {});
+      if (!r.ok) return fill(out, errBox(r.error));
+      fill(out, r.data.summary.length ? r.data.summary.slice(0, 15).map(s => row(s.fn, s.count + '× · avg ' + s.avg_ms + ' ms · max ' + s.max_ms + ' ms · ' + s.avg_reads + ' reads' + (s.slow ? ' · ' + s.slow + ' slow' : '')))
+        : el('p', { class: 'muted small' }, 'No timings yet.'));
+    }, 'btn-ghost btn-sm', { id: 'perf-load' });
+    return [el('h2', {}, 'Performance'), el('div', { class: 'card', id: 'perf-box' },
+      el('p', { class: 'muted small' }, 'Last ' + calls.length + ' calls from this device: server ms / total ms.'),
+      calls.map(c => row(c.fn, (c.server === null ? '—' : c.server + ' ms') + ' / ' + c.total + ' ms' + (c.reads ? ' · ' + c.reads + ' reads' : '') + (c.ok ? '' : ' · failed'))),
+      server, out)];
+  }
+
   async function settings() {
     if (!isOwner()) return screen('Settings', el('p', { class: 'muted' }, 'Owner only.'));
     screen('Settings', el('p', { class: 'muted' }, 'Loading…'));
@@ -773,6 +789,7 @@
       test ? el('div', { class: 'grid2' }, toggle('BILLING_ENABLED', b.billing_enabled, 'Billing'), toggle('AUTO_SEND', b.auto_send, 'Auto-send')) : null,
       el('p', { class: 'muted small', id: 'live-note' }, test ? 'These two switches work here in test mode only. In live mode they are changed in the WWH Data → Settings sheet (or the editor), never from the app.'
         : 'Live mode: billing switches are changed in the WWH Data → Settings sheet only.'),
+      perfBox(),
       el('h2', {}, 'Script properties'), el('div', { class: 'card' }, Object.keys(props).map(k => el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('span', {}, props[k])))),
       el('h2', {}, 'Settings tab'), el('div', { class: 'card' }, (r.data.settings || []).map(s => el('div', { class: 'kv' }, el('span', { class: 'muted' }, s.key), el('span', {}, String(s.value)),
         s.note ? el('small', { class: 'muted' }, s.note) : null))));
