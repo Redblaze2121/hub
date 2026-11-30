@@ -253,6 +253,25 @@
     let list = r.data.stops.filter(s => s.visit.crew === crew && s.visit.date === date);
     let dirty = false, dragFrom = -1, focusKey = '';
     const msg = el('div', { 'aria-live': 'polite' }), listEl = el('ol', { class: 'stops route-edit', id: 'route-list' }), extras = el('div', {});
+    // Start from (routing follow-ups, 2026-11-30): the shop (Settings), any stop that day, or a typed address (geocoded on the fly).
+    let typed = null;
+    const startSel = sel('route-start', [['shop', 'Shop']].concat(list.filter(s => s.property).map(s => ['v:' + s.visit.visit_id, 'Stop: ' + stopTitle(s) + (addr(s.property) ? ' · ' + addr(s.property) : '')]),
+      [['addr', 'Typed address…']]), 'shop', { onchange: () => { addrBox.hidden = startSel.value !== 'addr'; if (!addrBox.hidden) addrIn.focus(); } });
+    const addrIn = el('input', { id: 'route-addr', type: 'text', autocomplete: 'off', placeholder: 'e.g. 1100 Dallas Dr, Denton' }), addrNote = el('p', { class: 'muted small', id: 'route-addr-note', 'aria-live': 'polite' });
+    const findBtn = btn('Find', async () => {
+      if (addrIn.value.trim().length < 4) return addrIn.focus();
+      findBtn.disabled = true; addrNote.textContent = 'Looking it up…';
+      const res = await A.call('geocodeAddress', { q: addrIn.value.trim() });
+      findBtn.disabled = false;
+      if (!res.ok) { typed = null; addrNote.textContent = errMsg(res.error); return; }
+      typed = { lat: res.data.lat, lng: res.data.lng };
+      addrNote.textContent = 'Found: ' + res.data.lat.toFixed(4) + ', ' + res.data.lng.toFixed(4) + '. Order by distance starts here.';
+    }, 'btn-ghost btn-sm', { id: 'route-find' });
+    const addrBox = el('div', { hidden: true, id: 'route-addr-box' }, el('label', { for: 'route-addr' }, 'Start address'), el('div', { class: 'row' }, addrIn, findBtn), addrNote);
+    const startArg = () => (startSel.value === 'addr' ? typed : startSel.value.indexOf('v:') === 0 ? { visit_id: startSel.value.slice(2) } : null);
+    // Pinned stops stay on top (in their order); the rest keep theirs. Stable, so a pin never shuffles the unpinned stops.
+    const pinFirst = l => l.filter(s => s.visit.pinned === true).concat(l.filter(s => s.visit.pinned !== true));
+    list = pinFirst(list);
     const state = el('p', { class: 'muted', id: 'route-state' });
     const saveBtn = btn('Save order', async () => {
       saveBtn.disabled = true;
@@ -261,16 +280,19 @@
       toast('Route saved: ' + res.data.count + ' stop(s)'); dirty = false; reload();
     }, 'btn-primary', { id: 'route-save', disabled: true });
     const distBtn = btn('Order by distance', async () => {
+      if (startSel.value === 'addr' && !typed) { fill(msg, el('p', { class: 'error', role: 'alert' }, 'Find the start address first.')); return addrIn.focus(); }
       distBtn.disabled = true;
-      const res = await A.call('orderByDistance', { date, crew });
+      const st = startArg(), res = await A.call('orderByDistance', st ? { date, crew, start: st } : { date, crew });
       distBtn.disabled = false;
       if (!res.ok) return fill(msg, errBox(res.error));
       const pos = {}; res.data.order.forEach((id, i) => { pos[id] = i; });
       list = list.slice().sort((a, b) => (pos[a.visit.visit_id] === undefined ? 1e9 : pos[a.visit.visit_id]) - (pos[b.visit.visit_id] === undefined ? 1e9 : pos[b.visit.visit_id]));
-      const from = { shop: 'the shop', first_stop: 'the first stop', arg: 'the start point' }[res.data.start && res.data.start.from] || '';
-      fill(msg, el('p', { class: 'note' }, 'Ordered by distance' + (from ? ' from ' + from : '') + (res.data.km ? ' · about ' + res.data.km + ' km' : '') + '. Not saved yet.' +
+      const from = { shop: 'the shop', first_stop: 'the first stop', arg: 'the typed address', stop: 'that stop', property: 'that property' }[res.data.start && res.data.start.from] || '';
+      const pins = (res.data.pinned || []).length;
+      fill(msg, el('p', { class: 'note', id: 'route-note' }, 'Ordered by distance' + (from ? ' from ' + from : '') + (res.data.km ? ' · about ' + res.data.km + ' km' : '') + '. Not saved yet.' +
+        (pins ? ' ' + pins + ' pinned stop(s) stay first; the rest follow from the last pinned one.' : '') +
         (res.data.no_coords.length ? ' ' + res.data.no_coords.length + ' stop(s) have no map position yet and stay at the end.' : '') +
-        (res.data.start && res.data.start.from === 'first_stop' ? ' Set SHOP_LAT / SHOP_LNG in Settings to start at the shop.' : '')));
+        (res.data.start && res.data.start.from === 'first_stop' ? ' Pick the shop in Settings → Shop to start there.' : '')));
       changed();
     }, 'btn-sage', { id: 'route-distance' });
     const move = (from, to, dir) => {
@@ -283,7 +305,7 @@
       dirty = true; draw();
       if (!focusKey) return;
       const [id, dir] = focusKey.split('|'), li = [...listEl.children].find(x => x.dataset.id === id);
-      const b = li && ([...li.querySelectorAll('.arrow')].find(x => x.dataset.dir === dir && !x.disabled) || [...li.querySelectorAll('.arrow')].find(x => !x.disabled));
+      const b = li && (dir === 'pin' ? li.querySelector('.pin') : [...li.querySelectorAll('.arrow')].find(x => x.dataset.dir === dir && !x.disabled) || [...li.querySelectorAll('.arrow')].find(x => !x.disabled));
       if (b) b.focus();
       focusKey = '';
     }
@@ -300,6 +322,16 @@
         el('a', { class: 'stop-main', href: '#/visit/' + encodeURIComponent(v.visit_id) }, el('strong', {}, t),
           el('span', { class: 'stop-sub' }, v.kind === 'Task' ? 'Task' + (v.est_minutes ? ' · ' + v.est_minutes + ' min' : '') : stopSub(s))),
         chip(v.status),
+        btn('📌', async e => {
+          const b = e.currentTarget, want = v.pinned !== true;
+          b.disabled = true;
+          const res = await A.call('setVisitPinned', { visit_id: v.visit_id, pinned: want });
+          b.disabled = false;
+          if (!res.ok) return fill(msg, errBox(res.error));
+          v.pinned = want; list = pinFirst(list); focusKey = v.visit_id + '|pin';
+          toast(want ? 'Pinned to the front' : 'Unpinned'); changed();
+        }, 'btn-ghost pin' + (v.pinned === true ? ' pinned' : ''), { 'aria-pressed': String(v.pinned === true), 'aria-label': (v.pinned === true ? 'Unpin: ' : 'Pin to front: ') + t, 'data-dir': 'pin',
+          title: v.pinned === true ? 'Pinned: stays first' : 'Pin to the front' }),
         el('span', { class: 'arrows' },
           btn('▲', () => { move(i, i - 1, 'up'); }, 'btn-ghost arrow', { 'aria-label': 'Move up: ' + t, 'data-dir': 'up', disabled: i === 0 }),
           btn('▼', () => { move(i, i + 1, 'down'); }, 'btn-ghost arrow', { 'aria-label': 'Move down: ' + t, 'data-dir': 'down', disabled: i === list.length - 1 })));
@@ -315,7 +347,8 @@
         CFG.MAPS_KEY && list.length ? el('img', { class: 'map', id: 'route-map', src: staticMapUrl(list), alt: 'Map of ' + crew + ' stops, numbered in this order', width: '640', height: '480' }) : null);
     }
     draw();
-    screen('Schedule', top, state, list.length ? [el('div', { class: 'grid2' }, distBtn, saveBtn), msg, listEl, extras] : el('p', { class: 'muted' }, 'No ' + crew + ' stops on ' + nice(date) + '.'));
+    screen('Schedule', top, state, list.length ? [el('label', { for: 'route-start' }, 'Start from'), startSel, addrBox, el('div', { class: 'grid2' }, distBtn, saveBtn), msg, listEl, extras]
+      : el('p', { class: 'muted' }, 'No ' + crew + ' stops on ' + nice(date) + '.'));
   }
 
   /* ======================= Visit detail ======================= */
@@ -438,6 +471,7 @@
         kv('Invoices by', c.delivery), c.tax_exempt ? kv('Tax', 'Exempt') : null,
         owner ? kv('Usual invoice', money(c.usual_invoice_cents)) : null, owner ? kv('Private note', c.private_note) : null),
       link('New estimate', '#/estimate/new/' + encodeURIComponent(id), 'btn btn-primary'),
+      sourceBlock(c),
       el('h2', {}, 'Contacts'), el('ul', { class: 'plain' }, (r.data.contacts || []).map(k => el('li', {}, (k.name || '') + (k.role ? ' (' + k.role + ')' : '') + (k.phone ? ' · ' + k.phone : '') + (k.email ? ' · ' + k.email : '')))),
       el('h2', {}, 'Properties'), props.length ? el('ul', { class: 'stops' }, props.map(p => el('li', {}, el('a', { class: 'stop', href: '#/property/' + encodeURIComponent(p.property_id) },
         el('span', { class: 'stop-main' }, el('strong', {}, (p.label ? p.label + ' · ' : '') + addr(p)), el('span', { class: 'muted' }, [p.crew, p.route_day].filter(Boolean).join(' · '))), el('span', { 'aria-hidden': 'true' }, '›')))))
@@ -456,6 +490,23 @@
           (x.superseded_by ? ' · then ' + x.superseded_by : '')))))
         : el('p', { class: 'muted' }, 'No rules.'),
       link('‹ Clients', '#/clients', 'btn btn-ghost'));
+  }
+
+  // Lead source (for CPL/CAC) and day preference (for the recommended day) on the client page (dashboard pass).
+  const CHANNELS = ['EDDM', 'GoogleAds', 'YardSigns', 'Referral', 'Website', 'Social', 'Other'];
+  function sourceBlock(c) {
+    const src = sel('lead-source', [['', 'Unknown']].concat(CHANNELS.map(x => [x, x === 'GoogleAds' ? 'Google Ads' : x === 'YardSigns' ? 'Yard signs' : x])), c.lead_source || '');
+    const day = sel('pref-day', [['', 'Any day']].concat(['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map(x => [x, x])), c.preferred_day || '');
+    const fixed = el('input', { id: 'fixed-day', type: 'checkbox', checked: c.fixed_day === true || false });
+    const save = btn('Save', async () => {
+      save.disabled = true;
+      const r = await A.call('setClientLeadSource', { client_id: c.client_id, lead_source: src.value, preferred_day: day.value, fixed_day: fixed.checked });
+      save.disabled = false;
+      if (!r.ok) return toast(errMsg(r.error));
+      toast('Saved');
+    }, 'btn-ghost btn-sm', { id: 'lead-save' });
+    return [el('h2', {}, 'Source and schedule'), el('div', { class: 'card', id: 'source-block' }, field('Lead source (how they found us)', src),
+      el('div', { class: 'grid2 tight' }, el('div', {}, field('Preferred day', day)), el('label', { class: 'check-mini', for: 'fixed-day' }, fixed, el('span', {}, 'Fixed day (never move)'))), save)];
   }
 
   async function propertyPage(args) {
@@ -580,6 +631,29 @@
     return { draw: drawLines, nodes: [linesBox, field('Add from catalog', catQ), catOut, addCustom] };
   }
 
+  /* Recommended day (dashboard pass): chips for the best weekdays (recommendDay: nearest route + room that day); a tap sets the start
+   * date (the rule's anchor) to the next such weekday. Shown for recurring kinds in the estimate editor. */
+  const recurringKind = k => k === 'Recurring' || k === 'Commercial';
+  const FREQ_OF = { weekly: 'Weekly', biweekly: 'Biweekly', monthly: 'Monthly' };
+  const freqOfLines = ls => { const c = ls.map(l => String(l.cadence || '').toLowerCase()).find(x => FREQ_OF[x]); return FREQ_OF[c] || 'Weekly'; };
+  function recommendChips(propertyId, frequency, apply) {
+    const box = el('div', { class: 'recbox', id: 'rec-day', 'aria-live': 'polite' }, el('p', { class: 'muted small' }, 'Finding the best day…'));
+    if (!propertyId) { fill(box); return box; }
+    A.call('recommendDay', { property_id: propertyId, frequency }).then(r => {
+      if (!r.ok) return fill(box, el('p', { class: 'muted small' }, 'Recommended day: ' + (r.error && r.error.code === 'no_position' ? 'this property has no map position yet.' : errMsg(r.error))));
+      const top3 = r.data.ranked.slice(0, 3);
+      fill(box, el('p', { class: 'reclabel' }, 'Recommended day (' + frequency.toLowerCase() + ')'),
+        top3.length ? el('div', { class: 'chips', role: 'group', 'aria-label': 'Recommended days' }, top3.map((d, i) => btn((i === 0 ? '★ ' : '') + d.weekday + ' · +' + d.detour_minutes + ' min', e => {
+          const me = e.currentTarget;
+          apply(d.next_date); [...box.querySelectorAll('.recchip')].forEach(x => x.setAttribute('aria-pressed', String(x === me)));
+          toast('Start date set to ' + nice(d.next_date));
+        }, 'btn-sm btn-toggle recchip', { 'aria-pressed': 'false', title: d.reason, 'data-date': d.next_date }))) : null,
+        el('ul', { class: 'plain recwhy' }, top3.map(d => el('li', { class: 'muted small' }, d.reason))),
+        r.data.notes.map(x => el('p', { class: 'muted small' }, x)));
+    });
+    return box;
+  }
+
   async function estimateEditor(args) {
     const id = args[0] || '';
     if (id === 'new') return newEstimate(args.slice(1));
@@ -629,7 +703,8 @@
       ed.draw();
       body = [el('h2', {}, 'Quote'), field('Kind', fields.kind), el('label', { for: 'ag-tier' }, 'Tier'), el('div', { class: 'row' }, fields.tier, loadTier),
         el('h2', {}, 'Lines'), ed.nodes, totBox,
-        el('h2', {}, 'Terms'), field('Billing', fields.billing), field('Terms template', fields.template), field('Start date', fields.start), field('Valid until', fields.valid),
+        el('h2', {}, 'Terms'), field('Billing', fields.billing), field('Terms template', fields.template), field('Start date', fields.start),
+        recurringKind(g.kind) ? recommendChips(g.property_id, freqOfLines(lines), d => { fields.start.value = d; dirty = true; }) : null, field('Valid until', fields.valid),
         field('Note to the client (shown on the quote)', fields.note)];
     } else {
       drawTotals();
@@ -697,6 +772,175 @@
       d.visits.length ? [el('h2', {}, 'Linked visits'), visitList(d.visits.slice(0, 12))] : null,
       el('h2', {}, 'Timeline'), el('ul', { class: 'plain' }, (d.timeline || []).map(t => el('li', {}, el('strong', {}, t.what), ' · ', fmtWhen(t.at), t.by ? ' · ' + t.by : '', t.detail ? el('div', { class: 'muted small' }, t.detail) : null))),
       link('‹ Estimates', '#/estimates', 'btn btn-ghost'));
+  }
+
+  /* ======================= Dashboard (Home) + Analysis (dashboard pass, 2026-11-30) ======================= */
+
+  // Charts are tiny inline SVG (no library): bars scale to the viewBox width, labels are <text>, each bar has a <title>.
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  function svg(tag, attrs, ...kids) {
+    const n = document.createElementNS(SVGNS, tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v); });
+    kids.flat().forEach(c => { if (c !== null && c !== undefined && c !== false) n.append(c.nodeType ? c : document.createTextNode(String(c))); });
+    return n;
+  }
+  const hrs = m => (Math.round(Number(m || 0) / 6) / 10).toString();
+  const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const monthShort = m => MONTHS[Number(m.slice(5, 7)) - 1] + (m.slice(5, 7) === '01' ? ' ' + m.slice(2, 4) : '');
+  const pct = (a, b) => (b ? Math.round((a - b) / b * 100) : null);
+  const isYmd = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
+
+  const dashTabs = cur => (isOwner() ? el('div', { class: 'seg', role: 'group', 'aria-label': 'Dashboard view', id: 'dash-tabs' },
+    [['', 'Overview'], ['analysis', 'Analysis']].map(([k, t]) => el('a', { href: '#/dashboard' + (k ? '/' + k : ''), class: 'btn btn-toggle' + (k === cur ? ' on' : ''), 'aria-current': k === cur ? 'true' : false }, t))) : null);
+
+  async function dashboard(args) {
+    if (args[0] === 'analysis') return analysis(args.slice(1));
+    screen('Dashboard', dashTabs(''), el('p', { class: 'muted' }, 'Loading…'));
+    return U.swr([['getDashboard', {}]], ([r]) => drawDashboard(r));
+  }
+
+  // A flag card: big number, what it is, a line under it; the whole card opens the screen that deals with it.
+  const fcard = (n, label, sub, href, tone, id) => el('a', { class: 'fcard' + (tone ? ' fcard-' + tone : ''), href, id: id || false },
+    el('strong', { class: 'fcard-n' }, String(n)), el('span', { class: 'fcard-l' }, label), sub ? el('span', { class: 'fcard-s' }, sub) : null);
+
+  function capChart(c, dayMin) {
+    const W = 300, top = 16, base = 66, full = base - top, col = W / 5, bw = 36;
+    const label = c.crew + ' this week: ' + c.days.map((d, i) => WEEK[i] + ' ' + hrs(d.used_minutes) + ' of ' + hrs(d.avail_minutes || dayMin) + ' h').join(', ');
+    return svg('svg', { viewBox: '0 0 ' + W + ' 84', class: 'capchart', role: 'img', 'aria-label': label, preserveAspectRatio: 'xMidYMid meet' },
+      c.days.map((d, i) => {
+        const avail = d.avail_minutes || dayMin, h = Math.round(Math.min(1, d.used_minutes / avail) * full), x = i * col + (col - bw) / 2;
+        return svg('g', {}, svg('title', {}, WEEK[i] + ': ' + hrs(d.used_minutes) + ' h of ' + hrs(avail) + ' h (' + d.stops + ' stops, ' + d.drive_minutes + ' min driving)'),
+          svg('rect', { x, y: top, width: bw, height: full, rx: 4, class: 'bar-bg' }),
+          h ? svg('rect', { x, y: base - h, width: bw, height: h, rx: 4, class: d.over ? 'bar-over' : 'bar' }) : null,
+          svg('text', { x: x + bw / 2, y: 12, class: 'bar-val', 'text-anchor': 'middle' }, hrs(d.used_minutes)),
+          svg('text', { x: x + bw / 2, y: 81, class: 'bar-lab', 'text-anchor': 'middle' }, WEEK[i]));
+      }));
+  }
+
+  function capacityBlock(cap) {
+    const crews = (cap.crews || []).filter(c => c.week.stops || c.crew === cap.headline_crew);
+    return el('section', { id: 'dash-capacity' }, el('h2', {}, 'This week'),
+      el('p', { class: 'headline', id: 'dash-room' }, 'Room for ~' + cap.room_weekly_mows + ' more weekly mows', el('span', { class: 'muted small' }, ' · ' + cap.headline_crew + ', before another hire')),
+      crews.map(c => el('div', { class: 'capcrew' }, el('div', { class: 'row between' }, el('strong', {}, c.crew),
+        el('span', { class: 'muted small' }, hrs(c.week.used_minutes) + ' of ' + hrs(c.week.avail_minutes) + ' h · ' + c.week.stops + ' stops')), capChart(c, cap.day_minutes))),
+      cap.unassigned && cap.unassigned.stops ? el('p', { class: 'muted small' }, cap.unassigned.stops + ' unassigned stop(s) this week (' + hrs(cap.unassigned.minutes) + ' h) are not in any crew\'s hours.') : null,
+      link('Week schedule ›', '#/schedule/week/' + cap.week_start, 'btn btn-ghost'));
+  }
+
+  function drawDashboard(r) {
+    if (!r.ok) return screen('Dashboard', dashTabs(''), errBox(r.error), btn('Try again', () => dashboard([]), 'btn-primary'));
+    const d = r.data, f = d.flags || {}, owner = isOwner(), day = d.date || today();
+    const flags = [
+      f.approvals_waiting ? fcard(f.approvals_waiting, 'Approvals waiting', (owner && f.approvals_total_cents !== undefined ? money(f.approvals_total_cents) + ' · ' : '') + (f.held || 0) + ' held', '#/approvals', '', 'flag-approvals') : null,
+      f.push_failures ? fcard(f.push_failures, 'Push failures', 'Stripe did not take them', '#/approvals', 'bad') : null,
+      f.call_list ? fcard(f.call_list, 'Call list', '7+ days past due', '#/invoices/open', 'warn') : null,
+      f.on_hold ? fcard(f.on_hold, 'Clients on hold', 'unpaid: off the route', '#/invoices/open', 'warn') : null,
+      owner && f.ar_over_30 ? fcard(f.ar_over_30, 'Owed over 30 days', money(f.ar_over_30_cents), '#/invoices/open', 'warn', 'flag-ar30') : null,
+      f.not_done_by_eod ? fcard(f.not_done_by_eod, 'Not done by 5 pm', 'still open today', '#/schedule/day/' + day, 'bad', 'flag-eod') : null,
+      f.rain_makeups ? fcard(f.rain_makeups, 'Rain makeups', 'waiting to be done', '#/schedule/week/' + day, 'warn', 'flag-rain') : null,
+      (f.heartbeats || []).length ? fcard(f.heartbeats.length, 'Jobs late or failing', f.heartbeats.map(h => h.job + ' (' + h.status + ')').join(', '), owner ? '#/settings' : '#/schedule', 'bad', 'flag-jobs') : null
+    ].filter(Boolean);
+    const today_ = d.today || { crews: [] }, est = d.estimates || {}, leads = d.leads || {};
+    const rev = owner && d.revenue ? d.revenue : null, ch = rev ? pct(rev.mtd.total_cents, rev.ly.total_cents) : null;
+    screen('Dashboard', dashTabs(''),
+      el('section', { id: 'dash-flags', 'aria-label': 'Needs attention' }, flags.length ? el('div', { class: 'fcards' }, flags)
+        : el('p', { class: 'allclear', id: 'dash-clear' }, 'All clear: nothing needs you right now.')),
+      el('h2', {}, 'Today'),
+      today_.crews.length ? el('ul', { class: 'plain', id: 'dash-today' }, today_.crews.map(c => {
+        const left = c.planned + c.started, w = c.total ? Math.round(c.done / c.total * 100) : 0;
+        return el('li', {}, el('a', { href: '#/schedule/day/' + day, class: 'crewrow' },
+          el('span', { class: 'row between' }, el('strong', {}, c.crew), el('span', { class: 'muted small' }, c.done + ' of ' + c.total + ' done' + (c.started ? ' · ' + c.started + ' started' : '') + (c.skipped ? ' · ' + c.skipped + ' skipped' : '') + (c.hold ? ' · ' + c.hold + ' on hold' : ''))),
+          el('span', { class: 'progress', role: 'img', 'aria-label': c.crew + ': ' + c.done + ' of ' + c.total + ' done, ' + left + ' to go' }, el('span', { style: 'width:' + w + '%' }))));
+      })) : el('p', { class: 'muted' }, 'No stops today.'),
+      el('div', { class: 'fcards fcards-count', id: 'dash-pipeline' },
+        fcard(leads.total || 0, 'New leads', 'last ' + (leads.days || 14) + ' days', '#/clients', 'calm', 'count-leads'),
+        fcard(est.open || 0, 'Open estimates', 'draft or sent', '#/estimates', 'calm', 'count-estimates'),
+        fcard(est.to_activate || 0, 'To activate', 'accepted / signed', '#/estimates/Accepted', 'calm', 'count-activate')),
+      d.capacity ? capacityBlock(d.capacity) : null,
+      rev ? [el('h2', {}, 'Money'), el('div', { class: 'card', id: 'dash-money' },
+        kv('Revenue this month', money(rev.mtd.total_cents)), kv('Same days last year', money(rev.ly.total_cents) + (ch === null ? '' : ' (' + (ch >= 0 ? '+' : '') + ch + '%)')),
+        kv('Owed to us', money(d.ar.total_cents))), agingStrip(d.ar.aging)] : null,
+      el('p', { class: 'muted small' }, 'As of ' + fmtWhen(d.generated_at) + (d.cached ? ' (refreshes every 2 minutes)' : '') + '.'));
+  }
+
+  function revenueChart(rows) {
+    const n = Math.max(1, rows.length), col = 44, W = n * col, base = 102, full = 86, max = Math.max(1, ...rows.map(r => Math.max(r.total_cents, r.ly_cents)));
+    return svg('svg', { viewBox: '0 0 ' + W + ' 120', class: 'revchart', role: 'img', id: 'rev-chart', preserveAspectRatio: 'xMinYMid meet',
+      'aria-label': 'Revenue by month: ' + rows.map(r => monthShort(r.month) + ' ' + money(r.total_cents) + ' (last year ' + money(r.ly_cents) + ')').join(', ') },
+      rows.map((r, i) => {
+        const x = i * col, h = Math.round(r.total_cents / max * full), hl = Math.round(r.ly_cents / max * full);
+        return svg('g', {}, svg('title', {}, monthShort(r.month) + ': ' + money(r.total_cents) + ' · last year ' + money(r.ly_cents)),
+          hl ? svg('rect', { x: x + 6, y: base - hl, width: 12, height: hl, rx: 2, class: 'bar-ly' }) : null,
+          h ? svg('rect', { x: x + 16, y: base - h, width: 22, height: h, rx: 3, class: 'bar' }) : null,
+          svg('text', { x: x + col / 2, y: 116, class: 'bar-lab', 'text-anchor': 'middle' }, monthShort(r.month)));
+      }));
+  }
+
+  // A plain table; cols = [[header, cell(row), numeric?]]. Wide tables scroll inside their box, never the page.
+  const table = (id, cols, rows, foot) => el('div', { class: 'tablewrap' }, el('table', { class: 'tbl', id },
+    el('thead', {}, el('tr', {}, cols.map(c => el('th', { scope: 'col', class: c[2] ? 'num' : false }, c[0])))),
+    el('tbody', {}, rows.map(r => el('tr', {}, cols.map(c => el('td', { class: c[2] ? 'num' : false }, c[1](r)))))),
+    foot ? el('tfoot', {}, el('tr', {}, cols.map(c => el('td', { class: c[2] ? 'num' : false }, c[1](foot))))) : null));
+
+  // Profitability table, sortable by any column (header buttons; aria-sort on the sorted one). Lowest $/hr first to start.
+  function profitTable(pr) {
+    const box = el('div', {}), PCOLS = [['Property', r => r.address || r.property_id || '—', 'address'], ['Visits', r => String(r.visits), 'visits'],
+      ['$/hr', r => (r.dollars_per_hour_cents === null ? '—' : money(r.dollars_per_hour_cents)), 'dollars_per_hour_cents'], ['Margin', r => money(r.margin_cents), 'margin_cents']];
+    let key = 'dollars_per_hour_cents', dir = 1;
+    const val = (r, k) => (k === 'address' ? String(r.address || r.property_id) : r[k] === null ? Infinity : Number(r[k]));
+    const draw = () => {
+      const rows = pr.properties.slice().sort((a, b) => { const x = val(a, key), y = val(b, key); return (x < y ? -1 : x > y ? 1 : 0) * dir; }).slice(0, 60);
+      fill(box, el('div', { class: 'tablewrap' }, el('table', { class: 'tbl', id: 'profit-table' },
+        el('thead', {}, el('tr', {}, PCOLS.map(c => el('th', { scope: 'col', class: c[2] !== 'address' ? 'num' : false, 'aria-sort': c[2] === key ? (dir > 0 ? 'ascending' : 'descending') : false },
+          btn(c[0] + (c[2] === key ? (dir > 0 ? ' ▲' : ' ▼') : ''), () => { if (key === c[2]) dir = -dir; else { key = c[2]; dir = 1; } draw(); }, 'sortbtn', { 'data-key': c[2] }))).concat([el('th', { scope: 'col' }, 'Flag')]))),
+        el('tbody', {}, rows.map(r => el('tr', { class: r.below_floor ? 'low' : false }, PCOLS.map(c => el('td', { class: c[2] !== 'address' ? 'num' : false },
+          c[2] === 'address' && r.property_id ? link(c[1](r), '#/property/' + encodeURIComponent(r.property_id)) : c[1](r))).concat([el('td', {}, r.below_floor ? chip('Low') : '')])))))));
+    };
+    draw();
+    return box;
+  }
+
+  async function analysis(args) {
+    if (!isOwner()) return screen('Dashboard', el('p', { class: 'muted' }, 'Analysis is Owner only.'), link('‹ Dashboard', '#/dashboard', 'btn btn-ghost'));
+    const t = today(), y0 = t.slice(0, 4) + '-01-01';
+    const from = isYmd(args[0]) ? args[0] : y0, to = isYmd(args[1]) && args[1] >= from ? args[1] : t;
+    const go = (a, b) => '#/dashboard/analysis/' + a + '/' + b;
+    const fi = el('input', { id: 'an-from', type: 'date', value: from }), ti = el('input', { id: 'an-to', type: 'date', value: to });
+    const top = [dashTabs('analysis'), el('div', { class: 'grid2 tight' }, el('div', {}, ...field('From', fi)), el('div', {}, ...field('To', ti))),
+      el('div', { class: 'grid3' }, link('This year', go(y0, t), 'btn btn-ghost'), link('12 months', go(ymdAdd(t, -364), t), 'btn btn-ghost'), link('90 days', go(ymdAdd(t, -89), t), 'btn btn-ghost')),
+      btn('Show', () => { if (isYmd(fi.value) && isYmd(ti.value)) location.hash = go(fi.value, ti.value); }, 'btn-primary', { id: 'an-go' })];
+    screen('Dashboard', top, el('p', { class: 'muted' }, 'Loading…'));
+    return U.swr([['getAnalysis', { from, to }]], ([r]) => drawAnalysis(r, top));
+  }
+
+  function drawAnalysis(r, top) {
+    if (!r.ok) return screen('Dashboard', top, errBox(r.error));
+    const a = r.data, rv = a.revenue, pr = a.profit, mk = a.marketing, ch = pct(rv.total_cents, rv.ly_total_cents);
+    const catTot = rv.categories.map((c, i) => [c, rv.rows.reduce((t, m) => t + m.by_category[i], 0)]);
+    const weeks = a.crew_weeks.slice().sort((x, y) => (x.week < y.week ? 1 : x.week > y.week ? -1 : x.crew.localeCompare(y.crew))).slice(0, 24);
+    const money0 = c => (c === null || c === undefined ? '—' : money(c));
+    screen('Dashboard', top,
+      el('p', { class: 'muted small' }, a.from + ' to ' + a.to + ' · last year ' + a.ly_from + ' to ' + a.ly_to),
+      el('h2', {}, 'Revenue by month'),
+      el('div', { class: 'card' }, kv('Total', money(rv.total_cents)), kv('Last year, same months', money(rv.ly_total_cents) + (ch === null ? '' : ' (' + (ch >= 0 ? '+' : '') + ch + '%)'))),
+      el('div', { class: 'chartwrap' }, revenueChart(rv.rows)),
+      el('p', { class: 'legend muted small' }, el('span', { class: 'key key-cur' }), ' this period ', el('span', { class: 'key key-ly' }), ' last year'),
+      catTot.length ? el('ul', { class: 'plain', id: 'rev-cats' }, catTot.map(([c, v]) => el('li', { class: 'row between' }, el('span', {}, c), el('span', {}, money(v))))) : el('p', { class: 'muted' }, 'No finished visits in this range.'),
+      el('h2', {}, 'Money owed (AR)'), agingStrip(a.ar.aging),
+      el('h2', {}, 'Visits done vs planned'),
+      weeks.length ? table('crew-weeks', [['Week of', w => nice(w.week)], ['Crew', w => w.crew], ['Done', w => w.done + ' / ' + w.planned, true], ['Skipped', w => String(w.skipped), true]], weeks) : el('p', { class: 'muted' }, 'No visits in this range.'),
+      el('h2', {}, 'Job profitability'),
+      el('p', { class: 'muted small' }, 'Labor at ' + money(pr.loaded_rate_cents_per_hour) + '/h loaded; flagged under ' + money(pr.floor_cents_per_hour) + '/h. ' + pr.below_floor + ' propert' + (pr.below_floor === 1 ? 'y' : 'ies') + ' flagged. Tap a column to sort.'),
+      pr.properties.length ? profitTable(pr) : el('p', { class: 'muted' }, 'No finished visits in this range.'),
+      el('div', { class: 'card' }, kv('Revenue', money(pr.totals.price_cents)), kv('Labor', money(pr.totals.labor_cents)), kv('Materials', money(pr.totals.material_cents)), kv('Margin', money(pr.totals.margin_cents))),
+      el('h2', {}, 'Cost per lead / per customer'),
+      mk.rows.length ? table('cpl-table', [['Channel', x => x.channel], ['Spend', x => money(x.spend_cents), true], ['Leads', x => String(x.leads), true], ['Per lead', x => money0(x.cpl_cents), true],
+        ['Won', x => String(x.customers), true], ['Per customer', x => money0(x.cac_cents), true]], mk.rows, Object.assign({ channel: 'All' }, mk.totals))
+        : el('p', { class: 'muted' }, 'No marketing spend or new leads in this range. Add spend under Settings → Marketing spend.'),
+      el('h2', {}, 'Prepay balances'),
+      el('div', { class: 'card', id: 'prepay-card' }, kv('Owed in service (liability)', money(a.prepay.total_cents)),
+        a.prepay.clients.slice(0, 10).map(c => kv(c.display_name, money(c.balance_cents)))));
   }
 
   /* ======================= Billing: flags, Approvals, Invoices, invoice detail (session 4) ======================= */
@@ -1006,6 +1250,52 @@
       server, out)];
   }
 
+  // Settings → Shop (routing follow-ups): pick the shop as a property (client search -> its properties); writes SHOP_PROPERTY_ID.
+  function shopBlock(shop) {
+    const box = el('div', {}), msg = el('div', { 'aria-live': 'polite' });
+    const current = () => el('p', { id: 'shop-current' }, shop.property_id ? [el('strong', {}, shop.address || shop.property_id), shop.client_name ? ' · ' + shop.client_name : '',
+      shop.has_position ? '' : el('span', { class: 'error small' }, ' · no map position yet (the nightly geocoder adds it)')] : el('span', { class: 'muted' }, 'Not set: routes start at SHOP_LAT/SHOP_LNG or the first stop.'));
+    const pickProps = async c => {
+      fill(box, el('p', { class: 'muted' }, 'Loading…'));
+      const r = await A.call('getClient', { client_id: c.client_id });
+      if (!r.ok) return fill(box, errBox(r.error));
+      fill(box, el('p', {}, el('strong', {}, r.data.client.display_name)), el('ul', { class: 'plain picks', id: 'shop-props' }, (r.data.properties || []).map(p => el('li', {}, btn((p.label ? p.label + ' · ' : '') + addr(p), async () => {
+        const res = await A.call('setShopProperty', { property_id: p.property_id });
+        if (!res.ok) return fill(msg, errBox(res.error));
+        shop = res.data; toast('Shop set: ' + (shop.address || shop.property_id)); fill(box); fill(cur, current());
+      }, 'btn-ghost btn-pick')))), btn('Cancel', () => fill(box), 'btn-ghost'));
+    };
+    const cur = el('div', {}, current());
+    return [el('h2', {}, 'Shop'), el('div', { class: 'card', id: 'shop-block' }, cur, el('p', { class: 'muted small' }, '"Order by distance" and the capacity numbers start here.'),
+      btn('Pick the shop…', () => fill(box, ...clientPicker(pickProps, 'Find the shop (client name or address)')), 'btn-ghost', { id: 'shop-pick' }), box, msg)];
+  }
+
+  // Settings → Marketing spend: quick add (date, channel, amount, note) and the latest rows. Feeds CPL/CAC on Analysis.
+  function marketingBlock() {
+    const d = el('input', { id: 'ms-date', type: 'date', value: today() }), chn = sel('ms-channel', CHANNELS, 'EDDM');
+    const amt = el('input', { id: 'ms-amt', type: 'text', inputmode: 'decimal', placeholder: '0.00' }), note = el('input', { id: 'ms-note', type: 'text', maxlength: '300' });
+    const list = el('div', { id: 'ms-list' }, el('p', { class: 'muted small' }, 'Loading…')), msg = el('div', { 'aria-live': 'polite' });
+    const load = async () => {
+      const r = await A.call('listMarketingSpend', { limit: 12 });
+      if (!r.ok) return fill(list, errBox(r.error));
+      fill(list, r.data.rows.length ? el('ul', { class: 'plain', id: 'ms-rows' }, r.data.rows.map(x => el('li', { class: 'row between' }, el('span', {}, x.date + ' · ' + x.channel + (x.note ? ' · ' + x.note : '')), el('span', {}, money(x.amount_cents)))))
+        : el('p', { class: 'muted small' }, 'No spend entered yet.'), r.data.total_cents ? el('p', { class: 'muted small' }, 'All entered: ' + money(r.data.total_cents)) : null);
+    };
+    const add = btn('Add spend', async () => {
+      const c = cents(amt.value);
+      if (!c || isNaN(c)) { fill(msg, el('p', { class: 'error', role: 'alert' }, 'Enter the amount (a minus sign corrects an earlier entry).')); return amt.focus(); }
+      add.disabled = true;
+      const r = await A.call('addMarketingSpend', { date: d.value, channel: chn.value, amount_cents: c, note: note.value.trim() });
+      add.disabled = false;
+      if (!r.ok) return fill(msg, errBox(r.error));
+      fill(msg); amt.value = ''; note.value = ''; toast('Added ' + money(c) + ' · ' + chn.value); load();
+    }, 'btn-primary', { id: 'ms-add' });
+    setTimeout(load, 0);
+    return [el('h2', {}, 'Marketing spend'), el('div', { class: 'card', id: 'ms-block' },
+      el('div', { class: 'grid2 tight' }, el('div', {}, field('Date', d)), el('div', {}, field('Channel', chn))),
+      el('div', { class: 'grid2 tight' }, el('div', {}, field('Amount ($)', amt)), el('div', {}, field('Note', note))), msg, add, list)];
+  }
+
   async function settings() {
     if (!isOwner()) return screen('Settings', el('p', { class: 'muted' }, 'Owner only.'));
     screen('Settings', el('p', { class: 'muted' }, 'Loading…'));
@@ -1031,6 +1321,7 @@
       test ? el('div', { class: 'grid2' }, toggle('BILLING_ENABLED', b.billing_enabled, 'Billing'), toggle('AUTO_SEND', b.auto_send, 'Auto-send')) : null,
       el('p', { class: 'muted small', id: 'live-note' }, test ? 'These two switches work here in test mode only. In live mode they are changed in the WWH Data → Settings sheet (or the editor), never from the app.'
         : 'Live mode: billing switches are changed in the WWH Data → Settings sheet only.'),
+      shopBlock(r.data.shop || {}), marketingBlock(),
       perfBox(),
       el('h2', {}, 'Script properties'), el('div', { class: 'card' }, Object.keys(props).map(k => el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('span', {}, props[k])))),
       el('h2', {}, 'Settings tab'), el('div', { class: 'card' }, (r.data.settings || []).map(s => el('div', { class: 'kv' }, el('span', { class: 'muted' }, s.key), el('span', {}, String(s.value)),
@@ -1038,7 +1329,7 @@
   }
 
   Object.assign(U.officeScreens, {
-    schedule, today: args => schedule(['day'].concat(args)), visit: visitDetail, clients, client: clientPage, property: propertyPage,
+    dashboard, schedule, today: args => schedule(['day'].concat(args)), visit: visitDetail, clients, client: clientPage, property: propertyPage,
     estimates, estimate: estimateEditor, invoices, invoice: invoiceDetail, approvals, settings
   });
 })();

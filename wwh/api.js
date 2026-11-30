@@ -10,7 +10,7 @@
   const MUTATING = { postEvents: 1, uploadPhoto: 1, approveInvoice: 1, approveAllClean: 1, holdInvoice: 1, editInvoiceLines: 1, voidInvoice: 1,
     recordPayment: 1, resendInvoice: 1, buildDrafts: 1, createPrepayInvoice: 1, releaseHold: 1, setClientBilling: 1, setBillingSwitch: 1, runP4P: 1, adminImport: 1, rainDay: 1,
     changeRuleFrequency: 1, moveVisit: 1, addVisit: 1, setRouteOrder: 1, claimVisit: 1, skipVisit: 1, addTask: 1, createAgreement: 1, updateAgreement: 1,
-    deleteAgreement: 1, sendAgreement: 1, activateAgreement: 1, setVisitAgreement: 1 };
+    deleteAgreement: 1, sendAgreement: 1, activateAgreement: 1, setVisitAgreement: 1, setVisitPinned: 1, setShopProperty: 1, addMarketingSpend: 1, setClientLeadSource: 1 };
   const REFRESH_CODES = { unauthorized_token: 1, unauthorized_missing: 1 };
   const NET_RETRY_MS = [1000, 3000, 8000];
   const TOKEN_KEY = 'wwh.idToken';
@@ -159,9 +159,9 @@
    * background (skipped when it is under FRESH_MS old). A successful mutation deletes the related keys (INVALIDATES), so
    * the screen it reloads asks the server. prime() lets the bootstrap call stand in for the calls it answers. */
   const FRESH_MS = 60e3, CACHE_DB = 'wwh-cache';
-  const VISITS = ['bootstrap', 'getToday', 'getSchedule', 'getVisit', 'getClient', 'getProperty', 'listRules', 'myTimesheet'];
-  const INVOICES = ['bootstrap', 'listApprovals', 'listInvoices', 'getInvoice', 'getBillingFlags', 'getClient', 'getSchedule', 'getToday', 'getVisit'];
-  const AGREEMENTS = ['listAgreements', 'getAgreement', 'getClient', 'getProperty', 'getVisit', 'listRules', 'getSchedule', 'getToday', 'bootstrap'];
+  const VISITS = ['bootstrap', 'getToday', 'getSchedule', 'getVisit', 'getClient', 'getProperty', 'listRules', 'myTimesheet', 'getDashboard', 'getCapacity', 'recommendDay'];
+  const INVOICES = ['bootstrap', 'listApprovals', 'listInvoices', 'getInvoice', 'getBillingFlags', 'getClient', 'getSchedule', 'getToday', 'getVisit', 'getDashboard', 'getAnalysis'];
+  const AGREEMENTS = ['listAgreements', 'getAgreement', 'getClient', 'getProperty', 'getVisit', 'listRules', 'getSchedule', 'getToday', 'bootstrap', 'getDashboard', 'getCapacity', 'recommendDay'];
   const INVALIDATES = {
     postEvents: VISITS.concat(['getBillingFlags', 'listApprovals']), uploadPhoto: ['getVisit', 'getProperty'],
     rainDay: VISITS, moveVisit: VISITS, addVisit: VISITS, setRouteOrder: VISITS, claimVisit: VISITS, skipVisit: VISITS, addTask: VISITS, setVisitAgreement: VISITS.concat(['getAgreement']),
@@ -170,7 +170,10 @@
     resendInvoice: INVOICES, buildDrafts: INVOICES, createPrepayInvoice: INVOICES, releaseHold: INVOICES,
     setClientBilling: ['getClient', 'listClients', 'listInvoices', 'getInvoice'],
     createAgreement: AGREEMENTS, updateAgreement: AGREEMENTS, deleteAgreement: AGREEMENTS, sendAgreement: AGREEMENTS, activateAgreement: AGREEMENTS,
-    setBillingSwitch: ['getSettings', 'bootstrap', 'getBillingStatus']
+    setBillingSwitch: ['getSettings', 'bootstrap', 'getBillingStatus'],
+    // dashboard pass
+    setVisitPinned: ['getSchedule', 'getVisit'], setShopProperty: ['getSettings', 'getDashboard', 'getCapacity', 'recommendDay'],
+    addMarketingSpend: ['listMarketingSpend', 'getAnalysis'], setClientLeadSource: ['getClient', 'listClients', 'getAnalysis', 'getDashboard', 'recommendDay']
   };   // a mutation not listed here (runP4P, adminImport) clears everything
   let cdbp = null, forceUntil = 0;
   const pending = {};

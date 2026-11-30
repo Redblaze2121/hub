@@ -249,3 +249,48 @@ body.role-office .top-c .syncbtn { padding-left: 6px; }
   body.role-crew .top-c .wordmark { height: auto; max-height: 26px; max-width: 100%; }
   body.role-crew .syncbtn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: .66rem; padding: 4px 2px; }
 }
+
+/* ---- dashboard pass (2026-11-30): Home dashboard, Analysis, capacity bars, routing pins, recommended day ---- */
+.fcards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 4px 0 8px; }
+@media (min-width: 700px) { .fcards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.fcard { display: flex; flex-direction: column; min-height: 88px; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--green); color: var(--ink);
+  text-decoration: none; background: var(--white); min-width: 0; }
+.fcard-n { font-size: 1.6rem; line-height: 1.1; color: var(--green); }
+.fcard-l { font-weight: 700; }
+.fcard-s { color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.fcard-warn { border-color: var(--amber); background: #fff8e8; } .fcard-warn .fcard-n { color: #8a5d05; }
+.fcard-bad { border-color: var(--red); background: #fcefec; } .fcard-bad .fcard-n { color: var(--red); }
+.fcard-calm { border-color: var(--line); }
+.fcards-count { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fcards-count .fcard { min-height: 76px; }
+@media (max-width: 400px) { .fcards-count { grid-template-columns: repeat(3, minmax(0, 1fr)); } .fcards-count .fcard { padding: 8px; } .fcards-count .fcard-s { display: none; } }
+.allclear { background: #eef5ec; border-left: 4px solid var(--green); padding: 10px 12px; font-weight: 600; }
+.crewrow { display: block; padding: 8px 0; color: var(--ink); text-decoration: none; min-height: var(--tap); }
+.progress { display: block; height: 8px; border-radius: 4px; background: var(--grey); margin-top: 6px; overflow: hidden; }
+.progress > span { display: block; height: 100%; background: var(--green); }
+.headline { font-size: 1.1rem; font-weight: 700; color: var(--green); margin: 4px 0 8px; }
+.capcrew { margin: 8px 0 12px; }
+.capchart, .revchart { display: block; width: 100%; height: auto; }
+.capchart { max-width: 520px; }
+.bar { fill: var(--green); } .bar-over { fill: var(--red); } .bar-bg { fill: var(--grey); } .bar-ly { fill: var(--sage); }
+.bar-val { font: 600 11px system-ui, sans-serif; fill: var(--ink); } .bar-lab { font: 11px system-ui, sans-serif; fill: var(--muted); }
+.chartwrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
+.revchart { min-width: 280px; max-height: 260px; }
+.legend { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.key { display: inline-block; width: 12px; height: 12px; border-radius: 2px; } .key-cur { background: var(--green); } .key-ly { background: var(--sage); }
+.tablewrap { overflow-x: auto; max-width: 100%; }
+.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.tbl th, .tbl td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.tbl .num { text-align: right; white-space: nowrap; }
+.tbl tfoot td { font-weight: 700; border-bottom: 0; }
+.tbl tr.low td { background: #fcefec; }
+.sortbtn { border: 0; background: none; padding: 4px 0; min-height: 36px; font: inherit; font-weight: 700; color: var(--green); cursor: pointer; text-align: inherit; }
+.pin { width: 44px; min-height: 44px; margin: 0; padding: 0; font-size: 1.1rem; filter: grayscale(1); opacity: .55; }
+.pin.pinned { filter: none; opacity: 1; background: #eef5ec; border-color: var(--sage); }
+.recbox { border: 1px dashed var(--sage); border-radius: 12px; padding: 8px 10px; margin: 6px 0 10px; }
+.reclabel { margin: 0 0 4px; font-weight: 700; color: var(--green); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips .btn { width: auto; margin: 2px 0; }
+.recwhy { margin-top: 4px; }
+.grid2 > div { min-width: 0; }
+.grid2 input, .grid2 select { min-width: 0; max-width: 100%; box-sizing: border-box; }

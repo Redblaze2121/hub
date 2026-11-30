@@ -5,7 +5,7 @@
  * Layout: UI_NOTES (Justin, 2026-11-27/28). Top bar = crew clock (left), logo with "Updated N min ago ↻" under it
  * (centre; tap = sync now: send the queue and reload the screen), avatar menu with sync dot and queue count (right).
  * Crew get two bottom tabs (Route, Job) and a small third one (All jobs). Owner/Office get Schedule / Clients / Estimates /
- * Invoices / Approvals (+ Settings for Owner): bottom tabs on a phone, top nav from 700 px.
+ * Invoices / Approvals (+ Settings for Owner): bottom tabs on a phone, top nav from 700 px. Their Home (the logo) is the Dashboard.
  * The logo is the Home button (routing pass, 2026-11-30): Owner/Office see it top-left and it opens HOME_ROUTE; crew keep
  * it centred (clock top-left) and it opens Route.
  * Role scoping here is cosmetic; the server filters. Crew views still drop every *_cents field. */
@@ -20,8 +20,8 @@
     Hold: ['On hold', 'skipped'], Held: ['Held', 'skipped'], Approved: ['Approved', 'started'], Pushing: ['Sending', 'started'], Open: ['Open', 'started'],
     Processing: ['Processing', 'started'], Paid: ['Paid', 'done'], PaidOutOfBand: ['Paid', 'done'], Returned: ['Returned', 'skipped'], Void: ['Void', 'planned'],
     Uncollectible: ['Uncollectible', 'skipped'], OK: ['OK', 'done'], Reminded: ['Reminded', 'started'], CallNeeded: ['Call needed', 'skipped'], OnHold: ['On hold', 'skipped'] };
-  // Home for Owner/Office (the logo button). Schedule for now; a dashboard takes over later by changing this one line.
-  const HOME_ROUTE = '#/schedule', CREW_HOME = '#/route';
+  // Home for Owner/Office (the logo button): the Dashboard (dashboard pass, 2026-11-30).
+  const HOME_ROUTE = '#/dashboard', CREW_HOME = '#/route';
   const SKIP_REASONS = [['Rain', 'Rain'], ['ClientRequest', 'Client asked'], ['NoAccess', 'No access'], ['Other', 'Other']];
   const CREWS = ['Maintenance', 'Horticulture', 'Landscape', 'Treatment', 'Irrigation'];
   const view = document.getElementById('view'), nav = document.getElementById('nav'), banner = document.getElementById('banner');
@@ -62,7 +62,7 @@
   function screen(title, ...kids) {
     const prev = view.querySelector('h1'), same = prev && prev.textContent === title && view.dataset.hash === location.hash;
     const h = el('h1', { tabindex: '-1' }, title);
-    view.replaceChildren(h, ...kids.flat(2).filter(k => k !== null && k !== undefined && k !== false));
+    view.replaceChildren(h, ...kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false));   // deep: field() pairs inside section arrays
     view.dataset.hash = location.hash;
     if (!same) { h.focus({ preventScroll: true }); window.scrollTo(0, 0); }
   }
@@ -328,7 +328,7 @@
   U.officeScreens = U.officeScreens || {};
   function drawNav() {
     const items = isCrew() ? CREW_TABS : OFFICE_TABS.concat(me.role === 'Owner' ? [['#/settings', 'Settings']] : []);
-    const name = location.hash.split('/')[1] || (isCrew() ? 'route' : 'schedule'), cur = '#/' + (TAB_OF[name] || name);
+    const name = location.hash.split('/')[1] || (isCrew() ? 'route' : 'dashboard'), cur = '#/' + (TAB_OF[name] || name);
     nav.replaceChildren(...items.map(([h, t, cls]) => el('a', { href: h, class: cls || false, 'aria-current': h === cur ? 'page' : false }, t)));
     nav.className = 'nav' + (isCrew() ? '' : ' nav-office');
     nav.hidden = false;
@@ -341,7 +341,7 @@
     closeSheet();
     const parts = location.hash.split('/').slice(1).map(x => decodeURIComponent(x || '')), name = parts[0], args = parts.slice(1);
     drawNav(); drawClock(); drawSync();
-    const table = isCrew() ? U.crewScreens : U.officeScreens, route = table[name] || table[isCrew() ? 'route' : 'schedule'];
+    const table = isCrew() ? U.crewScreens : U.officeScreens, route = table[name] || table[isCrew() ? 'route' : 'dashboard'];
     Promise.resolve(route(args)).catch(e => screen('Error', el('p', { class: 'error' }, e.message)));
   }
   window.addEventListener('hashchange', render);
@@ -381,9 +381,11 @@
   /* ---------- bootstrap: the first screen in one call (perf pass) ---------- */
   const localYmd = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   // The Schedule window the owner's first screen will ask for, so the bootstrap reply files under the same cache key.
+  // Home is the Dashboard: when the app opens on it (or on nothing), the same call brings the dashboard too.
   function bootArgs(today) {
-    const parts = location.hash.split('/').slice(1).map(x => decodeURIComponent(x || '')), name = parts[0] || 'schedule';
+    const parts = location.hash.split('/').slice(1).map(x => decodeURIComponent(x || '')), name = parts[0] || 'dashboard';
     if ((name === 'schedule' || name === 'today') && U.scheduleWindow) { const w = U.scheduleWindow(parts.slice(1), today); return { date: today, from: w.from, to: w.to }; }
+    if (name === 'dashboard' && !parts[1]) return { date: today, dashboard: true };
     return { date: today };
   }
   /** Starts bootstrap and lets it answer whoAmI / getToday / myTimesheet / getSchedule / getBillingFlags for this load. */
@@ -393,6 +395,7 @@
     const parts = { me: ['whoAmI', {}] };
     if (!known || crew) Object.assign(parts, { today: ['getToday', {}], timesheet: ['myTimesheet', {}] });
     if (!known || !crew) Object.assign(parts, { schedule: ['getSchedule', { from: args.from || today, to: args.to || today }], flags: ['getBillingFlags', {}] });
+    if ((!known || !crew) && args.dashboard) parts.dashboard = ['getDashboard', {}];
     A.prime(parts, p);
     p.then(r => afterBootstrap(r, known));
     return p;
