@@ -19,7 +19,7 @@
     Lead: ['Lead', 'started'], Prospect: ['Prospect', 'started'], Paused: ['Paused', 'skipped'], Inactive: ['Inactive', 'planned'],
     Hold: ['On hold', 'skipped'], Held: ['Held', 'skipped'], Approved: ['Approved', 'started'], Pushing: ['Sending', 'started'], Open: ['Open', 'started'],
     Processing: ['Processing', 'started'], Paid: ['Paid', 'done'], PaidOutOfBand: ['Paid', 'done'], Returned: ['Returned', 'skipped'], Void: ['Void', 'planned'],
-    Uncollectible: ['Uncollectible', 'skipped'], OK: ['OK', 'done'], Reminded: ['Reminded', 'started'], CallNeeded: ['Call needed', 'skipped'], OnHold: ['On hold', 'skipped'] };
+    Uncollectible: ['Uncollectible', 'skipped'], Down: ['Down', 'skipped'], Retired: ['Retired', 'planned'], OK: ['OK', 'done'], Reminded: ['Reminded', 'started'], CallNeeded: ['Call needed', 'skipped'], OnHold: ['On hold', 'skipped'] };
   // Home for Owner/Office (the logo button): the Dashboard (dashboard pass, 2026-11-30).
   const HOME_ROUTE = '#/dashboard', CREW_HOME = '#/route';
   const SKIP_REASONS = [['Rain', 'Rain'], ['ClientRequest', 'Client asked'], ['NoAccess', 'No access'], ['Other', 'Other']];
@@ -106,7 +106,12 @@
     return text;
   }
   const fmtH = mins => (Math.max(0, Number(mins) || 0) / 60).toFixed(1);
-  const money = c => (c === '' || c === undefined || c === null ? '' : (Number(c) < 0 ? '-$' : '$') + (Math.abs(Number(c)) / 100).toFixed(2));
+  // $1,024.00 / -$12.00 everywhere (P4P pass): thousands separators on the whole-dollar part only.
+  const money = c => {
+    if (c === '' || c === undefined || c === null || !isFinite(Number(c))) return '';
+    const n = Number(c), [i, d] = (Math.abs(n) / 100).toFixed(2).split('.');
+    return (n < 0 && Math.abs(n) >= 0.5 ? '-$' : '$') + i.replace(/\B(?=(\d{3})+$)/g, ',') + '.' + d;
+  };
   const ymdAdd = (ymd, n) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const dow = ymd => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(ymd + 'T12:00:00Z').getUTCDay()];
   const kv = (k, v) => (v === '' || v === undefined || v === null ? null : el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('span', {}, v.nodeType ? v : String(v))));
@@ -321,14 +326,15 @@
   }
 
   /* ---------- router ---------- */
-  const CREW_TABS = [['#/route', 'Route'], ['#/job', 'Job'], ['#/all', 'All jobs', 'nav-small']];
+  // P4P pass: crew get a small "Me" tab (scorecard + equipment quick log); Office get a Team tab; the Owner opens Team from Settings.
+  const CREW_TABS = [['#/route', 'Route'], ['#/job', 'Job'], ['#/all', 'All jobs', 'nav-small'], ['#/me', 'Me', 'nav-small']];
   const OFFICE_TABS = [['#/schedule', 'Schedule'], ['#/clients', 'Clients'], ['#/estimates', 'Estimates'], ['#/invoices', 'Invoices'], ['#/approvals', 'Approvals']];
   const TAB_OF = { stop: 'job', photo: 'job', today: 'schedule', visit: 'schedule', client: 'clients', property: 'clients', estimate: 'estimates', invoice: 'invoices' };
   U.crewScreens = U.crewScreens || {};
   U.officeScreens = U.officeScreens || {};
   function drawNav() {
-    const items = isCrew() ? CREW_TABS : OFFICE_TABS.concat(me.role === 'Owner' ? [['#/settings', 'Settings']] : []);
-    const name = location.hash.split('/')[1] || (isCrew() ? 'route' : 'dashboard'), cur = '#/' + (TAB_OF[name] || name);
+    const items = isCrew() ? CREW_TABS : OFFICE_TABS.concat(me.role === 'Owner' ? [['#/settings', 'Settings']] : [['#/team', 'Team']]);
+    const name = location.hash.split('/')[1] || (isCrew() ? 'route' : 'dashboard'), cur = '#/' + (name === 'team' && me.role === 'Owner' ? 'settings' : TAB_OF[name] || name);
     nav.replaceChildren(...items.map(([h, t, cls]) => el('a', { href: h, class: cls || false, 'aria-current': h === cur ? 'page' : false }, t)));
     nav.className = 'nav' + (isCrew() ? '' : ' nav-office');
     nav.hidden = false;

@@ -22,7 +22,7 @@
     kids.flat().forEach(c => { if (c !== null && c !== undefined && c !== false) n.append(c.nodeType ? c : String(c)); });
     return n;
   }
-  const money = c => (Number(c) < 0 ? '-$' : '$') + (Math.abs(Number(c) || 0) / 100).toFixed(2);
+  const money = c => { const n = Number(c) || 0, p = (Math.abs(n) / 100).toFixed(2).split('.'); return (n <= -0.5 ? '-$' : '$') + p[0].replace(/\B(?=(\d{3})+$)/g, ',') + '.' + p[1]; };
   const fmtDate = ymd => { if (!ymd) return ''; const d = new Date(String(ymd).slice(0, 10) + 'T12:00:00'); return isNaN(d) ? ymd : d.toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' }); };
   const fmtWhen = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString([], { month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }); };
   function show(title, ...kids) {

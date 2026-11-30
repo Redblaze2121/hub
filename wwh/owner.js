@@ -5,7 +5,8 @@
  *   Estimates (status filter) -> Estimate editor (tier, lines, terms, Save / Send / Activate / Cancel, timeline)
  *   Approvals (Clean / Held / Needs info, Approve all clean) and Invoices (status tabs, AR aging, search, New invoice by hand) -> invoice detail
  *   (lines, totals, Stripe links, visits, payments, timeline; Approve, Edit lines, Hold, Record check/cash, Resend, Copy pay link,
- *   Release hold, Void for Owner); billing block on the client page; billing badges on Schedule; Settings (Owner only, session 4).
+ *   Release hold, Void for Owner); billing block on the client page; billing badges on Schedule; Settings (Owner only, session 4;
+ *   P4P pass: links into the Team section, team.js).
  * Estimates, visits and invoices are separate objects with optional links that can be set at any time.
  * Office sees no prices on visits (the server strips them too). */
 (function () {
@@ -1312,6 +1313,10 @@
     }, on ? 'btn-amber' : 'btn-ghost', { id: 'sw-' + key, 'aria-pressed': String(!!on) });
     const caps = b.caps || {}, poll = b.poll_stripe || {};
     screen('Settings', el('p', { class: 'muted' }, 'Schema ' + r.data.schema_version + '.'),
+      // P4P pass: the Team section (team.js) lives here for the Owner (Office has a Team tab).
+      el('h2', {}, 'Team'), el('div', { class: 'card', id: 'team-links' }, el('div', { class: 'grid2' },
+        link('People', '#/team/people', 'btn btn-ghost'), link('Timesheets', '#/team/timesheets', 'btn btn-ghost'),
+        link('P4P pay runs', '#/team/p4p', 'btn btn-ghost'), link('Equipment', '#/team/equipment', 'btn btn-ghost'))),
       el('h2', {}, 'Billing'), el('div', { class: 'card', id: 'billing-panel' },
         kv('Stripe mode', el('strong', { id: 'stripe-mode' }, test ? 'TEST' : 'LIVE')), kv('Key for this mode', b.key_present ? 'present' : 'not set'),
         kv('Ready', b.ready ? 'yes' : 'no (' + (b.ready_why || '?') + ')'), kv('BILLING_ENABLED', b.billing_enabled ? 'true' : 'false'), kv('AUTO_SEND', b.auto_send ? 'true' : 'false'),

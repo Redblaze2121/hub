@@ -206,7 +206,7 @@ body.role-office .top-l { display: none; }
 body.role-office .top-c { justify-self: start; align-items: flex-start; }
 body.role-office .top-c .syncbtn { padding-left: 6px; }
 /* Crew: the third tab (All jobs) is small, so Route and Job stay the main targets. */
-.nav a.nav-small { flex: 0 0 64px; font-size: .74rem; padding: 0 2px; text-align: center; line-height: 1.1; font-weight: 600; color: #dfe8dd; border-left: 1px solid rgba(255,255,255,.15); }
+.nav a.nav-small { flex: 0 0 54px; font-size: .74rem; padding: 0 2px; text-align: center; line-height: 1.1; font-weight: 600; color: #dfe8dd; border-left: 1px solid rgba(255,255,255,.15); }
 .nav a.nav-small[aria-current="page"] { color: var(--sage); }
 /* Two-line stop title: bold title, then client · address */
 .stop-sub { color: var(--muted); overflow-wrap: anywhere; }
@@ -294,3 +294,16 @@ body.role-office .top-c .syncbtn { padding-left: 6px; }
 .recwhy { margin-top: 4px; }
 .grid2 > div { min-width: 0; }
 .grid2 input, .grid2 select { min-width: 0; max-width: 100%; box-sizing: border-box; }
+
+/* ---------- P4P pass (1.7.0): crew Me scorecard, Team section ---------- */
+.score-big { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin: 4px 0 10px; }
+.score-big strong { font-size: 2rem; line-height: 1.1; color: var(--green); }
+.check { display: flex; align-items: center; gap: 8px; min-height: var(--tap); }
+.check input { width: 22px; height: 22px; }
+.ts-seg { gap: 8px; border-bottom: 1px solid var(--line); padding: 4px 0; }
+.ts-seg span { min-width: 0; overflow-wrap: anywhere; }
+.ts-day h2 { margin-top: 14px; }
+.p4p-lines, .p4p-warn { margin: 8px 0; }
+.p4p-lines summary, .p4p-warn summary { cursor: pointer; font-weight: 700; min-height: var(--tap); display: flex; align-items: center; }
+.eq-unit { list-style: none; }
+#team-tabs .btn { margin: 4px 0; text-align: center; }

@@ -2,7 +2,8 @@
  * (the selected stop: address, access, checklist, Start/Done/Skip, Photo, Note), plus the Sync queue screen that every
  * role can open from the avatar menu. Task visits (blades, parts runs) show like a stop with no address or Maps link.
  * Routing pass (2026-11-30): a small third tab, All jobs: Available (unassigned and other crews' stops today, Start =
- * claimVisit then the normal Start) and Other routes (read-only, per crew). Every list: title bold, client + address under. */
+ * claimVisit then the normal Start) and Other routes (read-only, per crew). Every list: title bold, client + address under.
+ * P4P pass (1.7.0): a small fourth tab, Me: this week's scorecard (own numbers only) and the equipment hours/miles quick log. */
 (function () {
   'use strict';
   const U = window.WWHApp, { Q, A, CFG, STATUS, SKIP_REASONS, el, btn, link, ext, chip, toast, screen, fmtTime, addr, place, stopMaps, stopTitle, stopSub, errMsg } = U;
@@ -213,6 +214,45 @@
     });
   }
 
+  /* ---------- Me (P4P pass): this week's scorecard + equipment quick log ---------- */
+  // The one crew screen with money: the server's myScorecard is the caller's own card only (Auth.gs allowlist). Not scrubbed.
+  async function meScreen() {
+    screen('Me', el('p', { class: 'muted' }, 'Loading…'));
+    return U.swr([['myScorecard', {}], ['listEquipment', {}]], ([s, q]) => drawMe(s, q));
+  }
+  function drawMe(s, q) {
+    const c = s.ok ? s.data : null, row = (k, v, id) => el('div', { class: 'kv', id: id || false }, el('span', { class: 'muted' }, k), el('strong', {}, v));
+    const card = c ? el('div', { class: 'card score', id: 'scorecard' },
+      el('p', { class: 'muted small' }, 'This week · ' + c.period_from.slice(5) + ' to ' + c.period_to.slice(5) + (c.preview ? ' · practice numbers (before cut-over)' : '')),
+      el('div', { class: 'score-big' }, el('span', { class: 'muted small' }, 'Projected pay'), el('strong', { id: 'score-pay' }, U.money(c.projected_pay_cents)),
+        el('span', { class: 'muted small' }, c.method === 'Floor' ? 'hourly floor this week' : c.method === 'Hourly' ? 'hourly' : 'pay for performance')),
+      row('Hours today', U.fmtH(c.hours_today * 60), 'score-today'), row('Hours this week', U.fmtH(c.hours_week * 60)), row('Visits done', String(c.visits_done_week)),
+      c.pay_type !== 'Hourly' ? row('Labor revenue', U.money(c.labor_revenue_cents), 'score-rev') : null,
+      c.rate_pct !== '' && c.rate_pct !== undefined ? row('Your rate', c.rate_pct + '%') : null,
+      c.hourly_equivalent_cents !== null && c.hourly_equivalent_cents !== undefined ? row('Hourly equivalent', U.money(c.hourly_equivalent_cents) + '/h', 'score-hourly') : null)
+      : el('p', { class: 'error' }, 'Could not load your numbers: ' + errMsg(s.error));
+    const units = q.ok ? q.data.equipment : [], msg = el('div', { 'aria-live': 'polite' });
+    let kind = 'Hours';
+    const unit = el('select', { id: 'eq-unit' }, units.map(u => el('option', { value: u.equipment_id }, u.name + (u.hours_total !== '' && u.hours_total !== undefined ? ' · ' + u.hours_total + ' h' : '') +
+      (u.miles_total !== '' && u.miles_total !== undefined ? ' · ' + u.miles_total + ' mi' : ''))));
+    const val = el('input', { id: 'eq-value', type: 'text', inputmode: 'decimal', placeholder: 'Meter reading' });
+    const kb = k => btn(k === 'Hours' ? 'Hours' : 'Miles', () => { kind = k; seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.textContent === k))); }, 'btn-toggle', { 'aria-pressed': String(k === kind) });
+    const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Reading' }, kb('Hours'), kb('Miles'));
+    const save = btn('Save reading', async () => {
+      const v = Number(String(val.value).replace(/,/g, ''));
+      if (!val.value.trim() || !isFinite(v) || v < 0) { msg.replaceChildren(el('p', { class: 'error', role: 'alert' }, 'Type the number on the meter.')); return val.focus(); }
+      save.disabled = true;
+      const r = await A.call('logEquipment', { equipment_id: unit.value, kind, value: v });
+      save.disabled = false;
+      if (!r.ok) return msg.replaceChildren(el('p', { class: 'error', role: 'alert' }, errMsg(r.error)));
+      val.value = ''; msg.replaceChildren(); toast('Saved: ' + r.data.equipment.name + ' ' + v + (kind === 'Hours' ? ' h' : ' mi'));
+    }, 'btn-primary', { id: 'eq-save' });
+    screen('Me', card, el('h2', {}, 'Equipment'), units.length ? el('div', { class: 'card', id: 'eq-quick' },
+      el('label', { for: 'eq-unit' }, 'Unit'), unit, seg, el('label', { for: 'eq-value' }, 'Reading'), val, msg, save,
+      el('p', { class: 'muted small' }, 'Service jobs ("Service: …") show up on your Route when a unit is due.'))
+      : el('p', { class: 'muted' }, q.ok ? 'No equipment set up yet.' : 'Could not load equipment: ' + errMsg(q.error)));
+  }
+
   /* ---------- Sync queue (every role) ---------- */
   function syncLevel(s) {
     if (s.rejected) return ['bad', s.rejected + ' need attention'];
@@ -239,6 +279,6 @@
 
   const job = args => crewJob(args[0] || '');
   const route = () => crewRoute();   // the router passes hash args; a route load is never forced
-  Object.assign(U.crewScreens, { route, today: route, job, stop: job, photo: job, sync: syncScreen, all: allJobs });
+  Object.assign(U.crewScreens, { route, today: route, job, stop: job, photo: job, sync: syncScreen, all: allJobs, me: meScreen });
   U.officeScreens.sync = syncScreen;
 })();
