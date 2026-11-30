@@ -195,3 +195,35 @@ input[type=number], input[type=email] { width: 100%; font: inherit; padding: 10p
 .aging-cell strong { font-size: .95rem; white-space: nowrap; }
 .reasons { color: var(--amber); font-size: .85rem; font-weight: 600; }
 .pm { margin: 12px 0; }
+
+/* ---------- schedule & routing pass (2026-11-30) ---------- */
+/* Logo = Home button. Crew: centred (clock top-left). Owner/Office: top-left of the bar. */
+.homebtn { display: flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; padding: 4px 6px; border: 0; border-radius: 10px;
+  background: transparent; cursor: pointer; }
+.homebtn:hover { background: rgba(255,255,255,.08); }
+body.role-office .top { grid-template-columns: 1fr auto; }
+body.role-office .top-l { display: none; }
+body.role-office .top-c { justify-self: start; align-items: flex-start; }
+body.role-office .top-c .syncbtn { padding-left: 6px; }
+/* Crew: the third tab (All jobs) is small, so Route and Job stay the main targets. */
+.nav a.nav-small { flex: 0 0 64px; font-size: .74rem; padding: 0 2px; text-align: center; line-height: 1.1; font-weight: 600; color: #dfe8dd; border-left: 1px solid rgba(255,255,255,.15); }
+.nav a.nav-small[aria-current="page"] { color: var(--sage); }
+/* Two-line stop title: bold title, then client · address */
+.stop-sub { color: var(--muted); overflow-wrap: anywhere; }
+.crew-tag { font-size: .78rem; font-weight: 700; color: var(--green); text-transform: uppercase; letter-spacing: .02em; }
+/* Routing sub-tab */
+.seg4 { grid-template-columns: repeat(4, 1fr); }
+.seg4 .btn { padding: 8px 2px; font-size: .92rem; }
+.route-edit li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); background: var(--white); }
+.route-edit li.dragging { opacity: .45; }
+.route-edit li.drop-here { box-shadow: inset 0 3px 0 var(--sage); }
+.route-edit .stop-main { min-width: 0; flex: 1; color: var(--ink); text-decoration: none; }
+.route-edit .grip { flex: none; cursor: grab; color: var(--muted); font-size: 1.2rem; padding: 0 2px; user-select: none; }
+.arrows { display: flex; flex-direction: column; gap: 4px; flex: none; }
+.arrow { width: 48px; min-height: 44px; margin: 0; padding: 0; font-size: 1rem; }
+@media (min-width: 700px) { .arrow { width: 40px; min-height: 32px; } }
+@media (max-width: 699px) { .route-edit .grip { display: none; } }
+.dirty { color: var(--amber); font-weight: 700; }
+.claim-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.claim-row .stop-main { flex: 1; }
+.claim-row .btn { width: auto; flex: none; margin: 0; min-width: 88px; }

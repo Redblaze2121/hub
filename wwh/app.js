@@ -4,8 +4,10 @@
  * (all three scripts are deferred, so they run in order before DOMContentLoaded).
  * Layout: UI_NOTES (Justin, 2026-11-27/28). Top bar = crew clock (left), logo with "Updated N min ago ↻" under it
  * (centre; tap = sync now: send the queue and reload the screen), avatar menu with sync dot and queue count (right).
- * Crew get two bottom tabs (Route, Job). Owner/Office get Schedule / Clients / Estimates / Invoices / Approvals
- * (+ Settings for Owner): bottom tabs on a phone, top nav from 700 px.
+ * Crew get two bottom tabs (Route, Job) and a small third one (All jobs). Owner/Office get Schedule / Clients / Estimates /
+ * Invoices / Approvals (+ Settings for Owner): bottom tabs on a phone, top nav from 700 px.
+ * The logo is the Home button (routing pass, 2026-11-30): Owner/Office see it top-left and it opens HOME_ROUTE; crew keep
+ * it centred (clock top-left) and it opens Route.
  * Role scoping here is cosmetic; the server filters. Crew views still drop every *_cents field. */
 (function () {
   'use strict';
@@ -18,6 +20,8 @@
     Hold: ['On hold', 'skipped'], Held: ['Held', 'skipped'], Approved: ['Approved', 'started'], Pushing: ['Sending', 'started'], Open: ['Open', 'started'],
     Processing: ['Processing', 'started'], Paid: ['Paid', 'done'], PaidOutOfBand: ['Paid', 'done'], Returned: ['Returned', 'skipped'], Void: ['Void', 'planned'],
     Uncollectible: ['Uncollectible', 'skipped'], OK: ['OK', 'done'], Reminded: ['Reminded', 'started'], CallNeeded: ['Call needed', 'skipped'], OnHold: ['On hold', 'skipped'] };
+  // Home for Owner/Office (the logo button). Schedule for now; a dashboard takes over later by changing this one line.
+  const HOME_ROUTE = '#/schedule', CREW_HOME = '#/route';
   const SKIP_REASONS = [['Rain', 'Rain'], ['ClientRequest', 'Client asked'], ['NoAccess', 'No access'], ['Other', 'Other']];
   const CREWS = ['Maintenance', 'Horticulture', 'Landscape', 'Treatment', 'Irrigation'];
   const view = document.getElementById('view'), nav = document.getElementById('nav'), banner = document.getElementById('banner');
@@ -69,6 +73,29 @@
   const place = p => (p && p.address1 ? fullAddr(p) : (p && p.lat && p.lng ? p.lat + ',' + p.lng : ''));
   const mapsUrl = p => (place(p) ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(place(p)) : '');
   const stopMaps = s => s.maps_url || mapsUrl(s.property);
+  // "Title on top, client + address under it" (UI_NOTES Titles, 2026-11-30) for every schedule / route / job list.
+  const stopTitle = s => (s.visit && s.visit.title) || s.client_name || (s.visit && s.visit.kind === 'Task' ? 'Task' : 'Stop');
+  const stopSub = s => [s.client_name, addr(s.property)].filter(Boolean).join(' · ');
+  // Turn-by-turn Maps links for stops in order (at most 11 per link, so a long day becomes legs; each leg starts where the
+  // last one ended). Stops with no address or lat/lng (Tasks) are left out. Shared by crew Route and owner Routing.
+  const MAPS_LEG = 11;
+  function routeLegs(stops) {
+    const pts = stops.map(s => place(s.property)).filter(Boolean), legs = [];
+    if (!pts.length) return legs;
+    if (pts.length === 1) return [{ from: 1, to: 1, url: 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(pts[0]) }];
+    for (let i = 0; i < pts.length - 1; i += MAPS_LEG - 1) {
+      const leg = pts.slice(i, i + MAPS_LEG), mid = leg.slice(1, -1);
+      legs.push({ from: i + 1, to: i + leg.length, url: 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(leg[0]) +
+        '&destination=' + encodeURIComponent(leg[leg.length - 1]) + (mid.length ? '&waypoints=' + mid.map(encodeURIComponent).join('|') : '') + '&travelmode=driving' });
+    }
+    return legs;
+  }
+  // Static map only with a key (WWH.MAPS_KEY); callers hide the map without one. Pins labelled 1-9 then A-Z in list order.
+  function staticMapUrl(stops) {
+    const lab = i => (i < 9 ? String(i + 1) : String.fromCharCode(56 + i));
+    const marks = stops.slice(0, 35).map((s, i) => (place(s.property) ? 'markers=' + encodeURIComponent('color:0x415240|label:' + lab(i) + '|' + place(s.property)) : '')).filter(Boolean);
+    return 'https://maps.googleapis.com/maps/api/staticmap?size=640x480&scale=2&' + marks.join('&') + '&key=' + encodeURIComponent(CFG.MAPS_KEY);
+  }
   // e is the API's {code, message}. A dead network and a server fault read differently (UI_NOTES nitpick, Nov 28).
   function errMsg(e) {
     const code = e && e.code, text = A.errText(e);
@@ -292,7 +319,7 @@
   }
 
   /* ---------- router ---------- */
-  const CREW_TABS = [['#/route', 'Route'], ['#/job', 'Job']];
+  const CREW_TABS = [['#/route', 'Route'], ['#/job', 'Job'], ['#/all', 'All jobs', 'nav-small']];
   const OFFICE_TABS = [['#/schedule', 'Schedule'], ['#/clients', 'Clients'], ['#/estimates', 'Estimates'], ['#/invoices', 'Invoices'], ['#/approvals', 'Approvals']];
   const TAB_OF = { stop: 'job', photo: 'job', today: 'schedule', visit: 'schedule', client: 'clients', property: 'clients', estimate: 'estimates', invoice: 'invoices' };
   U.crewScreens = U.crewScreens || {};
@@ -300,7 +327,7 @@
   function drawNav() {
     const items = isCrew() ? CREW_TABS : OFFICE_TABS.concat(me.role === 'Owner' ? [['#/settings', 'Settings']] : []);
     const name = location.hash.split('/')[1] || (isCrew() ? 'route' : 'schedule'), cur = '#/' + (TAB_OF[name] || name);
-    nav.replaceChildren(...items.map(([h, t]) => el('a', { href: h, 'aria-current': h === cur ? 'page' : false }, t)));
+    nav.replaceChildren(...items.map(([h, t, cls]) => el('a', { href: h, class: cls || false, 'aria-current': h === cur ? 'page' : false }, t)));
     nav.className = 'nav' + (isCrew() ? '' : ' nav-office');
     nav.hidden = false;
   }
@@ -338,9 +365,16 @@
     Q.setUser(me.email);
     drawAvatar(); drawClock();
     if (!booting) refreshServerHours();   // on open the bootstrap reply carries the hours
-    const home = isCrew() ? '#/route' : '#/schedule';
+    const home = homeRoute();
     if (!location.hash || location.hash === '#/') location.hash = home; else render();
   }
+
+  /* ---------- logo = Home button ---------- */
+  const homeRoute = () => (isCrew() ? CREW_HOME : HOME_ROUTE);
+  document.getElementById('homebtn').addEventListener('click', () => {
+    if (!me) return;
+    if (location.hash === homeRoute()) render(); else location.hash = homeRoute();
+  });
 
   /* ---------- bootstrap: the first screen in one call (perf pass) ---------- */
   const localYmd = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -433,7 +467,7 @@
     signInScreen();
   }
 
-  Object.assign(U, { Q, A, CFG, STATUS, SKIP_REASONS, CREWS, el, btn, link, ext, chip, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
+  Object.assign(U, { Q, A, CFG, STATUS, SKIP_REASONS, CREWS, HOME_ROUTE, homeRoute, stopTitle, stopSub, routeLegs, staticMapUrl, el, btn, link, ext, chip, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
     mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, loadToday, openSheet, closeSheet, render, swr, prefetch, showNotice, hideNotice,
     navSeq: () => navSeq,
     me: () => me, sync: () => sync, onEnter: f => enterHooks.push(f) });

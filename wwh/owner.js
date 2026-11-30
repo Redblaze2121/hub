@@ -1,5 +1,5 @@
 /* owner.js — Owner/Office screens (spec 7 as decided by Justin on 2026-11-28):
- *   Schedule (Day / Week / Month, crew filter, Rain day, Add visit, Add task) -> Visit detail (client and property links,
+ *   Schedule (Day / Week / Month / Routing, crew filter, Rain day, Add visit, Add task) -> Visit detail (client and property links,
  *   lines, photos/notes, timeline; Move, Skip, Link to agreement, Open in Maps)
  *   Clients (search by name, phone, email or any property address; primary address under each name) -> client page -> Property page
  *   Estimates (status filter) -> Estimate editor (tier, lines, terms, Save / Send / Activate / Cancel, timeline)
@@ -10,7 +10,7 @@
  * Office sees no prices on visits (the server strips them too). */
 (function () {
   'use strict';
-  const U = window.WWHApp, { A, CREWS, SKIP_REASONS, el, btn, link, ext, chip, toast, screen, fmtWhen, addr, fullAddr, mapsUrl, stopMaps, errMsg, money, ymdAdd, dow, kv, store } = U;
+  const U = window.WWHApp, { A, CFG, CREWS, SKIP_REASONS, el, btn, link, ext, chip, toast, screen, fmtWhen, addr, fullAddr, mapsUrl, stopMaps, stopTitle, stopSub, routeLegs, staticMapUrl, errMsg, money, ymdAdd, dow, kv, store } = U;
   const isOwner = () => U.me().role === 'Owner';
   const KINDS = ['Recurring', 'OneOff', 'Robot', 'Commercial'];
   const KIND_LABEL = { Recurring: 'Recurring service', OneOff: 'One-off job', Robot: 'Robot rental', Commercial: 'Commercial' };
@@ -47,8 +47,8 @@
     return el('li', { class: 'stop-row' + (task ? ' stop-task' : '') },
       el('a', { class: 'stop', href: '#/visit/' + encodeURIComponent(v.visit_id) },
         el('span', { class: 'num' }, String(n)),
-        el('span', { class: 'stop-main' }, el('strong', {}, task ? (v.title || 'Task') : (s.client_name || '')),
-          el('span', { class: 'muted' }, task ? 'Task · ' + (v.crew || '') + (v.est_minutes ? ' · ' + v.est_minutes + ' min' : '') : addr(s.property) + (v.title ? ' · ' + v.title : '')),
+        el('span', { class: 'stop-main' }, el('strong', {}, stopTitle(s)),
+          el('span', { class: 'stop-sub' }, task ? 'Task · ' + (v.crew || '') + (v.est_minutes ? ' · ' + v.est_minutes + ' min' : '') : stopSub(s)),
           v.kind === 'Makeup' ? el('span', { class: 'muted' }, 'Rain makeup') : null,
           v.skip_reason ? el('span', { class: 'muted' }, 'Reason: ' + v.skip_reason) : null),
         chip(v.status)),
@@ -154,7 +154,7 @@
   function scheduleArgs(args, todayYmd) {
     let [mode, date] = args || [];
     if (/^\d{4}-\d{2}-\d{2}$/.test(mode || '')) { date = mode; mode = 'day'; }
-    if (['day', 'week', 'month'].indexOf(mode) < 0) mode = store.get('schedMode') || 'day';
+    if (['day', 'week', 'month', 'routing'].indexOf(mode) < 0) mode = store.get('schedMode') || 'day';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) date = todayYmd || today();
     return { mode, date };
   }
@@ -171,15 +171,15 @@
   async function schedule(args) {
     const { mode, date } = scheduleArgs(args);
     store.set('schedMode', mode);
+    if (mode === 'routing') return routing(date);
     const crew = store.get('crewFilter'), reload = () => schedule([mode, date]);
     const go = (m, d) => '#/schedule/' + m + '/' + d;
-    const step = mode === 'day' ? 1 : mode === 'week' ? 7 : 0;
+    const step = mode === 'day' ? 1 : mode === 'week' ? 7 : 0;   // routing returned above
     const prevD = step ? ymdAdd(date, -step) : ymdAdd(date.slice(0, 8) + '01', -1).slice(0, 8) + '01', nextD = step ? ymdAdd(date, step) : ymdAdd(date.slice(0, 8) + '28', 7).slice(0, 8) + '01';
     const panel = el('div', { class: 'panel', hidden: true });
     const crewSel = sel('crew-filter', [['', 'All crews']].concat(CREWS), crew, { onchange: e => { store.set('crewFilter', e.target.value); reload(); } });
     const top = [flagsBar(),
-      el('div', { class: 'seg seg3', role: 'group', 'aria-label': 'View' }, ['day', 'week', 'month'].map(m =>
-        el('a', { href: go(m, date), class: 'btn btn-toggle' + (m === mode ? ' on' : ''), 'aria-current': m === mode ? 'true' : false }, m[0].toUpperCase() + m.slice(1)))),
+      viewSeg(mode, date, go),
       el('div', { class: 'row between' }, el('a', { href: go(mode, prevD), class: 'btn btn-ghost btn-sm', 'aria-label': 'Previous ' + mode }, '‹'),
         el('strong', { class: 'sched-title' }, mode === 'day' ? nice(date) : mode === 'week' ? 'Week of ' + nice(mondayOf(date)) : monthName(date)),
         el('a', { href: go(mode, nextD), class: 'btn btn-ghost btn-sm', 'aria-label': 'Next ' + mode }, '›')),
@@ -223,6 +223,99 @@
       body = [el('div', { class: 'month-head' }, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => el('span', {}, x))), el('div', { class: 'month', role: 'list' }, cells)];
     }
     screen('Schedule', top, body);
+  }
+
+  /* ======================= Schedule: Routing sub-tab (2026-11-30) ======================= */
+
+  const VIEWS = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['routing', 'Routing']];
+  const viewSeg = (mode, date, go) => el('div', { class: 'seg seg4', role: 'group', 'aria-label': 'View' }, VIEWS.map(([m, t]) =>
+    el('a', { href: go(m, date), class: 'btn btn-toggle' + (m === mode ? ' on' : ''), 'aria-current': m === mode ? 'true' : false }, t)));
+  const ROUTE_OPEN = ['Planned', 'Moved', 'InProgress'];
+
+  /**
+   * One crew's day in route order: drag (desktop) or up/down arrows (phone) to reorder; "Order by distance" asks the server
+   * for a nearest-neighbour order from the shop and applies it to the list (nothing saved); Save -> setRouteOrder.
+   */
+  async function routing(date) {
+    const go = (m, d) => '#/schedule/' + m + '/' + d;
+    const crew = CREWS.indexOf(store.get('routeCrew')) >= 0 ? store.get('routeCrew') : (CREWS.indexOf(store.get('crewFilter')) >= 0 ? store.get('crewFilter') : CREWS[0]);
+    const reload = () => routing(date);
+    const day = el('input', { id: 'route-date', type: 'date', value: date, onchange: e => { if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) location.hash = go('routing', e.target.value); } });
+    const crewSel = sel('route-crew', CREWS, crew, { onchange: e => { store.set('routeCrew', e.target.value); reload(); } });
+    const top = [viewSeg('routing', date, go),
+      el('div', { class: 'grid2 tight' }, el('div', {}, el('label', { for: 'route-date' }, 'Day'), day), el('div', {}, el('label', { for: 'route-crew' }, 'Crew'), crewSel))];
+    screen('Schedule', top, el('p', { class: 'muted' }, 'Loading…'));
+    return U.swr([['getSchedule', { from: date, to: date }]], ([r]) => drawRouting(r, { date, crew, top, reload }));
+  }
+
+  function drawRouting(r, { date, crew, top, reload }) {
+    if (!r.ok) return screen('Schedule', top, errBox(r.error), btn('Try again', reload, 'btn-primary'));
+    let list = r.data.stops.filter(s => s.visit.crew === crew && s.visit.date === date);
+    let dirty = false, dragFrom = -1, focusKey = '';
+    const msg = el('div', { 'aria-live': 'polite' }), listEl = el('ol', { class: 'stops route-edit', id: 'route-list' }), extras = el('div', {});
+    const state = el('p', { class: 'muted', id: 'route-state' });
+    const saveBtn = btn('Save order', async () => {
+      saveBtn.disabled = true;
+      const res = await A.call('setRouteOrder', { date, crew, visit_ids: list.map(s => s.visit.visit_id) });
+      if (!res.ok) { saveBtn.disabled = false; return fill(msg, errBox(res.error)); }
+      toast('Route saved: ' + res.data.count + ' stop(s)'); dirty = false; reload();
+    }, 'btn-primary', { id: 'route-save', disabled: true });
+    const distBtn = btn('Order by distance', async () => {
+      distBtn.disabled = true;
+      const res = await A.call('orderByDistance', { date, crew });
+      distBtn.disabled = false;
+      if (!res.ok) return fill(msg, errBox(res.error));
+      const pos = {}; res.data.order.forEach((id, i) => { pos[id] = i; });
+      list = list.slice().sort((a, b) => (pos[a.visit.visit_id] === undefined ? 1e9 : pos[a.visit.visit_id]) - (pos[b.visit.visit_id] === undefined ? 1e9 : pos[b.visit.visit_id]));
+      const from = { shop: 'the shop', first_stop: 'the first stop', arg: 'the start point' }[res.data.start && res.data.start.from] || '';
+      fill(msg, el('p', { class: 'note' }, 'Ordered by distance' + (from ? ' from ' + from : '') + (res.data.km ? ' · about ' + res.data.km + ' km' : '') + '. Not saved yet.' +
+        (res.data.no_coords.length ? ' ' + res.data.no_coords.length + ' stop(s) have no map position yet and stay at the end.' : '') +
+        (res.data.start && res.data.start.from === 'first_stop' ? ' Set SHOP_LAT / SHOP_LNG in Settings to start at the shop.' : '')));
+      changed();
+    }, 'btn-sage', { id: 'route-distance' });
+    const move = (from, to, dir) => {
+      if (to < 0 || to >= list.length || from === to) return;
+      focusKey = dir ? list[from].visit.visit_id + '|' + dir : '';
+      const l = list.slice(), [x] = l.splice(from, 1); l.splice(to, 0, x); list = l; changed();
+    };
+    // After an arrow move, focus follows the moved stop (its same arrow, or the other one at the end of the list).
+    function changed() {
+      dirty = true; draw();
+      if (!focusKey) return;
+      const [id, dir] = focusKey.split('|'), li = [...listEl.children].find(x => x.dataset.id === id);
+      const b = li && ([...li.querySelectorAll('.arrow')].find(x => x.dataset.dir === dir && !x.disabled) || [...li.querySelectorAll('.arrow')].find(x => !x.disabled));
+      if (b) b.focus();
+      focusKey = '';
+    }
+    function row(s, i) {
+      const v = s.visit, t = stopTitle(s);
+      const li = el('li', { draggable: 'true', 'data-id': v.visit_id,
+        ondragstart: e => { dragFrom = i; li.classList.add('dragging'); try { e.dataTransfer.setData('text/plain', v.visit_id); e.dataTransfer.effectAllowed = 'move'; } catch (x) { /* old browsers */ } },
+        ondragend: () => { li.classList.remove('dragging'); },
+        ondragover: e => { e.preventDefault(); li.classList.add('drop-here'); },
+        ondragleave: () => { li.classList.remove('drop-here'); },
+        ondrop: e => { e.preventDefault(); li.classList.remove('drop-here'); if (dragFrom >= 0) move(dragFrom, i); dragFrom = -1; } },
+        el('span', { class: 'grip', 'aria-hidden': 'true', title: 'Drag to reorder' }, '⠿'),
+        el('span', { class: 'num' }, String(i + 1)),
+        el('a', { class: 'stop-main', href: '#/visit/' + encodeURIComponent(v.visit_id) }, el('strong', {}, t),
+          el('span', { class: 'stop-sub' }, v.kind === 'Task' ? 'Task' + (v.est_minutes ? ' · ' + v.est_minutes + ' min' : '') : stopSub(s))),
+        chip(v.status),
+        el('span', { class: 'arrows' },
+          btn('▲', () => { move(i, i - 1, 'up'); }, 'btn-ghost arrow', { 'aria-label': 'Move up: ' + t, 'data-dir': 'up', disabled: i === 0 }),
+          btn('▼', () => { move(i, i + 1, 'down'); }, 'btn-ghost arrow', { 'aria-label': 'Move down: ' + t, 'data-dir': 'down', disabled: i === list.length - 1 })));
+      return li;
+    }
+    function draw() {
+      fill(listEl, list.map(row));
+      state.textContent = list.length + ' stop(s) for ' + crew + (dirty ? '' : ' · saved order');
+      if (dirty) state.append(' · ', el('span', { class: 'dirty' }, 'Not saved'));
+      saveBtn.disabled = !dirty || !list.length;
+      const open = list.filter(s => ROUTE_OPEN.indexOf(s.visit.status) >= 0), legs = routeLegs(open);
+      fill(extras, legs.map(l => ext(legs.length > 1 ? 'Open route in Maps (stops ' + l.from + '–' + l.to + ')' : 'Open whole route in Maps', l.url, 'btn btn-ghost route-maps')),
+        CFG.MAPS_KEY && list.length ? el('img', { class: 'map', id: 'route-map', src: staticMapUrl(list), alt: 'Map of ' + crew + ' stops, numbered in this order', width: '640', height: '480' }) : null);
+    }
+    draw();
+    screen('Schedule', top, state, list.length ? [el('div', { class: 'grid2' }, distBtn, saveBtn), msg, listEl, extras] : el('p', { class: 'muted' }, 'No ' + crew + ' stops on ' + nice(date) + '.'));
   }
 
   /* ======================= Visit detail ======================= */
