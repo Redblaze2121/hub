@@ -933,10 +933,14 @@
     screen('Dashboard', top,
       el('p', { class: 'muted small' }, a.from + ' to ' + a.to + ' · last year ' + a.ly_from + ' to ' + a.ly_to),
       el('h2', {}, 'Revenue by month'),
-      el('div', { class: 'card' }, kv('Total', money(rv.total_cents)), kv('Last year, same months', money(rv.ly_total_cents) + (ch === null ? '' : ' (' + (ch >= 0 ? '+' : '') + ch + '%)'))),
+      el('div', { class: 'card' }, kv('Total', money(rv.total_cents)), kv('Last year, same months', money(rv.ly_total_cents) + (ch === null ? '' : ' (' + (ch >= 0 ? '+' : '') + ch + '%)')),
+        rv.ly_yardbook_cents ? kv('of which from Yardbook invoices', money(rv.ly_yardbook_cents)) : null),
       el('div', { class: 'chartwrap' }, revenueChart(rv.rows)),
       el('p', { class: 'legend muted small' }, el('span', { class: 'key key-cur' }), ' this period ', el('span', { class: 'key key-ly' }), ' last year'),
       catTot.length ? el('ul', { class: 'plain', id: 'rev-cats' }, catTot.map(([c, v]) => el('li', { class: 'row between' }, el('span', {}, c), el('span', {}, money(v))))) : el('p', { class: 'muted' }, 'No finished visits in this range.'),
+      // pass 9: Yardbook history (imported closed invoices + open AR, ex tax) per calendar year
+      (rv.yardbook_years || []).length ? [el('h2', {}, 'Yardbook revenue by year'), table('yb-years', [['Year', y => y.year], ['Invoices', y => String(y.invoices), true], ['Revenue (ex tax)', y => money(y.cents), true]], rv.yardbook_years),
+        el('p', { class: 'muted small' }, 'From the imported Yardbook invoices (Invoices → Yardbook). Last year above uses these by invoice month.')] : null,
       el('h2', {}, 'Money owed (AR)'), agingStrip(a.ar.aging),
       el('h2', {}, 'Visits done vs planned'),
       weeks.length ? table('crew-weeks', [['Week of', w => nice(w.week)], ['Crew', w => w.crew], ['Done', w => w.done + ' / ' + w.planned, true], ['Skipped', w => String(w.skipped), true]], weeks) : el('p', { class: 'muted' }, 'No visits in this range.'),
@@ -955,7 +959,8 @@
 
   /* ======================= Billing: flags, Approvals, Invoices, invoice detail (session 4) ======================= */
 
-  const INV_TABS = [['draft', 'Draft/Held'], ['approved', 'Approved/Sending'], ['open', 'Open'], ['processing', 'Processing'], ['paid', 'Paid'], ['other', 'Other']];
+  // pass 9: 'yardbook' = the imported Yardbook history (closed invoices), listed by Yardbook invoice date; never in the other tabs
+  const INV_TABS = [['draft', 'Draft/Held'], ['approved', 'Approved/Sending'], ['open', 'Open'], ['processing', 'Processing'], ['paid', 'Paid'], ['other', 'Other'], ['yardbook', 'Yardbook']];
   const invLabel = i => (i.invoice_num !== '' && i.invoice_num !== undefined ? '#' + i.invoice_num : i.yb_invoice_num ? 'Yardbook #' + i.yb_invoice_num : i.invoice_id);
   const reasonsOf = r => (Array.isArray(r) ? r : String(r || '').split('; ').filter(Boolean));
 
@@ -1012,7 +1017,7 @@
     return el('li', {}, el('a', { class: 'stop', href: '#/invoice/' + encodeURIComponent(i.invoice_id) },
       el('span', { class: 'stop-main' }, el('strong', {}, i.client_name || i.client_id),
         el('span', { class: 'muted' }, invLabel(i) + ' · ' + money(i.amount_due_cents !== '' && UNPAID.indexOf(i.status) >= 0 ? i.amount_due_cents : i.total_cents) +
-          (i.due_date ? ' · due ' + i.due_date : '') + (i.days_past_due ? ' · ' + i.days_past_due + ' d late' : '')),
+          (i.source === 'yardbook_history' ? (i.yb_invoice_date ? ' · ' + i.yb_invoice_date : '') : (i.due_date ? ' · due ' + i.due_date : '')) + (i.days_past_due ? ' · ' + i.days_past_due + ' d late' : '')),
         i.hold_reason ? el('span', { class: 'reasons' }, i.hold_reason) : null, i.last_error ? el('span', { class: 'error small' }, i.last_error) : null), chip(i.status)));
   }
   const UNPAID = ['Open', 'Processing', 'Returned'];
@@ -1211,7 +1216,7 @@
     const lineList = el('ul', { class: 'plain', id: 'inv-lines' }, d.lines.map(l => el('li', { class: 'row between' },
       el('span', {}, (l.description || l.name) + (Number(l.qty) !== 1 ? ' × ' + l.qty : '') + (l.source === 'BankCredit' ? ' · credit' : '')), el('span', {}, money(l.amount_cents)))));
     screen(d.label + ' · ' + (d.client.display_name || ''),
-      el('div', { class: 'row between' }, chip(i.status), el('span', { class: 'muted' }, i.kind + ' · ' + i.invoice_id + (i.source === 'yardbook_open' ? ' · from Yardbook' : ''))),
+      el('div', { class: 'row between' }, chip(i.status), el('span', { class: 'muted' }, i.kind + ' · ' + i.invoice_id + (i.source === 'yardbook_open' ? ' · from Yardbook' : i.source === 'yardbook_history' ? ' · Yardbook history' + (i.yb_invoice_date ? ' (' + i.yb_invoice_date + ')' : '') : ''))),
       el('div', { class: 'card' }, kv('Client', link(d.client.display_name || i.client_id, '#/client/' + encodeURIComponent(i.client_id))),
         d.client.collections_status && d.client.collections_status !== 'OK' ? kv('Collections', chip(d.client.collections_status)) : null,
         kv('Period', i.period_from && i.period_to ? (i.period_from === i.period_to ? i.period_from : i.period_from + ' – ' + i.period_to) : ''), kv('Due', i.due_date),
