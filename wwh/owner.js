@@ -1231,6 +1231,7 @@
         kv(i.stripe_invoice_id ? 'Tax (Stripe)' : 'Tax (estimate)', money(i.tax_cents)), kv('Total', money(i.total_cents)), kv('Paid', money(i.amount_paid_cents || 0)), kv('Balance due', money(i.amount_due_cents))),
       d.links.hosted_url || d.links.pdf_url ? el('div', { class: 'grid2' }, d.links.hosted_url ? ext('Open Stripe invoice', d.links.hosted_url, 'btn btn-ghost') : null,
         d.links.pdf_url ? ext('PDF', d.links.pdf_url, 'btn btn-ghost') : null) : null,
+      d.history ? el('p', { class: 'muted small', id: 'inv-history-note' }, 'Yardbook history (read-only): kept for records, Analysis and Compare with Yardbook. Nothing here is billed, sent or chased.') : null,
       msg, actions, panel,
       el('h2', {}, 'Lines'), d.lines.length ? lineList : el('p', { class: 'muted' }, 'No lines.'),
       el('h2', {}, 'Visits'), visitList(d.visits),
@@ -1366,11 +1367,14 @@
     const d = r.data, [lf, lt] = lastMonth();
     const from = el('input', { id: 'rc-from', type: 'date', value: d.period_from || lf }), to = el('input', { id: 'rc-to', type: 'date', value: d.period_to || lt });
     const imp = el('input', { id: 'rc-imported', type: 'checkbox' }), only = el('input', { id: 'rc-only', type: 'checkbox', checked: true });
+    // Pass 10: compare against the export file, or against the Yardbook history already imported (InvoicesHistory; no file needed)
+    const srcSel = sel('rc-source', [['file', 'The Yardbook export file'], ['history', 'The imported Yardbook history']], 'file');
     const msg = el('div', { 'aria-live': 'polite' });
     const go = btn('Compare', async () => {
       if (!from.value || !to.value || to.value < from.value) { fill(msg, el('p', { class: 'error', role: 'alert' }, 'Pick a period (from on or before to).')); return from.focus(); }
-      go.disabled = true; fill(msg, el('p', { class: 'muted' }, 'Reading ' + (d.file || 'yardbook_compare.csv') + '…'));
-      const res = await A.call('reconcileYardbook', { period_from: from.value, period_to: to.value, include_imported: imp.checked });
+      const hist = srcSel.value === 'history';
+      go.disabled = true; fill(msg, el('p', { class: 'muted' }, 'Reading ' + (hist ? 'the imported Yardbook history' : d.file || 'yardbook_compare.csv') + '…'));
+      const res = await A.call('reconcileYardbook', Object.assign({ period_from: from.value, period_to: to.value, include_imported: imp.checked }, hist ? { source: 'history' } : {}));
       go.disabled = false;
       if (!res.ok) return fill(msg, errBox(res.error));
       toast('Compared: ' + res.data.counts.Mismatch + ' mismatch(es), ' + res.data.counts.Unmatched + ' unmatched'); recon([res.data.run_id]);
@@ -1384,7 +1388,7 @@
       el('p', { class: 'muted small' }, 'Put the latest Yardbook invoice export in the WWH Migration Drive folder as ' + (d.file || 'yardbook_compare.csv') +
         ' (the backup\'s Invoice table needs its InvoiceLine table as ' + (d.lines_file || 'yardbook_compare_lines.csv') + '; Yardbook\'s emailed invoice report works on its own). A difference over ' +
         money(d.tolerance_cents || 500) + ' is flagged.'),
-      el('div', { class: 'grid2 tight' }, el('div', {}, ...field('From', from)), el('div', {}, ...field('To', to))),
+      el('div', { class: 'grid2 tight' }, el('div', {}, ...field('From', from)), el('div', {}, ...field('To', to))), field('Compare against', srcSel),
       el('label', { class: 'check-mini', for: 'rc-imported' }, imp, el('span', {}, 'Count imported Yardbook visits too')), go, msg,
       d.run_id ? [el('h2', {}, 'Result'), runs ? field('Earlier runs', runs) : null,
         el('div', { class: 'card', id: 'recon-summary' }, kv('Period', d.period_from + ' – ' + d.period_to), kv('File', d.source_file + ' (' + d.source_format + ', ' + (d.basis === 'total' ? 'totals incl. tax' : 'ex tax') + ')'),
