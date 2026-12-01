@@ -544,6 +544,7 @@
         kv('Crew', [v.crew, v.assigned_ids].filter(Boolean).join(' · ')),
         d.who ? kv('Who', d.who) : null,
         v.est_minutes ? kv('Planned', v.est_minutes + ' min') : null,
+        d.budget && d.budget.text ? kv('Budget', el('span', { id: 'visit-budget', class: d.budget.over ? 'over-budget' : '' }, d.budget.text)) : null,   // pass 13
         v.skip_reason ? kv('Skip reason', v.skip_reason) : null,
         v.started_at ? kv('Started', fmtWhen(v.started_at)) : null, v.done_at ? kv('Done', fmtWhen(v.done_at)) : null,
         // pass 11: how far from the property the crew's phone was when they tapped Start / Done (blank = no position or no lat/lng)
@@ -680,6 +681,8 @@
       el('div', { class: 'grid2' }, link('Measure', '#/measure/' + encodeURIComponent(p.property_id), 'btn btn-ghost', ),
         link('New estimate', '#/estimate/new/' + encodeURIComponent(p.client_id) + '/' + encodeURIComponent(p.property_id), 'btn btn-primary')),
       intelBox,
+      r.data.budget ? [el('h2', {}, 'Budget vs actual'), el('div', { class: 'card', id: 'prop-budget' }, el('p', { class: 'small' }, r.data.budget.text),   // pass 13 (Budget.gs)
+        r.data.budget.visits.filter(x => x.text).map(x => el('div', { class: 'kv' + (x.over ? ' over-budget' : '') }, el('span', { class: 'muted' }, nice(x.date)), el('span', {}, x.text))))] : null,
       el('h2', {}, 'Rules'), r.data.rules.length ? el('ul', { class: 'plain' }, r.data.rules.map(x => el('li', {}, el('div', { class: 'row between' }, el('strong', {}, x.title), chip(x.status === 'Active' ? 'Active' : 'Ended')),
         el('div', { class: 'muted' }, ruleLine(x) + ' · from ' + x.effective_from + (x.effective_to ? ' to ' + x.effective_to : ''))))) : el('p', { class: 'muted' }, 'No rules.'),
       el('h2', {}, 'Upcoming visits'), visitList(r.data.visits_upcoming),
@@ -743,6 +746,19 @@
     else fill(box, ...clientPicker(c => step2(c.client_id), 'Client'), link('‹ Estimates', '#/estimates', 'btn btn-ghost'));
   }
 
+  // pass 13 (Budget.gs budgetFactors_): "≈ 1.2 budget h per visit · 5.2 h / month" from the lines (minutes per $100 of a line by client type)
+  function budgetHours(lines, f, com) {
+    if (!f) return '';
+    const k = com ? 'com' : 'res', vpm = f.visits_per_month || {};
+    let visit = 0, month = 0;
+    lines.filter(l => l.inclusion !== 'AddOn').forEach(l => {
+      const per = ((f.items[l.item_id] || f.custom)[k]) || 0, m = (Number(l.price_cents) || 0) * (Number(l.qty) || 1) / 10000 * per;
+      visit += m; month += m * (vpm[String(l.cadence || '').toLowerCase()] || 0);
+    });
+    if (!(visit > 0)) return '';
+    const h = x => (Math.round(x / 6) / 10).toString();
+    return '≈ ' + h(visit) + ' budget h per visit' + (month > 0 ? ' · ' + h(month) + ' h / month' : '') + (com ? ' (commercial rate)' : '');
+  }
   function totalsOf(lines, rateBp, exempt) {
     const amt = l => Math.round((Number(l.price_cents) || 0) * (Number(l.qty) || 0));
     const sub = lines.reduce((t, l) => t + amt(l), 0), tb = lines.filter(l => l.taxable).reduce((t, l) => t + amt(l), 0);
@@ -823,8 +839,10 @@
     let dirty = false;
     const lines = d.lines.map(l => ({ item_id: l.item_id, name: l.name, qty: l.qty === '' ? 1 : l.qty, price_cents: l.price_cents, taxable: l.taxable === true, cadence: l.cadence || '', inclusion: l.inclusion || 'Included' }));
     const totBox = el('div', { class: 'card totals' });
-    const drawTotals = () => { const t = totalsOf(lines, rate, exempt);
-      fill(totBox, kv('Subtotal', money(t.sub)), kv(exempt ? 'Tax (exempt)' : 'Estimated tax (' + (rate / 100) + '%)', money(t.tax)), kv(g.kind === 'OneOff' || g.kind === 'Robot' ? 'Total' : 'Total per visit', money(t.total))); };
+    const com = g.kind === 'Commercial' || (d.client && d.client.client_type === 'Commercial');
+    const drawTotals = () => { const t = totalsOf(lines, rate, exempt), bh = budgetHours(lines, o && o.budget, com);
+      fill(totBox, kv('Subtotal', money(t.sub)), kv(exempt ? 'Tax (exempt)' : 'Estimated tax (' + (rate / 100) + '%)', money(t.tax)), kv(g.kind === 'OneOff' || g.kind === 'Robot' ? 'Total' : 'Total per visit', money(t.total)),
+        bh ? kv('Budget hours', el('span', { id: 'ag-budget' }, bh)) : null); };
     const mark = () => { dirty = true; drawTotals(); };
     const head = [el('div', { class: 'row between' }, chip(g.status), el('span', { class: 'muted' }, g.agreement_id + ' · ' + (KIND_LABEL[g.kind] || g.kind))),
       el('div', { class: 'card' }, kv('Client', d.client ? link(d.client.display_name, '#/client/' + encodeURIComponent(d.client.client_id)) : g.client_id),
@@ -1007,6 +1025,8 @@
       // pass 12: open stops today in the Day columns' Unassigned column (amber from 2, red from 4, like the column header)
       f.unassigned_today >= UNASSIGNED_WARN ? fcard(f.unassigned_today, 'Unassigned today: ' + f.unassigned_today, 'nobody is on these stops yet', '#/schedule/day/' + day,
         f.unassigned_today >= UNASSIGNED_BAD ? 'bad' : 'warn', 'flag-unassigned') : null,
+      // pass 13 (Budget.gs): properties over 130% of budget on their last 3 visits -> Analysis
+      f.over_budget ? fcard(f.over_budget, 'Over budget: ' + f.over_budget + ' propert' + (f.over_budget === 1 ? 'y' : 'ies'), 'underpriced or overworked', owner ? '#/dashboard/analysis' : '#/schedule', 'warn', 'flag-overbudget') : null,
       // pass 11: robots with an open problem / due a blade change (Robots.gs robotFlags_) -> #/robots
       f.robots && (f.robots.errors || f.robots.blade_due) ? fcard(f.robots.errors + f.robots.blade_due, 'Robots', f.robots.errors + ' error' + (f.robots.errors === 1 ? '' : 's') + ' / ' + f.robots.blade_due + ' blade-change due', '#/robots', f.robots.errors ? 'bad' : 'warn', 'flag-robots') : null,
       // pass 12: three job states, same words as the Schedule banner. Not yet run = amber and informational; Failed / Late = red.
@@ -1108,6 +1128,14 @@
       el('h2', {}, 'Money owed (AR)'), agingStrip(a.ar.aging),
       el('h2', {}, 'Visits done vs planned'),
       weeks.length ? table('crew-weeks', [['Week of', w => nice(w.week)], ['Crew', w => w.crew], ['Done', w => w.done + ' / ' + w.planned, true], ['Skipped', w => String(w.skipped), true]], weeks) : el('p', { class: 'muted' }, 'No visits in this range.'),
+      a.budget ? [el('h2', {}, 'Budget hours'),   // pass 13 (Budget.gs)
+        el('p', { class: 'muted small' }, 'Over ' + a.budget.over_pct + '% of budget on the last ' + a.budget.run + ' visits: underpriced or overworked.'),
+        a.budget.over.length ? el('ul', { class: 'plain', id: 'over-budget' }, a.budget.over.map(x => el('li', { class: 'row between' },
+          link((x.client_name || x.property_id) + (x.address ? ' · ' + x.address : ''), '#/property/' + encodeURIComponent(x.property_id)), el('span', { class: 'over-budget' }, x.pcts.join('% · ') + '%'))))
+          : el('p', { class: 'muted', id: 'over-budget' }, 'No property is over budget 3 visits in a row.'),
+        a.budget.crews.length ? table('budget-weeks', [['Week of', w => nice(w.week)], ['Crew', w => w.crew], ['Budget h', w => (Math.round(w.budget_minutes / 6) / 10).toString(), true],
+          ['Actual h', w => (Math.round(w.actual_minutes / 6) / 10).toString(), true], ['Attainment', w => w.attainment_pct + '%', true]],
+          a.budget.crews.slice().sort((x, y) => (x.week < y.week ? 1 : x.week > y.week ? -1 : x.crew.localeCompare(y.crew))).slice(0, 24)) : null] : null,
       el('h2', {}, 'Job profitability'),
       el('p', { class: 'muted small' }, 'Labor at ' + money(pr.loaded_rate_cents_per_hour) + '/h loaded; flagged under ' + money(pr.floor_cents_per_hour) + '/h. ' + pr.below_floor + ' propert' + (pr.below_floor === 1 ? 'y' : 'ies') + ' flagged. Tap a column to sort.'),
       pr.properties.length ? profitTable(pr) : el('p', { class: 'muted' }, 'No finished visits in this range.'),

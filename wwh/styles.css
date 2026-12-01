@@ -469,3 +469,4 @@ main:has(.daycols) { max-width: 1400px; }
 .sugg-line > span { flex: 1 1 140px; min-width: 0; }
 .sugg-line .btn { width: auto; margin: 0; }
 .sugg-none { color: var(--muted); font-weight: 400; }
+.over-budget { color: #8a3b12; font-weight: 700; }

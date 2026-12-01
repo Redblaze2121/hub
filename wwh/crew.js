@@ -338,6 +338,7 @@
       el('div', { class: 'score-big' }, el('span', { class: 'muted small' }, 'Projected pay'), el('strong', { id: 'score-pay' }, U.money(c.projected_pay_cents)),
         el('span', { class: 'muted small' }, c.method === 'Floor' ? 'hourly floor this week' : c.method === 'Hourly' ? 'hourly' : 'pay for performance')),
       row('Hours today', U.fmtH(c.hours_today * 60), 'score-today'), row('Hours this week', U.fmtH(c.hours_week * 60)), row('Visits done', String(c.visits_done_week)),
+      c.budget_text_week ? row('Budget', c.budget_text_week.replace(/^This week: /, ''), 'score-budget') : null,   // pass 13: minutes only
       c.pay_type !== 'Hourly' ? row('Labor revenue', U.money(c.labor_revenue_cents), 'score-rev') : null,
       c.rate_pct !== '' && c.rate_pct !== undefined ? row('Your rate', c.rate_pct + '%') : null,
       c.hourly_equivalent_cents !== null && c.hourly_equivalent_cents !== undefined ? row('Hourly equivalent', U.money(c.hourly_equivalent_cents) + '/h', 'score-hourly') : null)
