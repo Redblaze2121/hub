@@ -396,3 +396,4 @@ body.measuring { overflow: hidden; }
 .voice-line { display: grid; grid-template-columns: minmax(0, 1fr) 64px 84px 44px; gap: 6px; align-items: center; margin-bottom: 6px; }
 .voice-line:not(:has(.vl-price)) { grid-template-columns: minmax(0, 1fr) 64px 44px; }
 .voice-warn { margin: 4px 0; }
+.chem-list li { margin-bottom: 8px; }

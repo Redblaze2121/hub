@@ -422,6 +422,10 @@
         d.lines.length ? el('ul', { class: 'plain' }, d.lines.map(l => el('li', { class: 'row between' }, el('span', {}, l.name + (Number(l.qty) !== 1 ? ' × ' + l.qty : '')),
           isOwner() && l.unit_cents !== undefined ? el('span', {}, money(l.amount_cents !== undefined ? l.amount_cents : Math.round(l.unit_cents * (l.qty || 1)))) : null)))
           : el('p', { class: 'muted' }, 'No lines yet.')],
+      // pass 10: chemical applications on this visit (a Done treatment visit with none logged asks for one)
+      task || !d.chem || !U.chemList ? null : [el('h2', {}, 'Chemical applications'),
+        d.chem.needs_log ? el('p', { class: 'note', id: 'chem-needs' }, 'Treatment done but no application logged yet.') : null,
+        U.chemList(d.chem.applications), btn('Log application', () => U.chemForm(panel, { visit_id: v.visit_id }, () => { A.forceFresh(); reload(); }), d.chem.needs_log ? 'btn-sage' : 'btn-ghost', { id: 'visit-chem' })],
       el('h2', {}, 'Photos and notes'),
       d.media.length ? el('ul', { class: 'plain' }, d.media.map(m => el('li', {}, el('strong', {}, m.kind), ' · ', fmtWhen(m.taken_at), m.text ? ' · ' + m.text : '',
         m.drive_url ? [' · ', ext('Open photo', m.drive_url)] : null))) : el('p', { class: 'muted' }, 'None yet.'),
@@ -486,7 +490,8 @@
         : el('p', { class: 'muted' }, 'None open.'),
       el('h2', {}, 'Upcoming visits'), visitList(r.data.visits_upcoming),
       el('h2', {}, 'Recent visits'), visitList(r.data.visits_recent),
-      U.clientHubBlocks ? U.clientHubBlocks(r.data, () => { A.forceFresh(); clientPage([id]); }) : null,   // hub merge: follow-ups, tasks, site visits, messages
+      U.clientHubBlocks ? U.clientHubBlocks(r.data, () => { A.forceFresh(); clientPage([id]); }) : null,
+      U.chemList && r.data.chem_applications ? [el('h2', {}, 'Chemical applications'), U.chemList(r.data.chem_applications)] : null,   // pass 10   // hub merge: follow-ups, tasks, site visits, messages
       el('h2', {}, 'Recurring rules'), !rr.ok ? errBox(rr.error) : rules.length ? el('ul', { class: 'plain' }, rules.map(x => el('li', {},
         el('div', { class: 'row between' }, el('strong', {}, x.title), chip(x.status === 'Active' ? 'Active' : 'Ended')),
         el('div', { class: 'muted' }, ruleLine(x)), el('div', { class: 'muted small' }, propName(x.property_id) + ' · from ' + x.effective_from + (x.effective_to ? ' to ' + x.effective_to : '') +
@@ -521,7 +526,7 @@
     if (!r.ok) return screen('Property', errBox(r.error), link('‹ Clients', '#/clients', 'btn btn-ghost'));
     const p = r.data.property, c = r.data.client;
     // property intelligence (1.9.0, property.js): measurement card, AI analysis, calculators
-    const intelBox = el('div', { id: 'prop-intel' });
+    const intelBox = el('div', { id: 'prop-intel' }), chemPanel = el('div', { class: 'panel', hidden: true });   // pass 10: Log application
     if (U.propIntel) U.propIntel.section(intelBox, p.property_id);
     screen(addr(p) || id, c ? el('p', {}, 'Client: ', link(c.display_name, '#/client/' + encodeURIComponent(c.client_id))) : null,
       el('p', { class: 'muted' }, fullAddr(p)),
@@ -537,6 +542,8 @@
       el('h2', {}, 'Estimates and agreements'), agList(r.data.agreements),
       el('h2', {}, 'Recent photos'), r.data.photos.length ? el('ul', { class: 'plain' }, r.data.photos.map(m => el('li', {}, fmtWhen(m.taken_at) + (m.text ? ' · ' + m.text : '') + ' · ',
         m.drive_url ? ext('Open photo', m.drive_url) : 'no file'))) : el('p', { class: 'muted' }, 'No photos yet.'),
+      U.chemList && r.data.chem_applications ? [el('h2', {}, 'Chemical applications'), U.chemList(r.data.chem_applications), chemPanel,
+        btn('Log application', () => U.chemForm(chemPanel, { property_id: p.property_id }, () => { A.forceFresh(); propertyPage([p.property_id]); }), 'btn-ghost', { id: 'prop-chem' })] : null,   // pass 10
       c ? link('‹ ' + c.display_name, '#/client/' + encodeURIComponent(c.client_id), 'btn btn-ghost') : null);
   }
 
@@ -1443,6 +1450,7 @@
       textingBlock(r.data.texting),
       shopBlock(r.data.shop || {}), marketingBlock(),
       U.propIntel ? U.propIntel.settingsBlock(r.data.property_intel) : null,
+      U.chemExportBlock ? U.chemExportBlock() : null,   // pass 10
       perfBox(),
       el('h2', {}, 'Script properties'), el('div', { class: 'card' }, Object.keys(props).map(k => el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('span', {}, props[k])))),
       el('h2', {}, 'Settings tab'), el('div', { class: 'card' }, (r.data.settings || []).map(s => el('div', { class: 'kv' }, el('span', { class: 'muted' }, s.key), el('span', {}, String(s.value)),

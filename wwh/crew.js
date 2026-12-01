@@ -8,6 +8,7 @@
   'use strict';
   const U = window.WWHApp, { Q, A, CFG, STATUS, SKIP_REASONS, el, btn, link, ext, chip, toast, screen, fmtTime, addr, place, stopMaps, stopTitle, stopSub, errMsg } = U;
   let today = null, local = { date: '', map: {} }, routeMode = 'list';
+  const chemAsk = {};   // pass 10: visit_id -> open the Log application form once (after Done on a treatment stop)
   const otwSent = {};   // pass 9: visit_id -> when this phone sent "On the way" (until the next route refresh shows on_the_way_at)
 
   /* ---------- local status overlay (taps not yet folded by the server) ---------- */
@@ -90,6 +91,7 @@
     const act = async (type, status, payload) => {
       await U.tap(type, Object.assign({}, refs, payload ? { payload } : {}));
       if (status) await setLocal(v.visit_id, status);
+      if (type === 'visit_done' && s.treatment) chemAsk[v.visit_id] = true;   // pass 10: a treatment stop asks for the application log
       toast(status ? 'Saved: ' + STATUS[status][0] : 'Saved'); again();
     };
     const closeBtn = () => btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost');
@@ -128,8 +130,13 @@
         btn('Skip…', showSkip, 'btn-amber', { disabled: st === 'Done' }),
         btn('Photo', showPhoto, 'btn-ghost'),
         btn('Note…', showNote, 'btn-ghost'),
+        task || !U.chemForm ? null : btn('Log application', () => U.chemForm(panel, { visit_id: v.visit_id }, again), s.treatment ? 'btn-sage' : 'btn-ghost', { id: 'job-chem' }),
         next ? link('Next stop ›', '#/job/' + encodeURIComponent(next.visit.visit_id), 'btn btn-ghost') : link('‹ Route', '#/route', 'btn btn-ghost')),
       panel);
+    if (chemAsk[v.visit_id] && U.chemForm) {   // pass 10: Done on a treatment stop -> the log form opens once
+      delete chemAsk[v.visit_id];
+      U.chemForm(panel, { visit_id: v.visit_id }, again).then(() => { if (!panel.hidden) panel.prepend(el('p', { class: 'note', id: 'chem-ask' }, 'Treatment done: log what you applied.')); });
+    }
   }
 
   // Downscale to max 1600 px JPEG ~0.8; shrink further until base64 fits under 1.5 MB.
