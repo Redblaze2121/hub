@@ -40,7 +40,7 @@
   }
 
   /* ---------- Do-next (Dashboard top; crew get theirs on Route) ---------- */
-  const KIND_TAG = { inbox: 'Inbox', visit: 'Visit', followup: 'Follow-up', task: 'Task', suggestion: 'Suggestion' };
+  const KIND_TAG = { inbox: 'Inbox', visit: 'Visit', followup: 'Follow-up', task: 'Task', suggestion: 'Suggestion', quote: 'Quote' };   // pass 14: quote nudges (Kpis.gs)
   function doNextItem(x) {
     return el('li', {}, el('a', { class: 'stop donext-item' + (x.overdue ? ' overdue' : ''), href: x.href || '#/dashboard' },
       el('span', { class: 'stop-main' }, el('strong', {}, x.title), x.sub ? el('span', { class: 'stop-sub' }, x.sub) : null),
