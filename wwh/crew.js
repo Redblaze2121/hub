@@ -8,20 +8,32 @@
  * auto-arrive proposal start or finish a stop through the same tap as the buttons; Me says what the app does with location. */
 (function () {
   'use strict';
-  const U = window.WWHApp, { Q, A, CFG, STATUS, SKIP_REASONS, el, btn, link, ext, chip, toast, screen, fmtTime, addr, place, stopMaps, stopTitle, stopSub, errMsg } = U;
+  const U = window.WWHApp, { Q, A, CFG, STATUS, SKIP_REASONS, el, btn, link, ext, chip, pill, toast, screen, fmtTime, addr, place, stopMaps, stopTitle, stopSub, errMsg } = U;
   let today = null, local = { date: '', map: {} }, routeMode = 'list';
   const chemAsk = {};   // pass 10: visit_id -> open the Log application form once (after Done on a treatment stop)
   const otwSent = {};   // pass 9: visit_id -> when this phone sent "On the way" (until the next route refresh shows on_the_way_at)
 
   /* ---------- local status overlay (taps not yet folded by the server) ---------- */
-  async function loadLocal(me) { local = (await Q.kvGet('local')) || { date: '', map: {} }; if (local.date !== me.today) local = { date: me.today, map: {} }; today = null; }
+  async function loadLocal(me) { local = (await Q.kvGet('local')) || { date: '', map: {} }; if (local.date !== me.today) local = { date: me.today, map: {} }; local.at = local.at || {}; today = null; }
   U.onEnter(loadLocal);
-  async function setLocal(id, status) { local.map[id] = status; local.date = U.me().today; await Q.kvSet('local', local); }
+  // pass 12: the tap time too, so the pill can say "In progress — clocked in 8:14 AM" before the server has folded the tap
+  async function setLocal(id, status, reason) {
+    local.map[id] = status; local.date = U.me().today; local.at = local.at || {};
+    const t = new Date().toISOString(), was = local.at[id] || {};
+    local.at[id] = { start: status === 'InProgress' ? was.start || t : was.start || '', done: status === 'Done' ? t : '', reason: status === 'Skipped' ? reason || '' : '' };
+    await Q.kvSet('local', local);
+  }
   function shownStatus(v) {
     const l = local.map[v.visit_id];
     if (!l) return v.status;
     if (v.status === 'Done' || v.status === 'Cancelled' || v.status === 'Moved') return v.status;
     return l;
+  }
+  // pass 12: the live status pill with this phone's own taps on top of the server copy
+  function stopPill(v) {
+    const st = shownStatus(v), at = (local.at && local.at[v.visit_id]) || {};
+    const extra = st === 'Done' && !v.done_at ? { done_at: at.done || '' } : st === 'Skipped' && v.status !== 'Skipped' ? { skip_reason: at.reason || '' } : {};
+    return pill(Object.assign({}, v, extra), { status: st, startedAt: v.started_at || at.start || '' });
   }
   const findStop = id => (today && today.stops.find(s => s.visit && s.visit.visit_id === id)) || null;
   const openStop = s => ['Planned', 'InProgress', 'Moved'].indexOf(shownStatus(s.visit)) >= 0;
@@ -84,17 +96,42 @@
     if (!stops.length) return screen('Route', head, el('p', { class: 'muted' }, 'No stops today.'), btn('Refresh', refresh, 'btn-ghost'));
     const body = CFG.MAPS_KEY && routeMode === 'map'
       ? el('img', { class: 'map', src: staticMapUrl(stops), alt: 'Map of today\'s ' + stops.length + ' stops, numbered in route order', width: '640', height: '480' })
-      : el('ol', { class: 'stops' }, stops.map((s, i) => el('li', { class: 'stop-row' + (isTask(s) ? ' stop-task' : '') },
-        el('a', { href: '#/job/' + encodeURIComponent(s.visit.visit_id), class: 'stop', onclick: () => Q.kvSet('job', s.visit.visit_id) },
-          el('span', { class: 'num' }, String(i + 1)),
-          isTask(s)
-            ? el('span', { class: 'stop-main' }, el('strong', {}, s.visit.title || 'Task'), el('span', { class: 'muted' }, 'Task' + (s.visit.est_minutes ? ' · ' + s.visit.est_minutes + ' min' : '')),
-              s.visit.notes ? el('span', { class: 'muted' }, s.visit.notes) : null)
-            : el('span', { class: 'stop-main' }, el('strong', {}, stopTitle(s)), el('span', { class: 'stop-sub' }, stopSub(s) || 'No address'), distSpan(s)),
-          chip(shownStatus(s.visit))),
-        stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null)));
+      : el('ol', { class: 'stops' }, stops.map((s, i) => el('li', { class: 'stop-wrap' + (isTask(s) ? ' stop-task' : ''), 'data-id': s.visit.visit_id },
+        el('div', { class: 'stop-row' },
+          el('a', { href: '#/job/' + encodeURIComponent(s.visit.visit_id), class: 'stop', onclick: () => Q.kvSet('job', s.visit.visit_id) },
+            el('span', { class: 'num' }, String(i + 1)),
+            isTask(s)
+              ? el('span', { class: 'stop-main' }, el('strong', {}, s.visit.title || 'Task'), el('span', { class: 'muted' }, 'Task' + (s.visit.est_minutes ? ' · ' + s.visit.est_minutes + ' min' : '')),
+                s.visit.notes ? el('span', { class: 'muted' }, s.visit.notes) : null)
+              : el('span', { class: 'stop-main' }, el('strong', {}, stopTitle(s)), el('span', { class: 'stop-sub' }, stopSub(s) || 'No address'), distSpan(s)),
+            stopPill(s.visit)),
+          stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null),
+        quickActs(s))));
     screen('Route', head, routeLinks, body, btn('Refresh', refresh, 'btn-ghost'));
     if (U.geoSample) U.geoSample();   // pass 11: one position read for the distances (clocked in, permission already given)
+  }
+
+  /* ---------- pass 12: Start / Done / Skip right on the Route row (the same events and skip reasons as the Job screen) ---------- */
+  function quickActs(s) {
+    const st = shownStatus(s.visit), t = stopTitle(s), b = [];
+    if (['Planned', 'Moved', 'Skipped'].indexOf(st) >= 0) b.push(btn('Start', () => quickTap(s, 'visit_start'), 'btn-sage', { 'aria-label': 'Start: ' + t, 'data-act': 'start' }));
+    if (st === 'InProgress') b.push(btn('Done', () => quickTap(s, 'visit_done'), 'btn-primary', { 'aria-label': 'Done: ' + t, 'data-act': 'done' }));
+    if (['Planned', 'Moved', 'InProgress'].indexOf(st) >= 0) b.push(btn('Skip…', e => { e.stopPropagation(); skipSheet(s); }, 'btn-ghost', { 'aria-label': 'Skip: ' + t, 'data-act': 'skip' }));
+    return b.length ? el('div', { class: 'quick' }, b) : null;
+  }
+  async function quickTap(s, type, payload) {
+    const v = s.visit, status = type === 'visit_start' ? 'InProgress' : type === 'visit_done' ? 'Done' : 'Skipped';
+    await U.tap(type, Object.assign({ visit_id: v.visit_id, property_id: v.property_id || (s.property && s.property.property_id) || '' }, payload ? { payload } : {}));
+    await setLocal(v.visit_id, status, payload && payload.reason);
+    if (type === 'visit_done' && s.treatment) chemAsk[v.visit_id] = true;   // pass 10: opens the application log when they next open the Job
+    U.closeSheet();
+    toast('Saved: ' + (STATUS[status] || [status])[0] + ' · ' + stopTitle(s));
+    crewRoute();
+  }
+  function skipSheet(s) {
+    U.openSheet('skip', 'form-sheet', el('h2', {}, 'Skip — why?'), el('p', { class: 'muted small' }, stopTitle(s)),
+      el('div', { class: 'grid2', id: 'skip-sheet' }, SKIP_REASONS.map(([k, label]) => btn(label, () => quickTap(s, 'visit_skip', { reason: k }), 'btn-amber'))),
+      btn('Cancel', () => U.closeSheet(), 'btn-ghost'));
   }
 
   /* ---------- Job ---------- */
@@ -116,7 +153,7 @@
     const again = () => crewJob(v.visit_id);
     const act = async (type, status, payload) => {
       await U.tap(type, Object.assign({}, refs, payload ? { payload } : {}));
-      if (status) await setLocal(v.visit_id, status);
+      if (status) await setLocal(v.visit_id, status, payload && payload.reason);
       if (type === 'visit_done' && s.treatment) chemAsk[v.visit_id] = true;   // pass 10: a treatment stop asks for the application log
       toast(status ? 'Saved: ' + STATUS[status][0] : 'Saved'); again();
     };
@@ -143,7 +180,7 @@
       otwSent[v.visit_id] = r.data.on_the_way_at; toast('Texted: on the way (' + r.data.to + ')'); again();
     }, 'btn-sage', { id: 'job-otw', disabled: !!otwAt }) : null;
     screen(task ? (U.cleanTitle(v.title) || 'Task') : stopTitle(s),
-      el('div', { class: 'row between' }, chip(st), el('span', { class: 'muted' }, 'Stop ' + (idx + 1) + ' of ' + today.stops.length)),
+      el('div', { class: 'row between' }, stopPill(v), el('span', { class: 'muted' }, 'Stop ' + (idx + 1) + ' of ' + today.stops.length)),
       !task && s.client_name ? el('p', { class: 'client-line' }, s.client_name) : null,
       task ? el('p', { class: 'addr' }, 'Task (no address)') : el('p', { class: 'addr' }, addr(p) || 'No address on file', ' ', distSpan(s)),
       !task && stopMaps(s) ? ext('Open in Maps', stopMaps(s), 'btn btn-ghost') : null,
@@ -219,7 +256,7 @@
       el('span', { class: 'num' }, String(i + 1)),
       el('span', { class: 'stop-main' }, el('strong', {}, stopTitle(s)), el('span', { class: 'stop-sub' }, isTask(s) ? 'Task' : (stopSub(s) || 'No address')),
         el('span', { class: 'crew-tag' }, crewName(v))),
-      action || chip(v.status));
+      action || pill(v));
   }
   async function claimAndStart(s, b) {
     const v = s.visit;
