@@ -8,6 +8,7 @@
   'use strict';
   const U = window.WWHApp, { Q, A, CFG, STATUS, SKIP_REASONS, el, btn, link, ext, chip, toast, screen, fmtTime, addr, place, stopMaps, stopTitle, stopSub, errMsg } = U;
   let today = null, local = { date: '', map: {} }, routeMode = 'list';
+  const otwSent = {};   // pass 9: visit_id -> when this phone sent "On the way" (until the next route refresh shows on_the_way_at)
 
   /* ---------- local status overlay (taps not yet folded by the server) ---------- */
   async function loadLocal(me) { local = (await Q.kvGet('local')) || { date: '', map: {} }; if (local.date !== me.today) local = { date: me.today, map: {} }; today = null; }
@@ -105,12 +106,21 @@
     const showPhoto = () => { panel.hidden = false; photoPanel(panel, refs, again, closeBtn()); };
     const checklist = [v.notes, v.est_minutes ? 'About ' + v.est_minutes + ' min' : '', p.bed_notes, p.turf_sqft ? 'Turf: ' + p.turf_sqft + ' sq ft' : ''].filter(Boolean);
     const idx = today.stops.indexOf(s), next = today.stops.slice(idx + 1).find(openStop);
+    // Pass 9: "On the way" texts the client once per visit (Quo; Settings ONTHEWAY_ENABLED). Needs a connection; never queued.
+    const otwAt = v.on_the_way_at || otwSent[v.visit_id] || '';
+    const otw = !task && today.on_the_way && (otwAt || ['Planned', 'Moved', 'InProgress', 'Skipped'].indexOf(st) >= 0) ? btn(otwAt ? 'Texted: on the way ✓' : 'On the way', async e => {
+      const b = e.currentTarget; b.disabled = true;
+      const r = await A.call('onTheWay', { visit_id: v.visit_id });
+      if (!r.ok) { b.disabled = r.error && r.error.code === 'already'; toast(r.error && (r.error.code === 'network' || /^network/.test(A.errText(r.error))) ? 'On the way needs a connection.' : errMsg(r.error)); return; }
+      otwSent[v.visit_id] = r.data.on_the_way_at; toast('Texted: on the way (' + r.data.to + ')'); again();
+    }, 'btn-sage', { id: 'job-otw', disabled: !!otwAt }) : null;
     screen(task ? (U.cleanTitle(v.title) || 'Task') : stopTitle(s),
       el('div', { class: 'row between' }, chip(st), el('span', { class: 'muted' }, 'Stop ' + (idx + 1) + ' of ' + today.stops.length)),
       !task && s.client_name ? el('p', { class: 'client-line' }, s.client_name) : null,
       task ? el('p', { class: 'addr' }, 'Task (no address)') : el('p', { class: 'addr' }, addr(p) || 'No address on file'),
       !task && stopMaps(s) ? ext('Open in Maps', stopMaps(s), 'btn btn-ghost') : null,
       p.access_notes ? el('div', { class: 'card' }, el('h2', {}, 'Access'), el('p', {}, p.access_notes)) : null,
+      otw,
       el('div', { class: 'card' }, el('h2', {}, 'Checklist'), checklist.length ? el('ul', {}, checklist.map(t => el('li', {}, t))) : el('p', { class: 'muted' }, 'Nothing listed.')),
       el('div', { class: 'grid2 actions' },
         btn('Start', () => act('visit_start', 'InProgress'), 'btn-sage', { disabled: st !== 'Planned' && st !== 'Skipped' && st !== 'Moved' }),

@@ -14,7 +14,9 @@
     createP4PRun: 1, approveP4PRun: 1, markP4PPaid: 1, voidP4PRun: 1, adjustTimesheet: 1, updateEmployee: 1, addEmployee: 1, saveEquipment: 1, logEquipment: 1, saveServiceInterval: 1,
     // hub merge (1.8.0)
     setInboxStatus: 1, inboxToFollowUp: 1, inboxToTask: 1, linkInboxClient: 1, addFollowUp: 1, updateFollowUp: 1, addOfficeTask: 1, updateOfficeTask: 1,
-    taskPhotosFolder: 1, undo: 1, addSiteVisit: 1, acceptSuggestion: 1, dismissSuggestion: 1, draftReply: 1 };
+    taskPhotosFolder: 1, undo: 1, addSiteVisit: 1, acceptSuggestion: 1, dismissSuggestion: 1, draftReply: 1,
+    // pass 9 (Quo texting): retried on a dead network with the same opId, so the server's op memo never sends a text twice
+    onTheWay: 1, replyText: 1, setTextingSwitch: 1 };
   const REFRESH_CODES = { unauthorized_token: 1, unauthorized_missing: 1 };
   const NET_RETRY_MS = [1000, 3000, 8000];
   const TOKEN_KEY = 'wwh.idToken';
@@ -188,7 +190,9 @@
     // hub merge: inbox, pipeline, tasks, suggestions, activity all feed Do-next and the client page
     setInboxStatus: HUB, inboxToFollowUp: HUB, inboxToTask: HUB, linkInboxClient: HUB, addFollowUp: HUB, updateFollowUp: HUB, addOfficeTask: HUB,
     updateOfficeTask: HUB, taskPhotosFolder: HUB, undo: HUB.concat(VISITS), addSiteVisit: HUB.concat(VISITS), acceptSuggestion: HUB.concat(VISITS, AGREEMENTS),
-    dismissSuggestion: HUB, draftReply: HUB
+    dismissSuggestion: HUB, draftReply: HUB,
+    // pass 9
+    onTheWay: ['getToday', 'bootstrap', 'getVisit', 'getSchedule'], replyText: HUB, setTextingSwitch: ['getSettings', 'getInvoice', 'listInbox', 'getToday', 'bootstrap']
   };   // a mutation not listed here (adminImport) clears everything
   let cdbp = null, forceUntil = 0;
   const pending = {};

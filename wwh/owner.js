@@ -1116,8 +1116,10 @@
   }
 
   /* Send sheet (invoice send pass, Justin 2026-11-30): Approve and Resend open it. Email (prefilled: this invoice's, else the
-   * client's invoice email, else billing email; "save to client"), phone + "Text to phone" (off until Quo: TEXTING_ENABLED), the
-   * invoice note, then Approve & send / Resend. Approve: the Hub emails it when it reaches Stripe (next send run); Resend: now. */
+   * client's invoice email, else billing email; "save to client"), phone + "Text the pay link too" (pass 9: Quo, enabled when Settings >
+   * Texting is ready), the invoice note, then Approve & send / Resend. Approve: the Hub emails (and texts) it when it reaches Stripe
+   * (next send run); Resend: now. With the text on, the email may be left blank (text only). */
+  const okPhone = p => { const d = String(p || '').replace(/\D/g, ''); return d.length === 10 || (d.length === 11 && d[0] === '1'); };
   const okEmail = e => /^[^@\s,;<>"']+@[^@\s,;<>"']+\.[^@\s,;<>"']{2,}$/.test(e);
   function sendSheet(d, mode, done) {
     const i = d.invoice, s = d.send || { defaults: {} }, resend = mode === 'resend', c = d.client || {};
@@ -1133,14 +1135,18 @@
     const msg = el('div', { 'aria-live': 'polite' });
     const go = btn(resend ? 'Resend' : 'Approve & send', async () => {
       const em = email.value.trim();
-      if (!text.checked && !okEmail(em)) { fill(msg, el('p', { class: 'error', role: 'alert' }, em ? 'That is not an email address.' : 'Enter the email address to send it to.')); return email.focus(); }
+      if ((!text.checked || em) && !okEmail(em)) { fill(msg, el('p', { class: 'error', role: 'alert' }, em ? 'That is not an email address.' : 'Enter the email address to send it to (or text it).')); return email.focus(); }
+      if (text.checked && !okPhone(phone.value)) { fill(msg, el('p', { class: 'error', role: 'alert' }, 'Enter a 10-digit phone number to text it to.')); return phone.focus(); }
       go.disabled = true;
       const res = await A.call(resend ? 'resendInvoice' : 'approveInvoice', { invoice_id: i.invoice_id, send_to_email: em, send_to_phone: phone.value.trim(), send_text: text.checked,
         note: note.value.trim(), save_to_client: save.checked });
       go.disabled = false;
       if (!res.ok) return fill(msg, errBox(res.error));
       close();
-      toast(resend ? 'Sent to ' + (res.data.to || em) : 'Approved · emails to ' + em + ' when it goes to Stripe');
+      const how = [em ? 'emails ' + em : '', text.checked ? 'texts ' + phone.value.trim() : ''].filter(Boolean).join(' and ');
+      toast(resend ? 'Sent' + (res.data.to ? ' to ' + res.data.to : '') + (res.data.texted_to ? (res.data.to ? ' and texted ' : ' by text to ') + res.data.texted_to : '') +
+        (res.data.text_error ? ' · text not sent: ' + res.data.text_error : '') + (res.data.email_error ? ' · email not sent: ' + res.data.email_error : '')
+        : 'Approved · ' + how + ' when it goes to Stripe');
       done();
     }, 'btn-primary', { id: 'send-go' });
     const box = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'send-title', id: 'send-sheet' },
@@ -1150,9 +1156,10 @@
       el('label', { class: 'check-mini', for: 'send-save' }, save, el('span', {}, 'Save as this client\'s invoice email')),
       field('Text to (phone)', phone),
       el('label', { class: 'check-mini', for: 'send-text' }, text, el('span', {}, 'Text the pay link too')),
-      s.text_enabled ? null : el('p', { class: 'muted small', id: 'send-text-note' }, 'Texting arrives with Quo.'),
+      s.text_enabled ? null : el('p', { class: 'muted small', id: 'send-text-note' }, (s.text_problem || 'Texting is off') + '. Owner: Settings → Texting (Quo).'),
       field('Note on the invoice', note), msg,
-      el('p', { class: 'muted small' }, resend ? 'The client gets the invoice email again now, with the PDF.' : 'It goes to Stripe on the next send run (every 10 minutes, when billing is on); the Hub emails it then, with the PDF.'),
+      el('p', { class: 'muted small' }, resend ? 'The client gets the invoice again now: the email with the PDF, and the pay-link text when it is on.'
+        : 'It goes to Stripe on the next send run (every 10 minutes, when billing is on); the Hub emails it then, with the PDF, and texts the pay link when it is on.'),
       el('div', { class: 'grid2' }, go, btn('Cancel', close, 'btn-ghost', { id: 'send-cancel' })));
     const back = el('div', { class: 'modal-back', onclick: e => { if (e.target === back) close(); } }, box);
     document.body.appendChild(back);
@@ -1211,7 +1218,9 @@
         i.note ? kv('Note', i.note) : null, i.hold_reason ? kv('Held because', i.hold_reason) : null, i.last_error ? kv('Last problem', i.last_error) : null,
         i.approved_by ? kv('Approved', fmtWhen(i.approved_at) + ' by ' + i.approved_by) : null,
         d.send && d.send.sent_at ? kv('Sent to', (d.send.to || '') + ' at ' + fmtWhen(d.send.sent_at) + (d.send.count ? ' · ' + (d.send.count + 1) + ' emails' : ''))
-          : (d.send && d.send.to && i.status === 'Approved' ? kv('Sends to', d.send.to + ' (when it goes to Stripe)') : null), i.collection === 'ChargeAutomatically' ? kv('Autopay', 'charged to the saved method') : null),
+          : (d.send && d.send.to && i.status === 'Approved' ? kv('Sends to', d.send.to + ' (when it goes to Stripe)') : null),
+        d.send && d.send.texted_at ? kv('Texted to', d.send.phone + ' at ' + fmtWhen(d.send.texted_at) + (d.send.text_count > 1 ? ' · ' + d.send.text_count + ' texts' : '')) : (d.send && d.send.text && i.status === 'Approved' ? kv('Texts', d.send.phone + ' (when it goes to Stripe)') : null),
+        i.collection === 'ChargeAutomatically' ? kv('Autopay', 'charged to the saved method') : null),
       el('div', { class: 'card totals', id: 'inv-totals' }, kv('Subtotal', money(i.subtotal_cents)), Number(i.discount_cents) ? kv('Credits', '-' + money(i.discount_cents)) : null,
         kv(i.stripe_invoice_id ? 'Tax (Stripe)' : 'Tax (estimate)', money(i.tax_cents)), kv('Total', money(i.total_cents)), kv('Paid', money(i.amount_paid_cents || 0)), kv('Balance due', money(i.amount_due_cents))),
       d.links.hosted_url || d.links.pdf_url ? el('div', { class: 'grid2' }, d.links.hosted_url ? ext('Open Stripe invoice', d.links.hosted_url, 'btn btn-ghost') : null,
@@ -1311,6 +1320,23 @@
     screen('Settings', el('p', { class: 'muted' }, 'Loading…'));
     return U.swr([['getSettings', {}]], ([r]) => drawSettings(r));
   }
+  // Pass 9: Texting (Quo): key present/absent (never the key), from number, today's count vs cap, the two switches (Owner).
+  function textingBlock(q) {
+    if (!q) return null;
+    const sw = (key, on, label) => btn(label + ': ' + (on ? 'ON' : 'off'), async () => {
+      if (!confirm('Turn ' + label + ' ' + (on ? 'off' : 'ON') + '?')) return;
+      const res = await A.call('setTextingSwitch', { key, value: !on });
+      if (!res.ok) return toast(errMsg(res.error));
+      toast(label + ' ' + (on ? 'off' : 'on')); settings();
+    }, on ? 'btn-amber' : 'btn-ghost', { id: 'sw-' + key, 'aria-pressed': String(!!on) });
+    return [el('h2', {}, 'Texting (Quo)'), el('div', { class: 'card', id: 'texting-panel' },
+      kv('QUO_API_KEY', el('strong', { id: 'quo-key' }, q.key_present ? 'present' : 'absent')), kv('From number', q.from || '(QUO_FROM_NUMBER blank)'),
+      kv('Ready', q.ready ? 'yes' : 'no (' + q.problem + ')'), kv('Texts today', q.sent_today + ' of ' + q.daily_cap), kv('API', q.api_base)),
+      el('div', { class: 'grid2' }, sw('TEXTING_ENABLED', q.enabled, 'Texting'), sw('ONTHEWAY_ENABLED', q.on_the_way, 'On the way')),
+      el('p', { class: 'muted small', id: 'texting-note' }, 'A text goes out only when someone taps: the invoice send sheet or Resend (pay link), an Inbox reply, or a crew "On the way". ' +
+        'Payment reminders are texted only for invoices that were sent with the text on.')];
+  }
+
   function drawSettings(r) {
     if (!r.ok) return screen('Settings', errBox(r.error));
     const props = r.data.script_properties || {}, b = r.data.billing || {}, test = b.stripe_mode === 'test';
@@ -1335,6 +1361,7 @@
       test ? el('div', { class: 'grid2' }, toggle('BILLING_ENABLED', b.billing_enabled, 'Billing'), toggle('AUTO_SEND', b.auto_send, 'Auto-send')) : null,
       el('p', { class: 'muted small', id: 'live-note' }, test ? 'These two switches work here in test mode only. In live mode they are changed in the WWH Data → Settings sheet (or the editor), never from the app.'
         : 'Live mode: billing switches are changed in the WWH Data → Settings sheet only.'),
+      textingBlock(r.data.texting),
       shopBlock(r.data.shop || {}), marketingBlock(),
       U.propIntel ? U.propIntel.settingsBlock(r.data.property_intel) : null,
       perfBox(),

@@ -272,7 +272,7 @@
     }
     const res = await A.fetchFor('getToday', date ? { date } : {});
     if (res.ok) {
-      const snap = { date: res.data.date, stops: scrub(res.data.stops || []), by_crew: res.data.by_crew || null, up_next: res.data.up_next || [], fetched_at: new Date().toISOString() };
+      const snap = { date: res.data.date, stops: scrub(res.data.stops || []), by_crew: res.data.by_crew || null, up_next: res.data.up_next || [], on_the_way: res.data.on_the_way === true, fetched_at: new Date().toISOString() };
       if (own) await Q.kvSet('today', snap);
       return { snap, fresh: true };
     }
@@ -418,7 +418,7 @@
     const d = r.data;
     await Q.kvSet('me', d.me);
     if (d.today && d.me.role === 'Crew') {
-      await Q.kvSet('today', { date: d.today.date, stops: scrub(d.today.stops || []), by_crew: null, up_next: d.today.up_next || [], fetched_at: new Date().toISOString() });
+      await Q.kvSet('today', { date: d.today.date, stops: scrub(d.today.stops || []), by_crew: null, up_next: d.today.up_next || [], on_the_way: d.today.on_the_way === true, fetched_at: new Date().toISOString() });
     }
     if (d.timesheet && d.me.role === 'Crew') { serverMins = d.timesheet.total_minutes; drawClock(); }
     if (!known) return;

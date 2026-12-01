@@ -1,7 +1,8 @@
 /* hub.js — the Wright Hub screens merged into the app (hub merge, 1.8.0):
  *   Inbox      New / Needs next step / Handled / Not needed; each item: Handled, Not needed, Make follow-up, Make task, Link client,
- *              Book site visit; suggestion cards inline (Accept / Dismiss; a reply draft has Copy). Nothing here sends a message:
- *              replies are written by a person in Quo or Gmail.
+ *              Book site visit; suggestion cards inline (Accept / Dismiss; a reply draft has Copy). Pass 9: an item with a phone number
+ *              gets a "Text a reply" box when texting is ready (replyText, Quo): the person types it or taps "Use draft", then Send text.
+ *              Nothing is sent without that tap; emails are still answered in Gmail.
  *   Pipeline   follow-ups by stage (columns on a laptop, stacked on a phone); card: due, owner, next step; Done / No answer /
  *              Book it (site visit sheet) / stage.
  *   Tasks      office tasks, Mine / All / Done; add with the duplicate guard; Waiting needs a recheck date.
@@ -105,8 +106,9 @@
     if (!r.ok) return screen('Inbox', workNav('inbox'), inboxTabs(st), errBox(r.error), btn('Try again', () => reloadInbox(st), 'btn-primary'));
     const d = r.data, items = d.items || [];
     screen('Inbox', workNav('inbox', d.counts && d.counts.New), inboxTabs(st, d.counts),
-      items.length ? el('ul', { class: 'plain inbox-list', id: 'inbox-list' }, items.map(it => inboxCard(it, st, d.ai))) : el('p', { class: 'muted', id: 'inbox-empty' }, st === 'New' ? 'Nothing new.' : 'Nothing here.'),
-      el('p', { class: 'muted small' }, 'Texts and calls come from Quo, emails from the business Gmail. Replies are sent from Quo or Gmail by a person; the Hub never messages anyone.'));
+      items.length ? el('ul', { class: 'plain inbox-list', id: 'inbox-list' }, items.map(it => inboxCard(it, st, d.ai, d.texting))) : el('p', { class: 'muted', id: 'inbox-empty' }, st === 'New' ? 'Nothing new.' : 'Nothing here.'),
+      el('p', { class: 'muted small' }, 'Texts and calls come from Quo, emails from the business Gmail. ' + (d.texting ? 'Answer a text here (Send text) or in Quo; emails in Gmail.' : 'Replies are sent from Quo or Gmail by a person.') +
+        ' The Hub never messages anyone by itself.'));
   }
   function sugCard(s, st) {
     const p = s.payload || {}, out = el('div', {});
@@ -127,7 +129,25 @@
       p.quote && s.kind !== 'ReplyDraft' ? el('p', { class: 'muted small' }, '“' + p.quote + '”') : null,
       el('div', { class: 'row' }, acc, dis), out);
   }
-  function inboxCard(it, st, ai) {
+  // Pass 9: the item's 10-digit number when it came from a phone (not an email address), else ''.
+  const phoneOf = s => { const d = String(s || '').replace(/\D/g, ''); return !/@/.test(String(s || '')) && d.length >= 10 ? d.slice(-10) : ''; };
+  function replyBox(it, st, out) {
+    const ph = phoneOf(it.from), draft = (it.suggestions || []).find(s => s.kind === 'ReplyDraft');
+    const ta = el('textarea', { id: 'reply-' + it.inbox_id, rows: '3', maxlength: '1600', placeholder: 'Type the text…', class: 'reply-text' });
+    let usedDraft = '';
+    const use = draft ? btn('Use draft', () => { ta.value = (draft.payload && draft.payload.text) || ''; usedDraft = draft.sug_id; ta.focus(); }, 'btn-ghost btn-sm', { 'data-use-draft': draft.sug_id }) : null;
+    const go = btn('Send text', async () => {
+      const body = ta.value.trim();
+      if (!body) { ta.focus(); return; }
+      go.disabled = true;
+      const r = await A.call('replyText', { inbox_item_id: it.inbox_id, body, sug_id: usedDraft && body === ((draft.payload && draft.payload.text) || '').trim() ? usedDraft : '' });
+      go.disabled = false;
+      if (!r.ok) return fill(out, errBox(r.error));
+      toast('Texted ' + r.data.sent.to); reloadInbox(st);
+    }, 'btn-primary btn-sm', { 'data-send': it.inbox_id });
+    return el('div', { class: 'reply', 'data-reply': it.inbox_id }, el('label', { for: 'reply-' + it.inbox_id }, 'Text a reply to ' + (it.from || ph)), ta, el('div', { class: 'row' }, go, use));
+  }
+  function inboxCard(it, st, ai, texting) {
     const open = st === 'New' || st === 'NeedsNextStep', panel = el('div', { class: 'panel', hidden: true }), out = el('div', {});
     const act = async (fn, args, msg) => { const r = await A.call(fn, Object.assign({ inbox_id: it.inbox_id }, args)); if (!r.ok) return fill(out, errBox(r.error)); toast(msg); reloadInbox(st); };
     const fuPanel = () => {
@@ -158,7 +178,7 @@
       el('p', { class: 'snippet' }, it.snippet || ''),
       it.note ? el('p', { class: 'muted small' }, it.note) : null,
       it.spam ? el('p', { class: 'muted small' }, 'Filed by the spam rule.') : null,
-      (it.suggestions || []).map(s => sugCard(s, st)), actions, panel, out);
+      (it.suggestions || []).map(s => sugCard(s, st)), texting && open && phoneOf(it.from) ? replyBox(it, st, out) : null, actions, panel, out);
   }
 
   /* ======================= Pipeline ======================= */
