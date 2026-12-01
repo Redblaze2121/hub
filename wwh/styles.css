@@ -447,3 +447,15 @@ main:has(.daycols) { max-width: 1400px; }
 .fcard-info { border-color: var(--amber); }
 .stop > .pill { flex: 0 1 auto; max-width: 40%; text-align: center; }
 .stop > .stop-main { flex: 1 1 55%; }
+
+/* pass 13: Agent access (Settings) */
+.row-inline { display: flex; gap: 8px; align-items: center; }
+.row-inline input { flex: 1 1 auto; min-width: 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85rem; }
+.row-inline .btn { width: auto; flex: 0 0 auto; margin: 0; }
+.ak-new { border-color: var(--green); border-width: 2px; }
+.ak-list { list-style: none; padding: 0; margin: 0; }
+.ak-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.ak-row > div { min-width: 0; flex: 1 1 200px; overflow-wrap: anywhere; }
+.ak-row .btn { width: auto; margin: 0; }
+.chip-off { background: var(--grey); color: #444; }
+.chip:not([class*="chip-"]) { background: var(--sage); color: var(--ink); }

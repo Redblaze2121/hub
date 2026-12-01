@@ -1542,6 +1542,58 @@
         'Payment reminders are texted only for invoices that were sent with the text on.')];
   }
 
+  /* ---------- pass 13: Agent access (Agents.gs). Owner only; a new key is shown once; revoke is immediate. ---------- */
+  const AK_ROLE_NOTE = { ReadOnly: 'reads only (schedule, clients, visits, estimates, invoices); never writes', Office: 'what Office can do, minus money, sending and pay',
+    Owner: 'what the Owner can do, minus money, sending, pay and keys' };
+  const copyText = async (txt, input, what) => { try { await navigator.clipboard.writeText(txt); toast(what + ' copied'); } catch (e) { if (input) input.select(); toast('Select it and copy'); } };
+  function agentBlock() {
+    const box = el('div', { class: 'card', id: 'agent-panel' }, el('p', { class: 'muted' }, 'Loading…'));
+    const apiUrl = CFG.API_URL || '(mock mode: no API URL)';
+    const draw = async (fresh) => {
+      const r = await A.call('listAgentKeys', {});
+      if (!r.ok) { fill(box, errBox(r.error)); return; }
+      const label = el('input', { id: 'ak-label', type: 'text', maxlength: '60', placeholder: 'e.g. Claude Desktop (Justin\'s laptop)' });
+      const roleSel = sel('ak-role', r.data.roles.map(x => [x, x]), 'ReadOnly');
+      const note = el('p', { class: 'muted small', id: 'ak-role-note' }, AK_ROLE_NOTE.ReadOnly);
+      roleSel.onchange = () => { note.textContent = AK_ROLE_NOTE[roleSel.value] || ''; };
+      const cap = el('input', { id: 'ak-cap', type: 'number', min: '1', max: '20000', value: String(r.data.default_cap || 2000), inputmode: 'numeric' });
+      const exp = el('input', { id: 'ak-exp', type: 'date' });
+      const urlIn = el('input', { id: 'ak-url', type: 'text', readonly: true, value: apiUrl });
+      const create = btn('Create key', async () => {
+        if (!label.value.trim()) { toast('Give the key a name first'); label.focus(); return; }
+        const res = await A.call('createAgentKey', { label: label.value.trim(), role: roleSel.value, daily_cap: Number(cap.value) || undefined, expires_at: exp.value || undefined });
+        if (!res.ok) { toast(errMsg(res.error)); return; }
+        draw(res.data);
+      }, 'btn-primary', { id: 'ak-create' });
+      const keyIn = fresh ? el('input', { id: 'ak-key', type: 'text', readonly: true, value: fresh.key }) : null;
+      fill(box,
+        el('p', { class: 'small' }, 'Agent keys let an AI agent (Claude Desktop through the Wright Way Hub MCP bridge) read the Hub and make drafts. ' +
+          'An agent never approves, sends, bills, pays, voids or texts anything: a person still taps those. Every agent call is in the AuditLog under its key.'),
+        el('label', { for: 'ak-url' }, 'API URL (WWH_API_URL)'), el('div', { class: 'row-inline' }, urlIn, btn('Copy', () => copyText(apiUrl, urlIn, 'API URL'), 'btn-ghost', { id: 'ak-url-copy' })),
+        fresh ? el('div', { class: 'card ak-new', id: 'ak-new', role: 'status' },
+          el('strong', {}, 'New key for ' + fresh.label + ' (' + fresh.role + ')'),
+          el('p', { class: 'small' }, 'Copy it now: it is shown this once and never again. Paste it as WWH_AGENT_KEY in the Claude Desktop config.'),
+          el('div', { class: 'row-inline' }, keyIn, btn('Copy key', () => copyText(fresh.key, keyIn, 'Key'), 'btn-primary', { id: 'ak-copy' }))) : null,
+        el('h3', {}, 'New key'), field('Name', label), field('Role', roleSel), note,
+        el('div', { class: 'grid2' }, el('div', {}, field('Calls per day', cap)), el('div', {}, field('Expires (optional)', exp))), create,
+        el('h3', {}, 'Keys'),
+        el('ul', { class: 'ak-list', id: 'ak-list' }, r.data.keys.length ? r.data.keys.map(k => el('li', { class: 'ak-row', 'data-key': k.key_id },
+          el('div', {}, el('strong', {}, k.label), ' ', el('span', { class: 'chip' + (k.status === 'Revoked' ? ' chip-off' : '') }, k.role + ' · ' + k.status),
+            el('div', { class: 'muted small' }, k.key_id + ' · ' + (k.last_used_at ? 'last used ' + fmtWhen(k.last_used_at) + ' · ' + k.calls_today + ' calls today' : 'never used') +
+              ' · cap ' + k.daily_cap + '/day' + (k.expires_at ? ' · expires ' + k.expires_at : ''))),
+          k.status === 'Active' ? btn('Revoke', async () => {
+            if (!confirm('Revoke ' + k.label + ' (' + k.key_id + ')? Anything using it stops working right away.')) return;
+            const res = await A.call('revokeAgentKey', { key_id: k.key_id });
+            if (!res.ok) { toast(errMsg(res.error)); return; }
+            toast('Revoked ' + k.label); draw();
+          }, 'btn-ghost', { 'aria-label': 'Revoke ' + k.label }) : null)) : el('li', { class: 'muted small' }, 'No keys yet.')),
+        el('p', { class: 'muted small' }, 'Limits: ' + r.data.per_minute + ' calls a minute per key, and the daily cap. Never allowed to an agent: ' + (r.data.deny || []).slice(0, 8).join(', ') + '…'));
+      if (keyIn) keyIn.focus();
+    };
+    draw();
+    return [el('h2', {}, 'Agent access'), box];
+  }
+
   function drawSettings(r) {
     if (!r.ok) return screen('Settings', errBox(r.error));
     const props = r.data.script_properties || {}, b = r.data.billing || {}, test = b.stripe_mode === 'test';
@@ -1567,6 +1619,7 @@
       el('p', { class: 'muted small', id: 'live-note' }, test ? 'These two switches work here in test mode only. In live mode they are changed in the WWH Data → Settings sheet (or the editor), never from the app.'
         : 'Live mode: billing switches are changed in the WWH Data → Settings sheet only.'),
       textingBlock(r.data.texting),
+      isOwner() ? agentBlock() : null,   // pass 13
       shopBlock(r.data.shop || {}), marketingBlock(),
       U.propIntel ? U.propIntel.settingsBlock(r.data.property_intel) : null,
       U.chemExportBlock ? U.chemExportBlock() : null,   // pass 10
