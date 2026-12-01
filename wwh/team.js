@@ -72,6 +72,7 @@
       role: sel('pf-role', (owner ? ['Crew', 'Office', 'Owner'] : ['Crew', 'Office']), e.role || 'Crew'),
       crew: sel('pf-crew', [['', '—']].concat(U.CREWS), e.crew || ''), phone: inp('pf-phone', e.phone, { inputmode: 'tel' }),
       cap: inp('pf-cap', e.weekly_hours_cap, { inputmode: 'numeric', placeholder: 'Settings default' }),
+      skills: inp('pf-skills', e.skills, { placeholder: 'e.g. mow, beds, treat (blank = crew)', maxlength: '120' }),   // pass 13: dispatch suggestions
       active: el('input', { id: 'pf-active', type: 'checkbox', checked: e.active !== false || false }),
       auto: el('input', { id: 'pf-auto', type: 'checkbox', checked: e.auto_arrive === true })   // pass 11: geolocation opt-in
     };
@@ -82,7 +83,8 @@
     } : null;
     const want = () => {
       const o = { name: f.name.value.trim(), email: f.email.value.trim().toLowerCase(), role: f.role.value, crew: f.crew.value, phone: f.phone.value.trim(),
-        weekly_hours_cap: f.cap.value.trim() === '' ? null : Number(f.cap.value), active: f.active.checked, auto_arrive: f.auto.checked };
+        weekly_hours_cap: f.cap.value.trim() === '' ? null : Number(f.cap.value), active: f.active.checked, auto_arrive: f.auto.checked,
+        skills: f.skills.value.trim().toLowerCase() };
       if (p) {
         const rate = p.rate.value.trim(), fl = cents(p.floor.value), ov = cents(p.over.value);
         Object.assign(o, { pay_type: p.type.value, p4p_rate_bp: rate === '' ? null : Math.round(Number(rate) * 100), hourly_floor_cents: fl === '' ? null : fl,
@@ -117,6 +119,7 @@
       el('div', { class: 'grid2 tight' }, field('Name', f.name), field('Google email', f.email)),
       el('div', { class: 'grid2 tight' }, field('Role', f.role), field('Crew', f.crew)),
       el('div', { class: 'grid2 tight' }, field('Phone', f.phone), field('Weekly hours cap', f.cap)),
+      field('Skills (mow, beds, landscape, treat, irrigation, robot, lights, fence)', f.skills),
       el('label', { class: 'check' }, f.active, ' Active (can sign in)'),
       el('label', { class: 'check' }, f.auto, ' Auto-arrive (while clocked in, the phone suggests Start / Done at a stop; never taps for them)'),
       p ? [el('h2', {}, 'Pay'), el('div', { class: 'grid2 tight' }, field('Pay type', p.type), field('P4P rate (%)', p.rate)),

@@ -459,3 +459,13 @@ main:has(.daycols) { max-width: 1400px; }
 .ak-row .btn { width: auto; margin: 0; }
 .chip-off { background: var(--grey); color: #444; }
 .chip:not([class*="chip-"]) { background: var(--sage); color: var(--ink); }
+
+/* pass 13: dispatch suggestions on the Day columns */
+.sugg-bar { margin: 6px 0 10px; }
+.sugg-bar > .btn { width: auto; }
+.sugg-ai { margin: 0 0 6px; }
+.dcard-suggest { border: 2px solid var(--green); background: #f3f8f1; }
+.sugg-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: .9rem; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.sugg-line > span { flex: 1 1 140px; min-width: 0; }
+.sugg-line .btn { width: auto; margin: 0; }
+.sugg-none { color: var(--muted); font-weight: 400; }

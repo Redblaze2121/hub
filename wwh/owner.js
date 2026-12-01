@@ -88,9 +88,50 @@
    * says which column a stop is in (getSchedule stop.col: an assigned person, else the one active member of its crew, else ''). Desktop drags
    * a card to another column (HTML5 drag and drop); every width has the one-tap "Assign ▾" menu; at <= 700 px the columns stack.
    */
+  /* ---------- pass 13: dispatch suggestions (Dispatch.gs). Proposals only; Apply all / Apply per stop -> applyAssignments. ---------- */
+  let SUGG = null;   // {date, data} for the day on screen; cleared on Apply / Clear / another day
+  async function suggestFor(date, reload) {
+    const res = await A.call('suggestAssignments', { date });
+    if (!res.ok) { toast(errMsg(res.error)); return; }
+    SUGG = { date, data: res.data };
+    if (!res.data.proposals.length) toast(res.data.unplaced.length ? 'No suggestion: ' + res.data.unplaced.length + ' stop(s) nobody can take' : 'Nothing unassigned');
+    reload();
+  }
+  async function applySugg(date, list, reload) {
+    const res = await A.call('applyAssignments', { date, assignments: list.map(p => ({ visit_id: p.visit_id, employee_id: p.employee_id })) });
+    if (!res.ok) { toast(errMsg(res.error)); return; }
+    toast('Assigned ' + res.data.count + ' stop' + (res.data.count === 1 ? '' : 's'));
+    if (SUGG && SUGG.date === date) {
+      const done = {}; res.data.applied.forEach(x => { done[x.visit_id] = true; });
+      SUGG.data.proposals = SUGG.data.proposals.filter(p => !done[p.visit_id]);
+      if (!SUGG.data.proposals.length) SUGG = null;
+    }
+    A.forceFresh(); reload();
+  }
+  function suggestBar(date, reload) {
+    const sg = SUGG && SUGG.date === date ? SUGG.data : null;
+    const ask = btn(sg ? 'Suggest again' : 'Suggest assignments', () => suggestFor(date, reload), sg ? 'btn-ghost' : 'btn-primary', { id: 'sugg-btn' });
+    if (!sg) return el('div', { class: 'sugg-bar', id: 'sugg-bar' }, ask);
+    return el('div', { class: 'sugg-bar card', id: 'sugg-bar', role: 'status' },
+      sg.summary_ai ? el('p', { class: 'sugg-ai', id: 'sugg-ai' }, el('span', { class: 'chip' }, 'AI'), ' ', sg.summary_ai) : null,
+      el('p', { class: 'small', id: 'sugg-count' }, sg.proposals.length + ' suggestion' + (sg.proposals.length === 1 ? '' : 's') +
+        (sg.unplaced.length ? ' · ' + sg.unplaced.length + ' stop' + (sg.unplaced.length === 1 ? '' : 's') + ' nobody can take' : '') + '. Nothing changes until you apply.'),
+      el('div', { class: 'grid2' }, sg.proposals.length ? btn('Apply all (' + sg.proposals.length + ')', () => applySugg(date, sg.proposals, reload), 'btn-primary', { id: 'sugg-apply-all' }) : ask,
+        btn('Clear', () => { SUGG = null; reload(); }, 'btn-ghost', { id: 'sugg-clear' })));
+  }
+  function suggLine(s, date, reload) {
+    const sg = SUGG && SUGG.date === date ? SUGG.data : null;
+    if (!sg) return null;
+    const p = sg.proposals.find(x => x.visit_id === s.visit.visit_id), u = sg.unplaced.find(x => x.visit_id === s.visit.visit_id);
+    if (p) return el('div', { class: 'sugg-line', 'data-emp': p.employee_id }, el('span', {}, '→ ' + p.reason),
+      btn('Apply', () => applySugg(date, [p], reload), 'btn-primary btn-sm', { 'aria-label': 'Apply: ' + p.name + ' takes ' + stopTitle(s) }));
+    if (u) return el('div', { class: 'sugg-line sugg-none' }, 'No suggestion: ' + u.why);
+    return null;
+  }
+
   const UNASSIGNED_WARN = 2, UNASSIGNED_BAD = 4;
   const openForCount = s => ['Planned', 'Moved'].indexOf(s.visit.status) >= 0;
-  function dayColumns(stops, team, crew, reload) {
+  function dayColumns(stops, team, crew, reload, date) {
     const narrow = window.matchMedia('(max-width: 700px)').matches;
     const cols = [{ id: '', name: 'Unassigned' }].concat(team.filter(e => e.role === 'Crew' && (!crew || e.crew === crew)).map(e => ({ id: e.employee_id, name: e.name, sub: e.crew })));
     const known = {}; cols.forEach(c => { known[c.id] = true; });
@@ -110,12 +151,13 @@
         el('h2', { class: 'daycol-h' + tone, id: c.id ? 'col-' + c.id : 'col-unassigned' }, el('span', {}, c.name), el('span', { class: 'small' }, c.id ? String(mine.length) : open + ' open')),
         el('ul', {}, mine.map(s => {
           const v = s.visit, host = el('div', { class: 'menu-host' }), can = ASSIGNABLE.indexOf(v.status) >= 0;
-          const li = el('li', { class: 'dcard' + (isTask(v) ? ' stop-task' : ''), 'data-id': v.visit_id, draggable: !narrow && can ? 'true' : false,
+          const sl = c.id === '' ? suggLine(s, date, reload) : null;   // pass 13
+          const li = el('li', { class: 'dcard' + (isTask(v) ? ' stop-task' : '') + (sl && !sl.classList.contains('sugg-none') ? ' dcard-suggest' : ''), 'data-id': v.visit_id, draggable: !narrow && can ? 'true' : false,
             ondragstart: e => { dragId = v.visit_id; li.classList.add('dragging'); try { e.dataTransfer.setData('text/plain', v.visit_id); e.dataTransfer.effectAllowed = 'move'; } catch (x) { /* old browsers */ } },
             ondragend: () => { li.classList.remove('dragging'); } },
             el('a', { class: 'dcard-t', href: '#/visit/' + encodeURIComponent(v.visit_id) }, stopTitle(s)),
             el('span', { class: 'stop-sub' }, isTask(v) ? 'Task' + (v.est_minutes ? ' · ' + v.est_minutes + ' min' : '') : stopSub(s) || 'No address'),
-            el('span', {}, pill(v)), s.who ? el('span', { class: 'who' }, s.who) : null,
+            el('span', {}, pill(v)), s.who ? el('span', { class: 'who' }, s.who) : null, sl,
             el('div', { class: 'dcard-acts' }, stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-sm') : null,
               can ? btn(s.col ? 'Reassign ▾' : 'Assign ▾', () => assignMenu(s, team, host, reload), 'btn-ghost btn-sm', { 'aria-haspopup': 'true', 'aria-label': (s.col ? 'Reassign: ' : 'Assign: ') + stopTitle(s) }) : null),
             host);
@@ -280,7 +322,7 @@
       const groups = {}, team = r.data.team || [], assign = { team, reload };
       stops.forEach(s => { const k = s.visit.crew || 'Unassigned'; (groups[k] = groups[k] || []).push(s); });
       body = [el('p', { class: 'muted' }, stops.length + ' stops · ' + count('Done') + ' done · ' + count('Skipped') + ' skipped'),
-        dayView === 'columns' ? dayColumns(stops, team, crew, reload)
+        dayView === 'columns' ? [suggestBar(date, reload), dayColumns(stops, team, crew, reload, date)]
           : Object.keys(groups).sort().map(k => el('section', {}, el('h2', {}, k + ' (' + groups[k].length + ')'),
             el('ul', { class: 'stops' }, groups[k].map((s, i) => visitRow(s, s.visit.route_order || i + 1, { assign }))))),
         stops.length || dayView === 'columns' ? null : el('p', { class: 'muted' }, 'Nothing on this day.')];

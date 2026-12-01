@@ -122,6 +122,19 @@
    }
   },
   {
+   "name": "applyAssignments",
+   "description": "Apply chosen assignments in one call (AuditLog). {date, assignments: [{visit_id, employee_id}]} [writes]",
+   "roles": [
+    "Office",
+    "Owner"
+   ],
+   "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "assignVisit",
    "description": "Assign a stop to a person, a crew or nobody. {visit_id, employee_id | crew | \"\"} [writes]",
    "roles": [
@@ -1109,6 +1122,20 @@
     "Owner"
    ],
    "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "suggestAssignments",
+   "description": "Propose a person for each Unassigned stop on a date by skill, free time and detour (nothing saved). {date} [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
    "inputSchema": {
     "type": "object",
     "additionalProperties": true
