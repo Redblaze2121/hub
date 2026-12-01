@@ -357,6 +357,9 @@
 
   const EVENT_LABEL = { visit_start: 'Started', visit_done: 'Done', visit_skip: 'Skipped', note: 'Note', admin_correction: 'Office change', moved: 'Moved', im_here: 'Arrived' };
 
+  const metres = m => (m === '' || m === undefined || m === null ? '' : Number(m) < 1000 ? m + ' m' : (Number(m) / 1609.344).toFixed(1) + ' mi');
+  const checkIn = v => [v.start_distance_m !== '' && v.start_distance_m !== undefined ? 'Start ' + metres(v.start_distance_m) : '',
+    v.done_distance_m !== '' && v.done_distance_m !== undefined ? 'Done ' + metres(v.done_distance_m) : ''].filter(Boolean).join(' · ') + (v.start_distance_m !== '' && v.start_distance_m !== undefined || v.done_distance_m !== '' && v.done_distance_m !== undefined ? ' from the property' : '');
   async function visitDetail(args) {
     const id = args[0] || '';
     screen('Visit', el('p', { class: 'muted' }, 'Loading…'));
@@ -407,6 +410,9 @@
         v.est_minutes ? kv('Planned', v.est_minutes + ' min') : null,
         v.skip_reason ? kv('Skip reason', v.skip_reason) : null,
         v.started_at ? kv('Started', fmtWhen(v.started_at)) : null, v.done_at ? kv('Done', fmtWhen(v.done_at)) : null,
+        // pass 11: how far from the property the crew's phone was when they tapped Start / Done (blank = no position or no lat/lng)
+        checkIn(v) ? kv('Check-in', checkIn(v)) : null,
+        v.review_reason ? kv('Review', v.review_reason) : null,
         isOwner() && !task && v.price_cents !== '' && v.price_cents !== undefined ? kv('Price', money(v.price_cents)) : null,
         // UI nit 2026-11-30: the rule row repeated the visit's own title ("Bed care" twice); it names the rule only when it differs.
         d.rule ? kv('Rule', (ruleT && ruleT !== title ? ruleT + ' · ' : '') + d.rule.frequency + ' · ' + d.rule.rule_id) : null,

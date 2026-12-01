@@ -3,7 +3,9 @@
  * role can open from the avatar menu. Task visits (blades, parts runs) show like a stop with no address or Maps link.
  * Routing pass (2026-11-30): a small third tab, All jobs: Available (unassigned and other crews' stops today, Start =
  * claimVisit then the normal Start) and Other routes (read-only, per crew). Every list: title bold, client + address under.
- * P4P pass (1.7.0): a small fourth tab, Me: this week's scorecard (own numbers only) and the equipment hours/miles quick log. */
+ * P4P pass (1.7.0): a small fourth tab, Me: this week's scorecard (own numbers only) and the equipment hours/miles quick log.
+ * Pass 11 (geo.js): distance to each stop when the phone's position is known (clocked in only); U.crewStops / U.crewAct let the
+ * auto-arrive proposal start or finish a stop through the same tap as the buttons; Me says what the app does with location. */
 (function () {
   'use strict';
   const U = window.WWHApp, { Q, A, CFG, STATUS, SKIP_REASONS, el, btn, link, ext, chip, toast, screen, fmtTime, addr, place, stopMaps, stopTitle, stopSub, errMsg } = U;
@@ -24,6 +26,29 @@
   const findStop = id => (today && today.stops.find(s => s.visit && s.visit.visit_id === id)) || null;
   const openStop = s => ['Planned', 'InProgress', 'Moved'].indexOf(shownStatus(s.visit)) >= 0;
   const isTask = s => s.visit && s.visit.kind === 'Task';
+  // Pass 11: "350 m" / "1.2 mi" from the phone to the stop, or '' when either position is unknown.
+  const distText = s => (U.geoDistTo && !isTask(s) && s.property ? U.fmtDist(U.geoDistTo(s.property)) : '');
+  const distSpan = s => el('span', { class: 'dist muted small', 'data-vid': s.visit.visit_id }, distText(s));
+  window.addEventListener('wwh:pos', () => {
+    if (!today) return;
+    document.querySelectorAll('.dist[data-vid]').forEach(sp => { const st = findStop(sp.dataset.vid); if (st) sp.textContent = distText(st); });
+  });
+  // Auto-arrive (geo.js) reads the route with the statuses this phone shows, and acts through the same tap as the buttons.
+  U.crewStops = () => {
+    if (!today) { Q.kvGet('today').then(t => { if (t && U.me() && t.date === U.me().today && !today) today = t; }); return null; }
+    return today.stops.map(st => ({ stop: st, status: shownStatus(st.visit), task: isTask(st) }));
+  };
+  U.crewAct = async (id, type) => {
+    const st = findStop(id);
+    if (!st) return;
+    const v = st.visit, refs = { visit_id: v.visit_id, property_id: v.property_id || (st.property && st.property.property_id) || '' };
+    await U.tap(type, refs);
+    const status = type === 'visit_start' ? 'InProgress' : 'Done';
+    await setLocal(v.visit_id, status);
+    if (type === 'visit_done' && st.treatment) chemAsk[v.visit_id] = true;
+    toast('Saved: ' + STATUS[status][0] + ' · ' + stopTitle(st));
+    if (/^#\/(route|today|job)/.test(location.hash) || !location.hash) U.render();
+  };
 
   /* ---------- Maps links (app.js routeLegs / staticMapUrl): the stops still to do, in route order ---------- */
   const routeLegs = stops => U.routeLegs(stops.filter(openStop));
@@ -65,10 +90,11 @@
           isTask(s)
             ? el('span', { class: 'stop-main' }, el('strong', {}, s.visit.title || 'Task'), el('span', { class: 'muted' }, 'Task' + (s.visit.est_minutes ? ' · ' + s.visit.est_minutes + ' min' : '')),
               s.visit.notes ? el('span', { class: 'muted' }, s.visit.notes) : null)
-            : el('span', { class: 'stop-main' }, el('strong', {}, stopTitle(s)), el('span', { class: 'stop-sub' }, stopSub(s) || 'No address')),
+            : el('span', { class: 'stop-main' }, el('strong', {}, stopTitle(s)), el('span', { class: 'stop-sub' }, stopSub(s) || 'No address'), distSpan(s)),
           chip(shownStatus(s.visit))),
         stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null)));
     screen('Route', head, routeLinks, body, btn('Refresh', refresh, 'btn-ghost'));
+    if (U.geoSample) U.geoSample();   // pass 11: one position read for the distances (clocked in, permission already given)
   }
 
   /* ---------- Job ---------- */
@@ -119,7 +145,7 @@
     screen(task ? (U.cleanTitle(v.title) || 'Task') : stopTitle(s),
       el('div', { class: 'row between' }, chip(st), el('span', { class: 'muted' }, 'Stop ' + (idx + 1) + ' of ' + today.stops.length)),
       !task && s.client_name ? el('p', { class: 'client-line' }, s.client_name) : null,
-      task ? el('p', { class: 'addr' }, 'Task (no address)') : el('p', { class: 'addr' }, addr(p) || 'No address on file'),
+      task ? el('p', { class: 'addr' }, 'Task (no address)') : el('p', { class: 'addr' }, addr(p) || 'No address on file', ' ', distSpan(s)),
       !task && stopMaps(s) ? ext('Open in Maps', stopMaps(s), 'btn btn-ghost') : null,
       p.access_notes ? el('div', { class: 'card' }, el('h2', {}, 'Access'), el('p', {}, p.access_notes)) : null,
       otw,
@@ -292,7 +318,12 @@
       if (!r.ok) return msg.replaceChildren(el('p', { class: 'error', role: 'alert' }, errMsg(r.error)));
       val.value = ''; msg.replaceChildren(); toast('Saved: ' + r.data.equipment.name + ' ' + v + (kind === 'Hours' ? ' h' : ' mi'));
     }, 'btn-primary', { id: 'eq-save' });
-    screen('Me', card, el('h2', {}, 'Equipment'), units.length ? el('div', { class: 'card', id: 'eq-quick' },
+    const g = U.geoCfg ? U.geoCfg() : { auto_arrive: false, fence_m: 120 };
+    const where = el('div', { class: 'card', id: 'me-location' }, el('h2', {}, 'Location'),
+      el('p', { class: 'small' }, 'The app reads your phone\'s location only while you are clocked in. It is saved only with the taps you make (Start, Done, Skip, Photo, Note), so the office can see you were at the stop and photos land with the right property. It is never tracked or saved in between, and never after you clock out.'),
+      el('p', { class: 'small', id: 'me-auto' }, g.auto_arrive ? 'Auto-arrive is ON (the office set it): when you have been within ' + g.fence_m + ' m of your next stop for a minute, the app asks "Start …?", and when you leave a started stop it asks "Done …?". It only asks; nothing is saved until you tap.'
+        : 'Auto-arrive is off. The office can turn it on for you in Team; it would only suggest Start and Done, never tap them for you.'));
+    screen('Me', card, where, el('h2', {}, 'Equipment'), units.length ? el('div', { class: 'card', id: 'eq-quick' },
       el('label', { for: 'eq-unit' }, 'Unit'), unit, seg, el('label', { for: 'eq-value' }, 'Reading'), val, msg, save,
       el('p', { class: 'muted small' }, 'Service jobs ("Service: …") show up on your Route when a unit is due.'))
       : el('p', { class: 'muted' }, q.ok ? 'No equipment set up yet.' : 'Could not load equipment: ' + errMsg(q.error)));

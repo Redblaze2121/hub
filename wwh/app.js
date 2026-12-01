@@ -219,8 +219,10 @@
     clock.log.push(Object.assign({ at: Date.now() }, logItem));
     await Q.kvSet('clock', clock);
     if (type === 'clock_in') loadToday(undefined, { force: true });   // spec 6: route snapshot on clock-in
-    serverMins = null; drawClock(); refreshServerHours();
+    serverMins = null; drawClock(); refreshServerHours(); clockEvent();
   }
+  // Pass 11 (geo.js): position is only sampled while clocked in, so geo.js starts / stops on this event.
+  function clockEvent() { window.dispatchEvent(new CustomEvent('wwh:clock', { detail: { on: !!clockOn(clock) } })); }
   function toggleClock() {
     const on = clockOn(clock);
     if (!confirm(on ? 'Clock out now?' : 'Clock in now?')) return;
@@ -255,8 +257,9 @@
   }
 
   /* ---------- events (crew taps and owner clock) ---------- */
+  // Pass 11 privacy rule: a crew phone's position is read only while clocked in (the Me tab says so). Owner / Office have no clock.
   function position(ask) {
-    if (!navigator.geolocation) return Promise.resolve(null);
+    if (!navigator.geolocation || (isCrew() && !clockOn(clock))) return Promise.resolve(null);
     const get = () => new Promise(ok => navigator.geolocation.getCurrentPosition(
       p => ok({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy_m: Math.round(p.coords.accuracy) }), () => ok(null),
       { enableHighAccuracy: true, timeout: ask ? 8000 : 3000, maximumAge: 120000 }));
@@ -382,6 +385,7 @@
     for (const f of enterHooks) await f(me);
     await loadClock();
     Q.setUser(me.email);
+    clockEvent();
     drawAvatar(); drawClock();
     if (!booting) refreshServerHours();   // on open the bootstrap reply carries the hours
     const home = homeRoute();
@@ -468,7 +472,7 @@
     A.signOut(); for (const k of ['me', 'today', 'clock', 'local', 'job']) await Q.kvDel(k); Q.setUser('');
     hideNotice();
     if (A.isMock && window.WWHMock.reset) window.WWHMock.reset();
-    me = null; clock = null; serverMins = null; lastFresh = 0;
+    me = null; clock = null; serverMins = null; lastFresh = 0; clockEvent();
     location.hash = ''; signInScreen();
   }
 
@@ -490,7 +494,7 @@
   }
 
   Object.assign(U, { Q, A, CFG, STATUS, SKIP_REASONS, CREWS, HOME_ROUTE, homeRoute, cleanTitle, stopTitle, stopSub, routeLegs, staticMapUrl, el, btn, link, ext, chip, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
-    mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, clockDo, loadToday, openSheet, closeSheet, render, swr, prefetch, showNotice, hideNotice,
+    mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, clockDo, loadToday, position, clockedIn: () => !!clockOn(clock), openSheet, closeSheet, render, swr, prefetch, showNotice, hideNotice,
     navSeq: () => navSeq,
     me: () => me, sync: () => sync, onEnter: f => enterHooks.push(f) });
   document.addEventListener('DOMContentLoaded', boot);
