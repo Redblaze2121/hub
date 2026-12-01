@@ -124,6 +124,144 @@
       isOwner() ? link('Pricing (price changes)', '#/pricing', 'btn btn-ghost') : null))];
   }
 
-  Object.assign(U, { clientNoticeBlock, noticeSettingsBlock });
-  Object.assign(U.officeScreens, { reminders });
+  /* ======================= Pricing: price-increase waves + bulk catalog change (PriceWaves.gs, Owner) ======================= */
+
+  const KINDS = ['Recurring', 'Commercial', 'OneOff', 'Robot'];
+  const REASONS = ['Price', 'Moving', 'Service quality', 'Doing it themselves', 'Switched company', 'Budget / season', 'Other'];
+  const ENT = { AgreementLines: 'Agreement line', RecurringRules: 'Imported rule', PropertyOverrides: 'Property price', Catalog: 'Catalog default', Visits: 'Planned visit' };
+  const cents = s => { const t = String(s || '').replace(/[$,\s]/g, ''); if (t === '') return ''; const x = Number(t); return isFinite(x) ? Math.round(x * 100) : NaN; };
+  const today = () => U.me().today;
+  const field = (lab, input) => el('div', {}, el('label', { for: input.id }, lab), input);
+  const inp = (id, value, extra) => el('input', Object.assign({ id, type: 'text', value: value === undefined || value === null ? '' : String(value) }, extra || {}));
+
+  function changeTable(rows, id) {
+    return el('div', { class: 'tablewrap' }, el('table', { class: 'tbl', id },
+      el('thead', {}, el('tr', {}, ['Client', 'What', 'Old', 'New'].map((h, i) => el('th', { scope: 'col', class: i > 1 ? 'num' : false }, h)))),
+      el('tbody', {}, rows.map(t => el('tr', {}, el('td', {}, t.client_name || '—'), el('td', {}, t.name || t.item_id || '', el('div', { class: 'muted small' }, ENT[t.entity] || t.entity)),
+        el('td', { class: 'num' }, money(t.old_cents)), el('td', { class: 'num' }, el('span', { class: 'wave-up' }, money(t.new_cents))))))));
+  }
+  const money = c => U.money(c);
+  const churn = w => (w.notice_date ? 'Cancelled after notice: ' + (w.cancellations_30d === '' || w.cancellations_30d === undefined ? 0 : w.cancellations_30d) + ' in 30 days · ' +
+    (w.cancellations_90d === '' || w.cancellations_90d === undefined ? 0 : w.cancellations_90d) + ' in 90 days' + (w.churn_pct_90d !== null && w.churn_pct_90d !== undefined ? ' (' + w.churn_pct_90d + '% of ' + w.clients + ' clients)' : '') : '');
+
+  async function pricing(args) {
+    if (!isOwner()) return screen('Pricing', el('p', { class: 'muted' }, 'Pricing is Owner only.'));
+    if (args[0] === 'catalog') return catalogChange();
+    if (args[0]) return wavePage(args[0]);
+    screen('Pricing', el('p', { class: 'muted' }, 'Loading…'));
+    const r = await A.call('listPriceWaves', {});
+    if (!r.ok) return screen('Pricing', errBox(r.error));
+    const out = el('div', { id: 'pw-out', 'aria-live': 'polite' });
+    const f = { name: inp('pw-name', today().slice(0, 4) === '2026' ? '2027 price increase' : 'Price increase', { maxlength: '120' }), how: el('select', { id: 'pw-how' }, [['pct', '% increase'], ['flat', '$ per visit']].map(([v, t]) => el('option', { value: v }, t))),
+      amt: inp('pw-amt', '5', { inputmode: 'decimal' }), round: el('input', { id: 'pw-round', type: 'checkbox', checked: true }),
+      kinds: KINDS.map(k => el('input', { id: 'pw-k-' + k, type: 'checkbox', checked: k === 'Recurring' || k === 'Commercial' })),
+      ctype: el('select', { id: 'pw-ctype' }, [['', 'All clients'], ['Residential', 'Residential'], ['Commercial', 'Commercial']].map(([v, t]) => el('option', { value: v }, t))),
+      min: inp('pw-min', '', { inputmode: 'decimal', placeholder: 'no minimum' }), excl: inp('pw-excl', '', { placeholder: 'C-0012, C-0040' }),
+      eff: el('input', { id: 'pw-eff', type: 'date', value: today().slice(0, 4) + '-' + (today() < today().slice(0, 4) + '-12-01' ? '12-01' : '12-31') }), notice: el('input', { id: 'pw-notice', type: 'date', value: today() }) };
+    const want = () => {
+      const amt = String(f.amt.value).trim(), o = { name: f.name.value.trim(), effective_date: f.eff.value, notice_date: f.notice.value, round_cents: f.round.checked ? 100 : '',
+        scope: { kinds: KINDS.filter((k, i) => f.kinds[i].checked), client_type: f.ctype.value || undefined, min_price: f.min.value.trim() ? cents(f.min.value) : undefined,
+          exclude_client_ids: f.excl.value.split(',').map(x => x.trim().toUpperCase()).filter(Boolean) } };
+      if (f.how.value === 'pct') o.pct_bp = Math.round(Number(amt) * 100); else o.flat_cents = cents(amt);
+      return o;
+    };
+    const preview = btn('Preview', async () => {
+      const res = await A.call('previewPriceWave', want());
+      if (!res.ok) return fill(out, errBox(res.error));
+      const d = res.data, c = d.counts;
+      fill(out, el('p', { class: 'note', id: 'pw-summary' }, c.clients + ' client(s): ' + c.lines + ' agreement line(s), ' + c.overrides + ' property price(s), ' + c.rules + ' imported rule(s), ' + c.visits + ' planned visit(s). ' +
+        (d.change_per_visit_cents >= 0 ? '+' : '') + money(d.change_per_visit_cents) + ' per round of visits.'), d.targets.length ? changeTable(d.targets, 'pw-preview') : el('p', { class: 'muted' }, 'Nothing would change.'),
+        d.targets.length ? btn('Create wave (Draft)', async () => {
+          const cr = await A.call('createPriceWave', want());
+          if (!cr.ok) return fill(out, errBox(cr.error));
+          toast('Wave ' + cr.data.wave.wave_id + ' saved as Draft'); location.hash = '#/pricing/' + encodeURIComponent(cr.data.wave.wave_id);
+        }, 'btn-primary', { id: 'pw-create' }) : null);
+    }, 'btn-sage', { id: 'pw-preview-btn' });
+    screen('Pricing',
+      el('p', { class: 'muted small' }, 'A price wave raises agreement prices from one date. Preview, create, build the notice letters (they wait in Reminders until you tap Send batch), then it applies on its effective date. Revert works until a visit is done at the new price.'),
+      r.data.waves.length ? el('ul', { class: 'plain stops', id: 'pw-list' }, r.data.waves.map(w => el('li', {}, el('a', { class: 'stop', href: '#/pricing/' + encodeURIComponent(w.wave_id) },
+        el('span', { class: 'stop-main' }, el('strong', {}, w.wave_id + ' · ' + w.name), el('span', { class: 'muted' }, (w.kind === 'Catalog' ? 'Catalog · ' : '') + (w.pct_bp ? (w.pct_bp / 100) + '%' : money(w.flat_cents)) + ' from ' + w.effective_date),
+          churn(w) ? el('span', { class: 'muted small' }, churn(w)) : null), chip(w.status))))) : el('p', { class: 'muted', id: 'pw-list' }, 'No price waves yet.'),
+      el('h2', {}, 'New price wave'), el('div', { class: 'card', id: 'pw-form' }, field('Name', f.name), el('div', { class: 'grid2 tight' }, field('Change', f.how), field('Amount', f.amt)),
+        el('label', { class: 'check' }, f.round, ' Round new prices to whole dollars'),
+        el('fieldset', { class: 'plain' }, el('legend', {}, 'Agreement kinds'), KINDS.map((k, i) => el('label', { class: 'check' }, f.kinds[i], ' ' + k))),
+        el('div', { class: 'grid2 tight' }, field('Clients', f.ctype), field('Only lines from ($)', f.min)), field('Leave out clients (ids)', f.excl),
+        el('div', { class: 'grid2 tight' }, field('Notice date', f.notice), field('Effective date', f.eff)), preview),
+      out, link('Bulk change by catalog item ›', '#/pricing/catalog', 'btn btn-ghost', { id: 'pw-catalog-link' }));
+  }
+
+  async function wavePage(id) {
+    screen('Pricing', el('p', { class: 'muted' }, 'Loading…'));
+    const r = await A.call('getPriceWave', { wave_id: id });
+    if (!r.ok) return screen('Pricing', errBox(r.error), link('‹ Pricing', '#/pricing', 'btn btn-ghost'));
+    const d = r.data, w = d.wave, msg = el('div', { 'aria-live': 'polite' }), reload = () => wavePage(id);
+    const act = (label, fn, ask, cls, after) => btn(label, async () => {
+      if (ask && !confirm(ask)) return;
+      const res = await A.call(fn, { wave_id: id });
+      if (!res.ok) return fill(msg, errBox(res.error));
+      if (after) return after(res.data);
+      toast(label + ': done'); reload();
+    }, cls || 'btn-primary', { id: 'pw-' + fn });
+    const acts = [];
+    if (w.status === 'Draft' && w.kind === 'Wave') acts.push(d.batch && d.batch.status !== 'Cancelled' ? link('Notice letters: ' + d.batch.batch_id + ' (' + d.batch.status + ') ›', '#/reminders/' + encodeURIComponent(d.batch.batch_id), 'btn btn-sage', { id: 'pw-batch' })
+      : act('Build notice letters', 'noticePriceWave', '', 'btn-sage', x => { toast(x.items + ' letter(s) ready: review and tap Send batch'); location.hash = '#/reminders/' + encodeURIComponent(x.batch.batch_id); }));
+    if (['Draft', 'Noticed'].indexOf(w.status) >= 0 && w.effective_date <= d.today) acts.push(act('Apply now', 'applyPriceWave', 'Apply ' + w.name + ' now?' + (w.status === 'Draft' ? ' No notice letters were sent.' : '')));
+    if (w.status === 'Applied') acts.push(d.revert_problem ? el('p', { class: 'muted small', id: 'pw-norevert' }, 'Revert is no longer possible: ' + d.revert_problem) : act('Revert', 'revertPriceWave', 'Put every price back as it was?', 'btn-amber'));
+    if (['Draft', 'Noticed'].indexOf(w.status) >= 0) acts.push(act('Cancel wave', 'cancelPriceWave', 'Cancel this wave? Nothing changes.', 'btn-ghost'));
+    const rows = d.changes.length ? d.changes : (d.preview ? d.preview.targets : []);
+    screen('Pricing', el('div', { class: 'card', id: 'pw-head' }, el('div', { class: 'row between' }, el('strong', {}, w.wave_id + ' · ' + w.name), chip(w.status)),
+        el('p', { class: 'muted small' }, (w.pct_bp ? (w.pct_bp / 100) + '%' : money(w.flat_cents)) + ' · effective ' + w.effective_date + (w.notice_date ? ' · notice ' + w.notice_date : '') +
+          (w.applied_at ? ' · applied ' + String(w.applied_at).slice(0, 10) : '') + (w.reverted_at ? ' · reverted ' + String(w.reverted_at).slice(0, 10) : '')),
+        churn(w) ? el('p', { id: 'pw-churn' }, churn(w)) : null,
+        (w.cancel_reasons || []).length ? el('ul', { class: 'plain small', id: 'pw-reasons' }, w.cancel_reasons.map(x => el('li', {}, x.date + ' · ' + x.agreement_id + ' · ' + (x.reason || 'no reason')))) : null),
+      w.status === 'Draft' && w.kind === 'Wave' && w.effective_date > d.today ? el('p', { class: 'note small' }, 'Applies by itself on ' + w.effective_date + ' once the notice letters are sent.') : null,
+      el('h2', {}, d.changes.length ? 'Changes' : 'Would change'), rows.length ? changeTable(rows, 'pw-changes') : el('p', { class: 'muted' }, 'Nothing.'),
+      msg, acts.length ? el('div', { class: 'grid2' }, acts) : null, link('‹ Pricing', '#/pricing', 'btn btn-ghost'));
+  }
+
+  async function catalogChange() {
+    screen('Pricing', el('p', { class: 'muted' }, 'Loading…'));
+    const r = await A.call('quoteOptions', {});
+    if (!r.ok) return screen('Pricing', errBox(r.error));
+    const items = (r.data.catalog || []).filter(i => i.default_price_cents !== '' && i.default_price_cents !== undefined);
+    const boxes = items.map(i => el('input', { type: 'checkbox', id: 'pc-' + i.item_id, value: i.item_id })), out = el('div', { 'aria-live': 'polite', id: 'pc-out' });
+    const how = el('select', { id: 'pc-how' }, [['pct', '% change'], ['flat', '$ change']].map(([v, t]) => el('option', { value: v }, t))), amt = inp('pc-amt', '5', { inputmode: 'decimal' });
+    const want = () => { const o = { name: 'Catalog change ' + today(), kind: 'Catalog', round_cents: '', scope: { item_ids: boxes.filter(b => b.checked).map(b => b.value) } };
+      if (how.value === 'pct') o.pct_bp = Math.round(Number(amt.value) * 100); else o.flat_cents = cents(amt.value); return o; };
+    const prev = btn('Preview', async () => {
+      const res = await A.call('previewPriceWave', want());
+      if (!res.ok) return fill(out, errBox(res.error));
+      fill(out, res.data.targets.length ? changeTable(res.data.targets, 'pc-preview') : el('p', { class: 'muted' }, 'Nothing would change.'),
+        res.data.targets.length ? btn('Apply to the catalog now', async () => {
+          if (!confirm('Change ' + res.data.targets.length + ' catalog default price(s) now? New quotes and catalog-priced lines use them; agreements keep their prices.')) return;
+          const cr = await A.call('createPriceWave', want());
+          if (!cr.ok) return fill(out, errBox(cr.error));
+          toast('Catalog updated (' + cr.data.changed + ')'); location.hash = '#/pricing/' + encodeURIComponent(cr.data.wave.wave_id);
+        }, 'btn-primary', { id: 'pc-apply' }) : null);
+    }, 'btn-sage', { id: 'pc-preview-btn' });
+    screen('Pricing', el('p', { class: 'muted small' }, 'Bulk change of catalog default prices (the same engine as a wave, no notice letters). Agreements keep their own prices; use a price wave for those.'),
+      el('div', { class: 'card', id: 'pc-form' }, el('fieldset', { class: 'plain' }, el('legend', {}, 'Catalog items'),
+        items.map((i, k) => el('label', { class: 'check' }, boxes[k], ' ' + i.name + ' · ' + money(i.default_price_cents)))),
+        el('div', { class: 'grid2 tight' }, field('Change', how), field('Amount', amt)), prev), out, link('‹ Pricing', '#/pricing', 'btn btn-ghost'));
+  }
+
+  /** Estimate editor: cancel an Accepted / Signed / Active agreement — always asks why. */
+  function cancelAgreementPanel(g, panel, done) {
+    panel.hidden = false;
+    const reason = el('select', { id: 'cx-reason' }, [el('option', { value: '' }, 'Pick a reason…')].concat(REASONS.map(x => el('option', { value: x }, x))));
+    const note = el('input', { id: 'cx-note', type: 'text', maxlength: '300', placeholder: 'What did they say? (optional)' }), end = el('input', { id: 'cx-end', type: 'date', value: today() });
+    const msg = el('div', { 'aria-live': 'polite' });
+    const go = btn('Cancel agreement', async () => {
+      if (!reason.value) return fill(msg, el('p', { class: 'error', role: 'alert' }, 'Ask why, and pick the reason.'));
+      if (!confirm('Cancel ' + g.agreement_id + '? Its rules end on ' + end.value + ' and later planned visits come off the schedule.')) return;
+      const r = await A.call('cancelAgreement', { agreement_id: g.agreement_id, reason: reason.value, note: note.value.trim(), end_date: end.value });
+      if (!r.ok) return fill(msg, errBox(r.error));
+      toast('Agreement cancelled' + (r.data.removed_visits ? ' · ' + r.data.removed_visits + ' visit(s) removed' : '')); done();
+    }, 'btn-amber', { id: 'cx-go' });
+    fill(panel, el('h2', {}, 'Cancel agreement'), el('p', { class: 'muted small' }, 'Why are they leaving? (Every cancellation records a reason; price waves show the cancellations that followed their notice.)'),
+      field('Reason', reason), field('Note', note), field('Last service day', end), msg, el('div', { class: 'grid2' }, go, btn('Keep it', () => { panel.hidden = true; }, 'btn-ghost')));
+  }
+
+  Object.assign(U, { clientNoticeBlock, noticeSettingsBlock, cancelAgreementPanel });
+  Object.assign(U.officeScreens, { reminders, pricing });
 })();

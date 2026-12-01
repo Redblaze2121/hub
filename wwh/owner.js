@@ -946,7 +946,9 @@
         const res = await A.call('deleteAgreement', { agreement_id: id });
         if (!res.ok) return fill(msg, errBox(res.error));
         toast('Cancelled'); location.hash = '#/estimates';
-      }, 'btn-ghost', { id: 'ag-cancel' }) : null);
+      }, 'btn-ghost', { id: 'ag-cancel' }) : null,
+      // pass 14 (notices.js): cancelling a live agreement asks why (Andes: ask churn reasons); price-wave churn counts these
+      ['Accepted', 'Signed', 'Active'].indexOf(g.status) >= 0 && U.cancelAgreementPanel ? btn('Cancel agreement…', () => U.cancelAgreementPanel(g, panel, reload), 'btn-amber', { id: 'ag-cancel-live' }) : null);
     screen((d.client ? d.client.display_name : 'Estimate') + ' · ' + (g.kind === 'Robot' ? 'agreement' : 'estimate'), head, body, msg, actions, panel,
       d.rules.length ? [el('h2', {}, 'Rules'), el('ul', { class: 'plain' }, d.rules.map(x => el('li', {}, el('strong', {}, x.title), el('div', { class: 'muted' }, ruleLine(x) + ' · from ' + x.anchor_date))))] : null,
       d.visits.length ? [el('h2', {}, 'Linked visits'), visitList(d.visits.slice(0, 12))] : null,

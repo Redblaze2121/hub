@@ -441,6 +441,18 @@
    }
   },
   {
+   "name": "getPriceWave",
+   "description": "One price wave: changes, preview, notice batch, revert check. {wave_id} [read only]",
+   "roles": [
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "getProperty",
    "description": "Property page: rules, upcoming visits, photos, agreements, budget vs actual. {property_id} [read only]",
    "roles": [
@@ -822,6 +834,18 @@
    }
   },
   {
+   "name": "listPriceWaves",
+   "description": "Price-increase waves with status and cancellations within 30 / 90 days of the notice. [read only]",
+   "roles": [
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "listReminderBatches",
    "description": "Reminder / moved-visit / price-notice batches and the number of messages ready. {status?, date?} [read only]",
    "roles": [
@@ -1015,6 +1039,18 @@
   {
    "name": "previewP4P",
    "description": "Preview pay-for-performance for a period. Owner. [read only]",
+   "roles": [
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "previewPriceWave",
+   "description": "What a price change would do: every agreement line / imported rule / override / catalog price old -> new (nothing saved). {wave_id} or {name, pct_bp | flat_cents, scope, effective_date} [read only]",
    "roles": [
     "Owner"
    ],
