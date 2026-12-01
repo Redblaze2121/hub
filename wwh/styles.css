@@ -470,3 +470,14 @@ main:has(.daycols) { max-width: 1400px; }
 .sugg-line .btn { width: auto; margin: 0; }
 .sugg-none { color: var(--muted); font-weight: 400; }
 .over-budget { color: #8a3b12; font-weight: 700; }
+/* pass 14: notices (reminder batches, templates, price waves) and quality (first-visit review, callbacks, KPIs) */
+.msg-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .92rem; background: #f3f7f2; border-left: 4px solid var(--sage); padding: 8px 10px; margin: 6px 0; }
+.rem-item { border-bottom: 1px solid var(--line); padding: 8px 0; }
+.rem-item .row .btn { width: auto; margin: 0 0 0 6px; }
+.tpl textarea, .tpl input { width: 100%; }
+.cap-ot { margin: 4px 0 10px; }
+.ot-cell .small { font-weight: 400; }
+.kpi-band { font-weight: 700; }
+.kpi-red { color: var(--red); } .kpi-amber { color: var(--amber); } .kpi-ok { color: var(--green); }
+.wave-up { color: var(--green); font-weight: 700; }
+.rem-item .row > span:last-child { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }

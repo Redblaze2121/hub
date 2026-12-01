@@ -562,6 +562,7 @@
         task ? null : btn('Link to agreement…', linkAg, 'btn-ghost'),
         d.maps_url ? ext('Open in Maps', d.maps_url, 'btn btn-ghost') : null),
       panel,
+      U.visitQualityBlock ? U.visitQualityBlock(d, panel, () => { A.forceFresh(); reload(); }) : null,   // pass 14 (quality.js): first-visit review, callbacks
       task ? null : [el('h2', {}, d.lines_are === 'done' ? 'Lines (as done)' : 'Lines (planned)'),
         d.lines.length ? el('ul', { class: 'plain' }, d.lines.map(l => el('li', { class: 'row between' }, el('span', {}, l.name + (Number(l.qty) !== 1 ? ' × ' + l.qty : '')),
           isOwner() && l.unit_cents !== undefined ? el('span', {}, money(l.amount_cents !== undefined ? l.amount_cents : Math.round(l.unit_cents * (l.qty || 1)))) : null)))
@@ -628,6 +629,8 @@
         : el('p', { class: 'muted' }, 'No properties.'),
       el('h2', {}, 'Estimates and agreements'), agList(r.data.agreements),
       billingBlock(c, r.data, () => clientPage([id])),
+      U.clientNoticeBlock ? U.clientNoticeBlock(c, r.data, () => { A.forceFresh(); clientPage([id]); }) : null,   // pass 14 (notices.js): reminder opt-in
+      U.clientQualityBlock ? U.clientQualityBlock(r.data) : null,   // pass 14 (quality.js): callbacks
       el('h2', {}, 'Open invoices'), inv.length ? el('ul', { class: 'plain' }, inv.map(i => el('li', {}, el('div', { class: 'row between' },
         el('strong', {}, i.invoice_num ? '#' + i.invoice_num : (i.yb_invoice_num ? 'Yardbook #' + i.yb_invoice_num : i.invoice_id)), el('span', {}, money(i.amount_due_cents !== '' ? i.amount_due_cents : i.total_cents))),
         el('div', { class: 'muted small' }, i.status + (i.due_date ? ' · due ' + i.due_date : '') + (i.hold_reason ? ' · ' + i.hold_reason : '')))))
@@ -1033,8 +1036,10 @@
       f.robots && (f.robots.errors || f.robots.blade_due) ? fcard(f.robots.errors + f.robots.blade_due, 'Robots', f.robots.errors + ' error' + (f.robots.errors === 1 ? '' : 's') + ' / ' + f.robots.blade_due + ' blade-change due', '#/robots', f.robots.errors ? 'bad' : 'warn', 'flag-robots') : null,
       // pass 12: three job states, same words as the Schedule banner. Not yet run = amber and informational; Failed / Late = red.
       jobCard(f.heartbeats, 'Failed', 'Failed', 'bad', 'flag-jobs-failed', owner), jobCard(f.heartbeats, 'Late', 'Late', 'bad', 'flag-jobs-late', owner),
-      jobCard(f.heartbeats, 'NotRun', 'Not yet run', 'warn', 'flag-jobs-notrun', owner)
-    ].filter(Boolean);
+      jobCard(f.heartbeats, 'NotRun', 'Not yet run', 'warn', 'flag-jobs-notrun', owner),
+      // pass 14: reminders ready to send (notices.js), callbacks / close rate / quote nudges (quality.js)
+      f.reminders_ready ? fcard(f.reminders_ready, 'Reminders ready: ' + f.reminders_ready, 'review and tap Send batch', '#/reminders', 'warn', 'flag-reminders') : null
+    ].concat(U.extraFlags ? U.extraFlags(d, fcard, owner) : []).filter(Boolean);
     const today_ = d.today || { crews: [] }, est = d.estimates || {}, leads = d.leads || {};
     const rev = owner && d.revenue ? d.revenue : null, ch = rev ? pct(rev.mtd.total_cents, rev.ly.total_cents) : null;
     screen('Dashboard', dashTabs(''),
@@ -1053,6 +1058,7 @@
         fcard(leads.total || 0, 'New leads', 'last ' + (leads.days || 14) + ' days', '#/clients', 'calm', 'count-leads'),
         fcard(est.open || 0, 'Open estimates', 'draft or sent', '#/estimates', 'calm', 'count-estimates'),
         fcard(est.to_activate || 0, 'To activate', 'accepted / signed', '#/estimates/Accepted', 'calm', 'count-activate')),
+      U.kpiBlock ? U.kpiBlock(d) : null,   // pass 14 (quality.js): close rate, speed to estimate, completeness, quotes to nudge
       d.capacity ? capacityBlock(d.capacity) : null,
       rev ? [el('h2', {}, 'Money'), el('div', { class: 'card', id: 'dash-money' },
         kv('Revenue this month', money(rev.mtd.total_cents)), kv('Same days last year', money(rev.ly.total_cents) + (ch === null ? '' : ' (' + (ch >= 0 ? '+' : '') + ch + '%)')),
@@ -1144,6 +1150,7 @@
         a.overtime.weeks.length ? table('ot-weeks', [['Week of', w => nice(w.week_start)], ['People', w => String(w.people), true], ['OT h', w => String(w.ot_hours), true],
           ['Premium', w => money(w.ot_premium_cents), true], ['Added to pay', w => money(w.ot_paid_cents), true]], a.overtime.weeks.slice().reverse())
           : el('p', { class: 'muted', id: 'ot-weeks' }, 'Nobody went over ' + a.overtime.threshold_hours + ' h in a workweek.')] : null,
+      U.kpiAnalysis ? U.kpiAnalysis(a) : null,   // pass 14 (quality.js): KPI 12-month trend
       el('h2', {}, 'Job profitability'),
       el('p', { class: 'muted small' }, 'Labor at ' + money(pr.loaded_rate_cents_per_hour) + '/h loaded; flagged under ' + money(pr.floor_cents_per_hour) + '/h. ' + pr.below_floor + ' propert' + (pr.below_floor === 1 ? 'y' : 'ies') + ' flagged. Tap a column to sort.'),
       pr.properties.length ? profitTable(pr) : el('p', { class: 'muted' }, 'No finished visits in this range.'),
@@ -1697,6 +1704,7 @@
       el('p', { class: 'muted small', id: 'live-note' }, test ? 'These two switches work here in test mode only. In live mode they are changed in the WWH Data → Settings sheet (or the editor), never from the app.'
         : 'Live mode: billing switches are changed in the WWH Data → Settings sheet only.'),
       textingBlock(r.data.texting),
+      U.noticeSettingsBlock ? U.noticeSettingsBlock() : null,   // pass 14 (notices.js): reminders, message templates, pricing
       isOwner() ? agentBlock() : null,   // pass 13
       shopBlock(r.data.shop || {}), marketingBlock(),
       U.propIntel ? U.propIntel.settingsBlock(r.data.property_intel) : null,

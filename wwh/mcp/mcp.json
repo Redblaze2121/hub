@@ -162,6 +162,32 @@
    }
   },
   {
+   "name": "buildReminderBatch",
+   "description": "Build today's reminder batch for tomorrow's visits of opted-in clients now (sends nothing). {date?} [writes]",
+   "roles": [
+    "Office",
+    "Owner"
+   ],
+   "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "cancelReminderBatch",
+   "description": "Cancel a Draft batch (nothing sent). {batch_id} [writes]",
+   "roles": [
+    "Office",
+    "Owner"
+   ],
+   "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "changeRuleFrequency",
    "description": "Change a recurring rule's frequency from a date (new rule). {rule_id, frequency, from} [writes]",
    "roles": [
@@ -455,6 +481,20 @@
    }
   },
   {
+   "name": "getReminderBatch",
+   "description": "One batch with every message rendered as it would be sent (nothing sent). {batch_id} [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "getSchedule",
    "description": "Visits from..to (max 62 days) with per-day counts, the team and each stop's Day column. {from?, to?} [read only]",
    "roles": [
@@ -728,6 +768,20 @@
    }
   },
   {
+   "name": "listMessageTemplates",
+   "description": "Client message templates (reminder, moved, price notice) and their placeholders. [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "listMyTasks",
    "description": "The caller's own open tasks. [read only]",
    "roles": [
@@ -756,6 +810,20 @@
   {
    "name": "listPipeline",
    "description": "Follow-ups by stage (leads, estimates out, ...). [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "listReminderBatches",
+   "description": "Reminder / moved-visit / price-notice batches and the number of messages ready. {status?, date?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -1104,6 +1172,19 @@
   {
    "name": "setVisitPinned",
    "description": "Pin a stop to the front of its route. {visit_id, pinned} [writes]",
+   "roles": [
+    "Office",
+    "Owner"
+   ],
+   "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "skipReminderItem",
+   "description": "Leave one client out of a Draft batch, or put them back. {item_id, skip} [writes]",
    "roles": [
     "Office",
     "Owner"

@@ -8,7 +8,7 @@
  * HTTP cache (cache: 'reload') and activate deletes the old version's cache. */
 const VERSION = 'wwh-shell-v28';
 const CONFIG_WAIT_MS = 1500;
-const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'crew.js', 'geo.js', 'owner.js', 'propcalc.js', 'property.js', 'team.js', 'hub.js', 'voice.js', 'chem.js', 'robots.js', 'manifest.webmanifest',
+const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'crew.js', 'geo.js', 'owner.js', 'propcalc.js', 'property.js', 'team.js', 'hub.js', 'voice.js', 'chem.js', 'robots.js', 'notices.js', 'manifest.webmanifest',
   'accept/index.html', 'accept/accept.js', 'accept/accept.css',
   'assets/wrightway_logo_sage_transparent.png', 'assets/icon_192.png', 'assets/icon_512.png', 'assets/icon_512_maskable.png',
   'assets/icon_180_apple.png', 'assets/favicon.ico'];
