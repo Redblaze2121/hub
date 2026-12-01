@@ -383,3 +383,16 @@ body.measuring { overflow: hidden; }
 /* pass 9: Inbox "Text a reply" box */
 .reply { margin: 8px 0; padding: 8px 0; border-top: 1px solid var(--line); }
 .reply .row { gap: 8px; flex-wrap: wrap; }
+
+/* Pass 10: voice commands (voice.js). Round mic button above the bottom tabs; hold = listening (pulsing ring). */
+.voice-fab { position: fixed; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 7; width: 56px; height: 56px; border-radius: 50%;
+  border: 2px solid var(--white); background: var(--green); color: var(--white); font-size: 1.5rem; box-shadow: 0 4px 14px rgba(0,0,0,.25); cursor: pointer;
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.voice-fab.voice-on { background: var(--red); box-shadow: 0 0 0 6px rgba(162,50,31,.25); }
+@media (min-width: 701px) { body.role-office .voice-fab { bottom: calc(20px + env(safe-area-inset-bottom)); } }
+.voice-live { font-size: 1.15rem; min-height: 2.4em; }
+.voice-sheet .fld { margin-bottom: 8px; }
+.voice-sheet input, .voice-sheet select, .voice-sheet textarea { width: 100%; min-height: var(--tap); font: inherit; }
+.voice-line { display: grid; grid-template-columns: minmax(0, 1fr) 64px 84px 44px; gap: 6px; align-items: center; margin-bottom: 6px; }
+.voice-line:not(:has(.vl-price)) { grid-template-columns: minmax(0, 1fr) 64px 44px; }
+.voice-warn { margin: 4px 0; }

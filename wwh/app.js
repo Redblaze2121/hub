@@ -240,6 +240,14 @@
       el('ul', { class: 'log' }, clock.log.slice().reverse().slice(0, 8).map(x => el('li', {}, fmtTime(new Date(x.at).toISOString()) + ' · ' +
         ({ in: 'Clock in', out: 'Clock out', end: 'Break end' }[x.t] || 'Start ' + (x.kind || '').toLowerCase())))));
   }
+  // Pass 10 (voice.js): a confirmed voice "clock in / out / break" goes through the same taps and local clock state as the buttons.
+  function clockDo(type, kind) {
+    if (!isCrew() || !clock) return tap(type, kind ? { payload: { kind } } : {});
+    if (type === 'clock_in') { clock.on = true; clock.brk = ''; return clockTap('clock_in', { t: 'in' }); }
+    if (type === 'clock_out') { clock.on = false; clock.brk = ''; return clockTap('clock_out', { t: 'out' }); }
+    if (type === 'break_end') { clock.brk = ''; return clockTap('break_end', { t: 'end' }); }
+    const k = kind || 'Break'; clock.brk = k; return clockTap('break_start', { t: 'brk', kind: k }, { kind: k });
+  }
   async function refreshServerHours() {
     if (!isCrew() || !navigator.onLine) return;
     const r = await A.call('myTimesheet', {});
@@ -482,7 +490,7 @@
   }
 
   Object.assign(U, { Q, A, CFG, STATUS, SKIP_REASONS, CREWS, HOME_ROUTE, homeRoute, cleanTitle, stopTitle, stopSub, routeLegs, staticMapUrl, el, btn, link, ext, chip, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
-    mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, loadToday, openSheet, closeSheet, render, swr, prefetch, showNotice, hideNotice,
+    mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, clockDo, loadToday, openSheet, closeSheet, render, swr, prefetch, showNotice, hideNotice,
     navSeq: () => navSeq,
     me: () => me, sync: () => sync, onEnter: f => enterHooks.push(f) });
   document.addEventListener('DOMContentLoaded', boot);
