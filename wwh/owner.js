@@ -498,6 +498,7 @@
       el('h2', {}, 'Recent visits'), visitList(r.data.visits_recent),
       U.clientHubBlocks ? U.clientHubBlocks(r.data, () => { A.forceFresh(); clientPage([id]); }) : null,
       U.chemList && r.data.chem_applications ? [el('h2', {}, 'Chemical applications'), U.chemList(r.data.chem_applications)] : null,   // pass 10   // hub merge: follow-ups, tasks, site visits, messages
+      U.clientRobotBlock ? U.clientRobotBlock(r.data, () => { A.forceFresh(); clientPage([id]); }) : null,   // pass 11: robots (uptime, blades, last 20 events) + irrigation
       el('h2', {}, 'Recurring rules'), !rr.ok ? errBox(rr.error) : rules.length ? el('ul', { class: 'plain' }, rules.map(x => el('li', {},
         el('div', { class: 'row between' }, el('strong', {}, x.title), chip(x.status === 'Active' ? 'Active' : 'Ended')),
         el('div', { class: 'muted' }, ruleLine(x)), el('div', { class: 'muted small' }, propName(x.property_id) + ' · from ' + x.effective_from + (x.effective_to ? ' to ' + x.effective_to : '') +
@@ -860,6 +861,8 @@
       owner && f.ar_over_30 ? fcard(f.ar_over_30, 'Owed over 30 days', money(f.ar_over_30_cents), '#/invoices/open', 'warn', 'flag-ar30') : null,
       f.not_done_by_eod ? fcard(f.not_done_by_eod, 'Not done by 5 pm', 'still open today', '#/schedule/day/' + day, 'bad', 'flag-eod') : null,
       f.rain_makeups ? fcard(f.rain_makeups, 'Rain makeups', 'waiting to be done', '#/schedule/week/' + day, 'warn', 'flag-rain') : null,
+      // pass 11: robots with an open problem / due a blade change (Robots.gs robotFlags_) -> #/robots
+      f.robots && (f.robots.errors || f.robots.blade_due) ? fcard(f.robots.errors + f.robots.blade_due, 'Robots', f.robots.errors + ' error' + (f.robots.errors === 1 ? '' : 's') + ' / ' + f.robots.blade_due + ' blade-change due', '#/robots', f.robots.errors ? 'bad' : 'warn', 'flag-robots') : null,
       (f.heartbeats || []).length ? fcard(f.heartbeats.length, 'Jobs late or failing', f.heartbeats.map(h => h.job + ' (' + h.status + ')').join(', '), owner ? '#/settings' : '#/schedule', 'bad', 'flag-jobs') : null
     ].filter(Boolean);
     const today_ = d.today || { crews: [] }, est = d.estimates || {}, leads = d.leads || {};

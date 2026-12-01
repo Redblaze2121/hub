@@ -157,6 +157,9 @@
         btn('Photo', showPhoto, 'btn-ghost'),
         btn('Note…', showNote, 'btn-ghost'),
         task || !U.chemForm ? null : btn('Log application', () => U.chemForm(panel, { visit_id: v.visit_id }, again), s.treatment ? 'btn-sage' : 'btn-ghost', { id: 'job-chem' }),
+        // pass 11: a robot mower or irrigation controller at this stop -> log an event for it (Robots.gs; needs a connection)
+        task || !U.robotForm || !((s.robots || []).length || (s.irrigation || []).length) ? null
+          : btn('Robot / irrigation…', () => U.robotForm(panel, { robots: s.robots || [], irrigation: s.irrigation || [], visit_id: v.visit_id }, again), 'btn-ghost', { id: 'job-robot' }),
         next ? link('Next stop ›', '#/job/' + encodeURIComponent(next.visit.visit_id), 'btn btn-ghost') : link('‹ Route', '#/route', 'btn btn-ghost')),
       panel);
     if (chemAsk[v.visit_id] && U.chemForm) {   // pass 10: Done on a treatment stop -> the log form opens once
