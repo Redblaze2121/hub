@@ -1006,7 +1006,9 @@
     return el('section', { id: 'dash-capacity' }, el('h2', {}, 'This week'),
       el('p', { class: 'headline', id: 'dash-room' }, 'Room for ~' + cap.room_weekly_mows + ' more weekly mows', el('span', { class: 'muted small' }, ' · ' + cap.headline_crew + ', before another hire')),
       crews.map(c => el('div', { class: 'capcrew' }, el('div', { class: 'row between' }, el('strong', {}, c.crew),
-        el('span', { class: 'muted small' }, hrs(c.week.used_minutes) + ' of ' + hrs(c.week.avail_minutes) + ' h · ' + c.week.stops + ' stops')), capChart(c, cap.day_minutes))),
+        el('span', { class: 'muted small' }, hrs(c.week.used_minutes) + ' of ' + hrs(c.week.avail_minutes) + ' h · ' + c.week.stops + ' stops')), capChart(c, cap.day_minutes),
+        // pass 14: hours past 40 in the week are overtime for W-2 people (1.5x): make a heavy week look dearer
+        c.week.ot_minutes ? el('p', { class: 'note small cap-ot' }, '+' + hrs(c.week.ot_minutes) + ' h over 40 this week: overtime costs time and a half for W-2 people.') : null)),
       cap.unassigned && cap.unassigned.stops ? el('p', { class: 'muted small' }, cap.unassigned.stops + ' unassigned stop(s) this week (' + hrs(cap.unassigned.minutes) + ' h) are not in any crew\'s hours.') : null,
       link('Week schedule ›', '#/schedule/week/' + cap.week_start, 'btn btn-ghost'));
   }
@@ -1136,6 +1138,12 @@
         a.budget.crews.length ? table('budget-weeks', [['Week of', w => nice(w.week)], ['Crew', w => w.crew], ['Budget h', w => (Math.round(w.budget_minutes / 6) / 10).toString(), true],
           ['Actual h', w => (Math.round(w.actual_minutes / 6) / 10).toString(), true], ['Attainment', w => w.attainment_pct + '%', true]],
           a.budget.crews.slice().sort((x, y) => (x.week < y.week ? 1 : x.week > y.week ? -1 : x.crew.localeCompare(y.crew))).slice(0, 24)) : null] : null,
+      a.overtime ? [el('h2', {}, 'Overtime'),   // pass 14 (P4P.gs): FLSA premium per workweek, "if W-2" when not paid
+        el('p', { class: 'muted small' }, 'Hours over ' + a.overtime.threshold_hours + ' in a workweek (starting ' + a.overtime.workweek_start + '), last 8 weeks. Premium = half the regular rate x OT hours. ' +
+          (a.overtime.enabled ? 'OT_ENABLED is on: added to pay for W-2 people.' : 'OT_ENABLED is off: shown as what it would cost if the crew were W-2.')),
+        a.overtime.weeks.length ? table('ot-weeks', [['Week of', w => nice(w.week_start)], ['People', w => String(w.people), true], ['OT h', w => String(w.ot_hours), true],
+          ['Premium', w => money(w.ot_premium_cents), true], ['Added to pay', w => money(w.ot_paid_cents), true]], a.overtime.weeks.slice().reverse())
+          : el('p', { class: 'muted', id: 'ot-weeks' }, 'Nobody went over ' + a.overtime.threshold_hours + ' h in a workweek.')] : null,
       el('h2', {}, 'Job profitability'),
       el('p', { class: 'muted small' }, 'Labor at ' + money(pr.loaded_rate_cents_per_hour) + '/h loaded; flagged under ' + money(pr.floor_cents_per_hour) + '/h. ' + pr.below_floor + ' propert' + (pr.below_floor === 1 ? 'y' : 'ies') + ' flagged. Tap a column to sort.'),
       pr.properties.length ? profitTable(pr) : el('p', { class: 'muted' }, 'No finished visits in this range.'),

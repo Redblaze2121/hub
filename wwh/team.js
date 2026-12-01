@@ -79,7 +79,8 @@
     const p = owner ? {
       type: sel('pf-type', PAY_TYPES, payType(e)), rate: inp('pf-rate', e.p4p_rate_bp === '' || e.p4p_rate_bp === undefined ? (isNew ? def / 100 : '') : e.p4p_rate_bp / 100, { inputmode: 'decimal' }),
       floor: inp('pf-floor', dollars(e.hourly_floor_cents), { inputmode: 'decimal', placeholder: '0.00' }), over: inp('pf-over', dollars(e.hourly_override_cents), { inputmode: 'decimal', placeholder: '0.00' }),
-      types: inp('pf-types', e.override_task_types, { placeholder: 'Task, Shop' })
+      types: inp('pf-types', e.override_task_types, { placeholder: 'Task, Shop' }),
+      cls: sel('pf-class', [['1099', '1099 contractor'], ['W2', 'W-2 employee (overtime applies)']], e.pay_classification === 'W2' || (!e.pay_classification && e.pay_type === 'W2') ? 'W2' : '1099')   // pass 14
     } : null;
     const want = () => {
       const o = { name: f.name.value.trim(), email: f.email.value.trim().toLowerCase(), role: f.role.value, crew: f.crew.value, phone: f.phone.value.trim(),
@@ -88,7 +89,7 @@
       if (p) {
         const rate = p.rate.value.trim(), fl = cents(p.floor.value), ov = cents(p.over.value);
         Object.assign(o, { pay_type: p.type.value, p4p_rate_bp: rate === '' ? null : Math.round(Number(rate) * 100), hourly_floor_cents: fl === '' ? null : fl,
-          hourly_override_cents: ov === '' ? null : ov, override_task_types: p.types.value.trim() });
+          hourly_override_cents: ov === '' ? null : ov, override_task_types: p.types.value.trim(), pay_classification: p.cls.value });
       }
       return o;
     };
@@ -123,7 +124,8 @@
       el('label', { class: 'check' }, f.active, ' Active (can sign in)'),
       el('label', { class: 'check' }, f.auto, ' Auto-arrive (while clocked in, the phone suggests Start / Done at a stop; never taps for them)'),
       p ? [el('h2', {}, 'Pay'), el('div', { class: 'grid2 tight' }, field('Pay type', p.type), field('P4P rate (%)', p.rate)),
-        el('div', { class: 'grid2 tight' }, field('Hourly floor ($/h)', p.floor), field('Override rate ($/h)', p.over)), field('Paid hourly instead of P4P (task types)', p.types)] : null,
+        el('div', { class: 'grid2 tight' }, field('Hourly floor ($/h)', p.floor), field('Override rate ($/h)', p.over)), field('Paid hourly instead of P4P (task types)', p.types),
+        field('Classification', p.cls)] : null,
       msg, el('div', { class: 'grid2' }, save, link('Cancel', '#/team/people', 'btn btn-ghost')));
   }
 
@@ -226,12 +228,14 @@
   function peopleTable(people, id) {
     const tot = (k) => people.reduce((t, p) => t + (Number(p[k]) || 0), 0);
     return el('div', { class: 'tablewrap' }, el('table', { class: 'tbl', id: id },
-      el('thead', {}, el('tr', {}, ['Person', 'Hours', 'Labor rev.', 'P4P', 'Floor', 'Paid', 'Method'].map((h, i) => el('th', { scope: 'col', class: i && i < 6 ? 'num' : false }, h)))),
+      el('thead', {}, el('tr', {}, ['Person', 'Hours', 'Labor rev.', 'P4P', 'Floor', 'OT premium', 'Paid', 'Method'].map((h, i) => el('th', { scope: 'col', class: i && i < 7 ? 'num' : false }, h)))),
       el('tbody', {}, people.map(p => el('tr', {}, el('td', {}, p.name), el('td', { class: 'num' }, String(p.hours)), el('td', { class: 'num' }, money(p.labor_revenue_cents)),
         el('td', { class: 'num' }, money(p.p4p_cents)), el('td', { class: 'num' }, p.hours_floor_cents === undefined ? '—' : money(p.hours_floor_cents)),
+        // pass 14: the FLSA overtime premium, shown apart; "(if W-2)" = computed but not added (1099, or OT_ENABLED off)
+        el('td', { class: 'num ot-cell' }, p.ot_premium_cents ? [money(p.ot_premium_cents), p.ot_paid_cents ? '' : el('div', { class: 'muted small' }, 'if W-2')] : '—'),
         el('td', { class: 'num' }, el('strong', {}, money(p.paid_cents))), el('td', {}, METHOD[p.method] || p.method)))),
       el('tfoot', {}, el('tr', {}, el('td', {}, 'Total'), el('td', { class: 'num' }, String(Math.round(tot('hours') * 10) / 10)), el('td', { class: 'num' }, money(tot('labor_revenue_cents'))),
-        el('td', {}, ''), el('td', {}, ''), el('td', { class: 'num' }, money(tot('paid_cents'))), el('td', {}, '')))));
+        el('td', {}, ''), el('td', {}, ''), el('td', { class: 'num' }, money(tot('ot_premium_cents'))), el('td', { class: 'num' }, money(tot('paid_cents'))), el('td', {}, '')))));
   }
   function linesBlock(p) {
     const lines = p.lines || [];
@@ -258,6 +262,9 @@
       el('p', {}, el('strong', {}, 'Preview ' + d.period_from + ' to ' + d.period_to), ' · total ', el('strong', { id: 'p4p-total' }, money(d.total_cents))),
       d.preview ? el('p', { class: 'note', id: 'p4p-preview-flag' }, 'Preview numbers: CUTOVER_DATE is blank or later than this period, so Yardbook history counts here. Real pay runs start at cut-over.') : null,
       d.counted_from && d.counted_from !== d.period_from ? el('p', { class: 'muted small' }, 'Counted from ' + d.counted_from + ' (CUTOVER_DATE).') : null,
+      d.ot_premium_cents ? el('p', { class: 'note', id: 'p4p-ot' }, 'Overtime (over ' + (d.ot_threshold_hours || 40) + ' h in a ' + (d.workweek_start || 'Mon') + '–' + (d.workweek_start === 'Sun' ? 'Sat' : 'Sun') + ' workweek): ' +
+        money(d.ot_premium_cents) + ' premium at half the regular rate; ' + money(d.ot_paid_cents || 0) + ' added to pay' +
+        (d.ot_paid_cents === d.ot_premium_cents ? '.' : ' (only W-2 people, and only when OT_ENABLED is on; the rest is shown as "if W-2").')) : null,
       d.people.length ? peopleTable(d.people, 'p4p-table') : el('p', { class: 'muted' }, 'Nobody worked in this period.'),
       d.people.map(linesBlock),
       warn.length ? el('details', { class: 'p4p-warn', id: 'p4p-warn' }, el('summary', {}, warn.length + ' thing(s) to check'),
