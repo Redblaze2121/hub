@@ -1026,6 +1026,7 @@
     const tab = INV_TABS.some(x => x[0] === args[0]) ? args[0] : 'draft', q = el('input', { id: 'inv-q', type: 'search', placeholder: 'Client or invoice #', autocomplete: 'off', value: store.get('invQ') });
     const out = el('div', {});
     const head = r => [el('a', { href: '#/invoice/new', class: 'btn btn-primary', id: 'inv-new' }, 'New invoice'),
+      isOwner() ? el('a', { href: '#/recon', class: 'btn btn-ghost', id: 'inv-recon' }, 'Compare with Yardbook') : null,
       el('div', { class: 'filters', role: 'group', 'aria-label': 'Status' }, INV_TABS.map(([k, t]) => el('a', { href: '#/invoices/' + k,
       class: 'btn btn-sm btn-toggle' + (k === tab ? ' on' : ''), 'aria-current': k === tab ? 'true' : false }, t + (r && r.counts[k] ? ' ' + r.counts[k] : '')))),
       r ? agingStrip(r.aging) : null, el('label', { for: 'inv-q', class: 'visually-hidden' }, 'Search'), q];
@@ -1325,6 +1326,75 @@
     screen('Settings', el('p', { class: 'muted' }, 'Loading…'));
     return U.swr([['getSettings', {}]], ([r]) => drawSettings(r));
   }
+  /* Pass 9: Compare with Yardbook (parallel run; Reconcile.gs). Owner only. The owner drops the Yardbook invoice export into the WWH
+   * Migration folder as yardbook_compare.csv (backup Invoice table + yardbook_compare_lines.csv, or the emailed invoice report), picks a
+   * period and taps Compare. One row per client: Yardbook invoiced vs Hub Done visits and Hub invoices; problems first; sortable. */
+  async function recon(args) {
+    if (!isOwner()) return screen('Compare with Yardbook', el('p', { class: 'muted' }, 'Owner only.'), link('‹ Invoices', '#/invoices', 'btn btn-ghost'));
+    screen('Compare with Yardbook', el('p', { class: 'muted' }, 'Loading…'));
+    return U.swr([['getReconReport', args[0] ? { run_id: args[0] } : {}]], ([r]) => drawRecon(r));
+  }
+  function lastMonth() {
+    const t = U.me().today, first = t.slice(0, 8) + '01', to = ymdAdd(first, -1);
+    return [to.slice(0, 8) + '01', to];
+  }
+  const RCOLS = [['Client', r => r.client_name || r.yb_name || '—', 'name'], ['Yardbook', r => money(r.yb_cents) + (r.yb_invoices ? ' · ' + r.yb_invoices + ' inv' : ''), 'yb_cents'],
+    ['Hub visits', r => money(r.hub_visit_cents) + ' · ' + r.hub_visits, 'hub_visit_cents'], ['Hub invoices', r => money(r.hub_invoice_cents), 'hub_invoice_cents'],
+    ['Diff', r => (r.diff_cents > 0 ? '+' : '') + money(r.diff_cents), 'diff_cents']];
+  function reconTable(rows, onlyProblems) {
+    const box = el('div', {});
+    let key = 'status', dir = 1;
+    const rank = { Unmatched: 0, Mismatch: 1, OK: 2 };
+    const val = (r, k) => (k === 'name' ? String(r.client_name || r.yb_name).toLowerCase() : k === 'status' ? rank[r.status] * 1e12 - Math.abs(r.diff_cents) : k === 'diff_cents' ? Math.abs(r.diff_cents) : Number(r[k]));
+    const draw = () => {
+      const list = rows.filter(r => !onlyProblems() || r.status !== 'OK').sort((a, b) => { const x = val(a, key), y = val(b, key); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+      fill(box, list.length ? el('div', { class: 'tablewrap' }, el('table', { class: 'tbl', id: 'recon-table' },
+        el('thead', {}, el('tr', {}, RCOLS.map(c => el('th', { scope: 'col', class: c[2] !== 'name' ? 'num' : false, 'aria-sort': c[2] === key ? (dir > 0 ? 'ascending' : 'descending') : false },
+          btn(c[0] + (c[2] === key ? (dir > 0 ? ' ▲' : ' ▼') : ''), () => { if (key === c[2]) dir = -dir; else { key = c[2]; dir = c[2] === 'name' ? 1 : -1; } draw(); }, 'sortbtn', { 'data-key': c[2] })))
+          .concat([el('th', { scope: 'col' }, btn('Status' + (key === 'status' ? ' ▲' : ''), () => { key = 'status'; dir = 1; draw(); }, 'sortbtn', { 'data-key': 'status' }))]))),
+        el('tbody', {}, list.map(r => el('tr', { class: r.status === 'OK' ? false : 'low', 'data-client': r.client_id || r.yb_name },
+          el('td', {}, r.client_id ? link(r.client_name || r.client_id, '#/client/' + encodeURIComponent(r.client_id)) : el('span', {}, r.yb_name),
+            r.reasons ? el('div', { class: 'muted small' }, r.reasons) : null,
+            (r.hub_invoice_ids || []).length ? el('div', { class: 'small' }, r.hub_invoice_ids.map(id => link(id, '#/invoice/' + encodeURIComponent(id))).reduce((a, x, i) => a.concat(i ? [' ', x] : [x]), [])) : null),
+          RCOLS.slice(1).map(c => el('td', { class: 'num' }, c[1](r))), el('td', {}, chip(r.status))))))) : el('p', { class: 'muted', id: 'recon-none' }, onlyProblems() ? 'Nothing to look at: every client is within the tolerance.' : 'No rows.'));
+    };
+    draw();
+    return { box, draw };
+  }
+  function drawRecon(r) {
+    if (!r.ok) return screen('Compare with Yardbook', errBox(r.error), link('‹ Invoices', '#/invoices', 'btn btn-ghost'));
+    const d = r.data, [lf, lt] = lastMonth();
+    const from = el('input', { id: 'rc-from', type: 'date', value: d.period_from || lf }), to = el('input', { id: 'rc-to', type: 'date', value: d.period_to || lt });
+    const imp = el('input', { id: 'rc-imported', type: 'checkbox' }), only = el('input', { id: 'rc-only', type: 'checkbox', checked: true });
+    const msg = el('div', { 'aria-live': 'polite' });
+    const go = btn('Compare', async () => {
+      if (!from.value || !to.value || to.value < from.value) { fill(msg, el('p', { class: 'error', role: 'alert' }, 'Pick a period (from on or before to).')); return from.focus(); }
+      go.disabled = true; fill(msg, el('p', { class: 'muted' }, 'Reading ' + (d.file || 'yardbook_compare.csv') + '…'));
+      const res = await A.call('reconcileYardbook', { period_from: from.value, period_to: to.value, include_imported: imp.checked });
+      go.disabled = false;
+      if (!res.ok) return fill(msg, errBox(res.error));
+      toast('Compared: ' + res.data.counts.Mismatch + ' mismatch(es), ' + res.data.counts.Unmatched + ' unmatched'); recon([res.data.run_id]);
+    }, 'btn-primary', { id: 'rc-go' });
+    const runs = (d.runs || []).length > 1 ? sel('rc-run', d.runs.map(x => [x.run_id, x.period_from + ' – ' + x.period_to + ' · ' + fmtWhen(x.run_at) + ' · ' + x.off + ' to look at']), d.run_id,
+      { onchange: e => { location.hash = '#/recon/' + encodeURIComponent(e.target.value); } }) : null;
+    const t = d.run_id ? reconTable(d.rows || [], () => only.checked) : null;
+    only.addEventListener('change', () => t && t.draw());
+    const c = d.counts || {}, tot = d.totals || {};
+    screen('Compare with Yardbook',
+      el('p', { class: 'muted small' }, 'Put the latest Yardbook invoice export in the WWH Migration Drive folder as ' + (d.file || 'yardbook_compare.csv') +
+        ' (the backup\'s Invoice table needs its InvoiceLine table as ' + (d.lines_file || 'yardbook_compare_lines.csv') + '; Yardbook\'s emailed invoice report works on its own). A difference over ' +
+        money(d.tolerance_cents || 500) + ' is flagged.'),
+      el('div', { class: 'grid2 tight' }, el('div', {}, ...field('From', from)), el('div', {}, ...field('To', to))),
+      el('label', { class: 'check-mini', for: 'rc-imported' }, imp, el('span', {}, 'Count imported Yardbook visits too')), go, msg,
+      d.run_id ? [el('h2', {}, 'Result'), runs ? field('Earlier runs', runs) : null,
+        el('div', { class: 'card', id: 'recon-summary' }, kv('Period', d.period_from + ' – ' + d.period_to), kv('File', d.source_file + ' (' + d.source_format + ', ' + (d.basis === 'total' ? 'totals incl. tax' : 'ex tax') + ')'),
+          kv('Clients', (c.OK || 0) + ' OK · ' + (c.Mismatch || 0) + ' mismatch · ' + (c.Unmatched || 0) + ' unmatched'),
+          kv('Yardbook / Hub visits', money(tot.yb_cents) + ' / ' + money(tot.hub_visit_cents)), kv('Hub invoices', money(tot.hub_invoice_cents))),
+        el('label', { class: 'check-mini', for: 'rc-only' }, only, el('span', {}, 'Problems only')), t.box]
+        : el('p', { class: 'muted', id: 'recon-empty' }, 'No comparison yet.'),
+      link('‹ Invoices', '#/invoices', 'btn btn-ghost'));
+  }
+
   // Pass 9: Texting (Quo): key present/absent (never the key), from number, today's count vs cap, the two switches (Owner).
   function textingBlock(q) {
     if (!q) return null;
@@ -1377,6 +1447,6 @@
 
   Object.assign(U.officeScreens, {
     dashboard, schedule, today: args => schedule(['day'].concat(args)), visit: visitDetail, clients, client: clientPage, property: propertyPage,
-    estimates, estimate: estimateEditor, invoices, invoice: invoiceDetail, approvals, settings
+    estimates, estimate: estimateEditor, invoices, invoice: invoiceDetail, approvals, settings, recon
   });
 })();

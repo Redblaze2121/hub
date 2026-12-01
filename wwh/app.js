@@ -331,7 +331,7 @@
   // Hub merge: Inbox is a top-nav tab on a laptop (nav-wide: hidden under 700 px, where the Dashboard's work row links Inbox / Pipeline / Tasks).
   const OFFICE_TABS = [['#/inbox', 'Inbox', 'nav-wide'], ['#/schedule', 'Schedule'], ['#/clients', 'Clients'], ['#/estimates', 'Estimates'], ['#/invoices', 'Invoices'], ['#/approvals', 'Approvals']];
   const TAB_OF = { stop: 'job', photo: 'job', today: 'schedule', visit: 'schedule', client: 'clients', property: 'clients', measure: 'clients', estimate: 'estimates', invoice: 'invoices',
-    pipeline: 'inbox', tasks: 'inbox' };
+    pipeline: 'inbox', tasks: 'inbox', recon: 'invoices' };
   U.crewScreens = U.crewScreens || {};
   U.officeScreens = U.officeScreens || {};
   function drawNav() {
