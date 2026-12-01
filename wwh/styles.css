@@ -402,3 +402,46 @@ body.measuring { overflow: hidden; }
 .voice-line:not(:has(.vl-price)) { grid-template-columns: minmax(0, 1fr) 64px 44px; }
 .voice-warn { margin: 4px 0; }
 .chem-list li { margin-bottom: 8px; }
+
+/* ---------- pass 12: live status pills, Day columns, assign menu, crew quick buttons, job-state banner ---------- */
+.pill { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0; max-width: 100%; padding: 3px 10px; border-radius: 999px; font-size: .8rem; font-weight: 700; line-height: 1.3; }
+.pill-d { font-weight: 600; }
+.pill-planned { background: var(--grey); color: #444; }
+.pill-live { background: #2f8a3e; color: var(--white); animation: pill-pulse 2.4s ease-in-out infinite; }
+.pill-done { background: var(--green); color: var(--white); }
+.pill-skip { background: #f6e1dc; color: var(--red); }
+.pill-skip .pill-l { text-decoration: line-through; }
+.pill-moved { background: #e6ecf5; color: #2c4a74; }
+.pill-hold { background: #fff0d4; color: #7a4f00; }
+@keyframes pill-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(47, 138, 62, .45); } 50% { box-shadow: 0 0 0 5px rgba(47, 138, 62, 0); } }
+@media (prefers-reduced-motion: reduce) { .pill-live { animation: none; } }
+.who { font-size: .85rem; color: var(--muted); }
+main:has(.daycols) { max-width: 1400px; }
+.daycols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 8px; align-items: start; }
+.daycol { border: 1px solid var(--line); border-radius: 12px; background: #f7f9f6; min-height: 120px; padding: 8px; }
+.daycol.drop-here { border-color: var(--green); background: #eef3ed; }
+.daycol-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; background: var(--grey); color: var(--ink); font-size: 1rem; }
+.daycol-h.col-warn { background: var(--amber); color: var(--white); }
+.daycol-h.col-bad { background: var(--red); color: var(--white); }
+.daycol ul { list-style: none; margin: 0; padding: 0; }
+.dcard { background: var(--white); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 0 0 8px; display: flex; flex-direction: column; gap: 4px; }
+.dcard[draggable="true"] { cursor: grab; }
+.dcard.dragging { opacity: .5; }
+.dcard a.dcard-t { color: var(--ink); text-decoration: none; font-weight: 700; overflow-wrap: anywhere; }
+.dcard .stop-sub { font-size: .9rem; color: var(--muted); overflow-wrap: anywhere; }
+.dcard-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.dcard-acts .btn { width: auto; margin: 0; padding: 6px 12px; }
+.assign-menu { display: flex; flex-direction: column; gap: 4px; border: 2px solid var(--sage); border-radius: 10px; padding: 6px; background: var(--white); }
+.assign-menu .btn { margin: 0; justify-content: flex-start; }
+.assign-menu .btn[aria-current="true"] { background: var(--sage); border-color: var(--sage); }
+@media (max-width: 700px) {
+  .daycols { grid-auto-flow: row; grid-auto-columns: auto; overflow-x: visible; }
+  .daycol { min-height: 0; }
+}
+.stop-row .row-assign { width: auto; flex: none; margin: 0; padding: 6px 10px; }
+.stop-wrap { border-bottom: 1px solid var(--line); }
+.stop-wrap > .stop-row { border-bottom: 0; }
+.quick { display: flex; gap: 8px; padding: 0 0 10px 46px; }
+.quick .btn { width: auto; flex: 1 1 0; margin: 0; }
+.badge-info { background: var(--amber); }
+.fcard-info { border-color: var(--amber); }

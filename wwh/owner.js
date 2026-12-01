@@ -12,7 +12,7 @@
  * Office sees no prices on visits (the server strips them too). */
 (function () {
   'use strict';
-  const U = window.WWHApp, { A, CFG, CREWS, SKIP_REASONS, el, btn, link, ext, chip, toast, screen, fmtWhen, addr, fullAddr, mapsUrl, stopMaps, cleanTitle, stopTitle, stopSub, routeLegs, staticMapUrl, errMsg, money, ymdAdd, dow, kv, store } = U;
+  const U = window.WWHApp, { A, CFG, CREWS, SKIP_REASONS, el, btn, link, ext, chip, pill, toast, screen, fmtWhen, addr, fullAddr, mapsUrl, stopMaps, cleanTitle, stopTitle, stopSub, routeLegs, staticMapUrl, errMsg, money, ymdAdd, dow, kv, store } = U;
   const isOwner = () => U.me().role === 'Owner';
   const KINDS = ['Recurring', 'OneOff', 'Robot', 'Commercial'];
   const KIND_LABEL = { Recurring: 'Recurring service', OneOff: 'One-off job', Robot: 'Robot rental', Commercial: 'Commercial' };
@@ -44,17 +44,86 @@
   const nice = d => dow(d) + ' ' + new Date(d + 'T12:00:00Z').toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const isTask = v => v.kind === 'Task';
 
-  function visitRow(s, n) {
-    const v = s.visit, task = isTask(v);
-    return el('li', { class: 'stop-row' + (task ? ' stop-task' : '') },
-      el('a', { class: 'stop', href: '#/visit/' + encodeURIComponent(v.visit_id) },
-        el('span', { class: 'num' }, String(n)),
-        el('span', { class: 'stop-main' }, el('strong', {}, stopTitle(s)),
-          el('span', { class: 'stop-sub' }, task ? 'Task · ' + (v.crew || '') + (v.est_minutes ? ' · ' + v.est_minutes + ' min' : '') : stopSub(s)),
-          v.kind === 'Makeup' ? el('span', { class: 'muted' }, 'Rain makeup') : null,
-          v.skip_reason ? el('span', { class: 'muted' }, 'Reason: ' + v.skip_reason) : null),
-        chip(v.status)),
-      stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null);
+  // opts.assign = {team, reload}: the Day list gets the same "Assign ▾" menu as the Columns cards (pass 12).
+  function visitRow(s, n, opts) {
+    const v = s.visit, task = isTask(v), host = el('div', { class: 'menu-host' });
+    const canAssign = opts && opts.assign && ASSIGNABLE.indexOf(v.status) >= 0;
+    return el('li', { class: 'stop-wrap' + (task ? ' stop-task' : ''), 'data-id': v.visit_id },
+      el('div', { class: 'stop-row' },
+        el('a', { class: 'stop', href: '#/visit/' + encodeURIComponent(v.visit_id) },
+          el('span', { class: 'num' }, String(n)),
+          el('span', { class: 'stop-main' }, el('strong', {}, stopTitle(s)),
+            el('span', { class: 'stop-sub' }, task ? 'Task · ' + (v.crew || '') + (v.est_minutes ? ' · ' + v.est_minutes + ' min' : '') : stopSub(s)),
+            s.who ? el('span', { class: 'who' }, s.who) : null,
+            v.kind === 'Makeup' ? el('span', { class: 'muted' }, 'Rain makeup') : null),
+          pill(v)),
+        stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null,
+        canAssign ? btn(s.col ? 'Reassign ▾' : 'Assign ▾', () => assignMenu(s, opts.assign.team, host, opts.assign.reload), 'btn-ghost row-assign', { 'aria-haspopup': 'true', 'aria-label': (s.col ? 'Reassign: ' : 'Assign: ') + stopTitle(s) }) : null),
+      host);
+  }
+
+  /* ---------- pass 12: assign (Day columns, Day list, visit page) ---------- */
+  const ASSIGNABLE = ['Planned', 'Moved', 'InProgress', 'Hold'];
+  // Who can take a stop: active crew first, then the Owner (and Office) — one tap each; "Unassigned" takes it off everyone.
+  const assignees = team => (team || []).filter(e => e.role === 'Crew').concat((team || []).filter(e => e.role !== 'Crew'));
+  async function assignTo(s, empId, reload) {
+    const v = s.visit, res = await A.call('assignVisit', { visit_id: v.visit_id, employee_id: empId });
+    if (!res.ok) { toast(errMsg(res.error)); return false; }
+    toast(empId ? 'Assigned to ' + (res.data.who || empId) + ': ' + stopTitle(s) : 'Unassigned: ' + stopTitle(s));
+    A.forceFresh(); reload();
+    return true;
+  }
+  function assignMenu(s, team, host, reload) {
+    if (host.firstChild) { fill(host); return; }   // a second tap closes it
+    const cur = s.col || '';
+    fill(host, el('div', { class: 'assign-menu', role: 'menu', 'aria-label': 'Assign ' + stopTitle(s) },
+      assignees(team).map(e => btn(e.name + (e.role !== 'Crew' ? ' (' + e.role + ')' : e.crew ? ' · ' + e.crew : ''), () => { fill(host); assignTo(s, e.employee_id, reload); }, 'btn-ghost',
+        { role: 'menuitem', 'data-emp': e.employee_id, 'aria-current': e.employee_id === cur ? 'true' : false })),
+      btn('Unassigned', () => { fill(host); assignTo(s, '', reload); }, 'btn-ghost', { role: 'menuitem', 'data-emp': '', 'aria-current': cur === '' ? 'true' : false })));
+    const first = host.querySelector('button'); if (first) first.focus();
+  }
+
+  /**
+   * Day as crew columns (pass 12): Unassigned + one column per active Crew employee (+ the Owner / Office when a stop is theirs). The server
+   * says which column a stop is in (getSchedule stop.col: an assigned person, else the one active member of its crew, else ''). Desktop drags
+   * a card to another column (HTML5 drag and drop); every width has the one-tap "Assign ▾" menu; at <= 700 px the columns stack.
+   */
+  const UNASSIGNED_WARN = 2, UNASSIGNED_BAD = 4;
+  const openForCount = s => ['Planned', 'Moved'].indexOf(s.visit.status) >= 0;
+  function dayColumns(stops, team, crew, reload) {
+    const narrow = window.matchMedia('(max-width: 700px)').matches;
+    const cols = [{ id: '', name: 'Unassigned' }].concat(team.filter(e => e.role === 'Crew' && (!crew || e.crew === crew)).map(e => ({ id: e.employee_id, name: e.name, sub: e.crew })));
+    const known = {}; cols.forEach(c => { known[c.id] = true; });
+    stops.forEach(s => { const e = team.find(x => x.employee_id === s.col); if (s.col && !known[s.col] && e) { known[s.col] = true; cols.push({ id: e.employee_id, name: e.name, sub: e.role !== 'Crew' ? e.role : e.crew }); } });
+    let dragId = '';
+    const box = el('div', { class: 'daycols', id: 'daycols' });
+    cols.forEach(c => {
+      const mine = stops.filter(s => (s.col || '') === c.id && (c.id || known[s.col || ''] || !s.col)), open = mine.filter(openForCount).length;
+      const tone = c.id === '' ? (open >= UNASSIGNED_BAD ? ' col-bad' : open >= UNASSIGNED_WARN ? ' col-warn' : '') : '';
+      const col = el('section', { class: 'daycol', 'data-col': c.id, 'aria-label': c.name + ': ' + mine.length + ' stop(s)',
+        ondragover: e => { if (narrow) return; e.preventDefault(); col.classList.add('drop-here'); },
+        ondragleave: () => { col.classList.remove('drop-here'); },
+        ondrop: e => { if (narrow) return; e.preventDefault(); col.classList.remove('drop-here');
+          let id = dragId; try { id = (e.dataTransfer && e.dataTransfer.getData('text/plain')) || dragId; } catch (x) { /* old browsers */ }
+          const s = stops.find(x => x.visit.visit_id === id); dragId = '';
+          if (s && (s.col || '') !== c.id && ASSIGNABLE.indexOf(s.visit.status) >= 0) assignTo(s, c.id, reload); } },
+        el('h2', { class: 'daycol-h' + tone, id: c.id ? 'col-' + c.id : 'col-unassigned' }, el('span', {}, c.name), el('span', { class: 'small' }, c.id ? String(mine.length) : open + ' open')),
+        el('ul', {}, mine.map(s => {
+          const v = s.visit, host = el('div', { class: 'menu-host' }), can = ASSIGNABLE.indexOf(v.status) >= 0;
+          const li = el('li', { class: 'dcard' + (isTask(v) ? ' stop-task' : ''), 'data-id': v.visit_id, draggable: !narrow && can ? 'true' : false,
+            ondragstart: e => { dragId = v.visit_id; li.classList.add('dragging'); try { e.dataTransfer.setData('text/plain', v.visit_id); e.dataTransfer.effectAllowed = 'move'; } catch (x) { /* old browsers */ } },
+            ondragend: () => { li.classList.remove('dragging'); } },
+            el('a', { class: 'dcard-t', href: '#/visit/' + encodeURIComponent(v.visit_id) }, stopTitle(s)),
+            el('span', { class: 'stop-sub' }, isTask(v) ? 'Task' + (v.est_minutes ? ' · ' + v.est_minutes + ' min' : '') : stopSub(s) || 'No address'),
+            el('span', {}, pill(v)), s.who ? el('span', { class: 'who' }, s.who) : null,
+            el('div', { class: 'dcard-acts' }, stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-sm') : null,
+              can ? btn(s.col ? 'Reassign ▾' : 'Assign ▾', () => assignMenu(s, team, host, reload), 'btn-ghost btn-sm', { 'aria-haspopup': 'true', 'aria-label': (s.col ? 'Reassign: ' : 'Assign: ') + stopTitle(s) }) : null),
+            host);
+          return li;
+        }), mine.length ? null : el('li', { class: 'muted small' }, 'No stops.')));
+      box.append(col);
+    });
+    return box;
   }
 
   function rainPanel(panel, date, reload) {
@@ -180,8 +249,13 @@
     const prevD = step ? ymdAdd(date, -step) : ymdAdd(date.slice(0, 8) + '01', -1).slice(0, 8) + '01', nextD = step ? ymdAdd(date, step) : ymdAdd(date.slice(0, 8) + '28', 7).slice(0, 8) + '01';
     const panel = el('div', { class: 'panel', hidden: true });
     const crewSel = sel('crew-filter', [['', 'All crews']].concat(CREWS), crew, { onchange: e => { store.set('crewFilter', e.target.value); reload(); } });
+    // pass 12: Day as crew Columns (default on a laptop) or the List (default on a phone); the choice is remembered on this device
+    const dayView = ['list', 'columns'].indexOf(store.get('dayView')) >= 0 ? store.get('dayView') : (window.matchMedia('(max-width: 700px)').matches ? 'list' : 'columns');
+    const dayToggle = mode === 'day' ? el('div', { class: 'seg', role: 'group', 'aria-label': 'Day as', id: 'day-view' },
+      btn('List', () => { store.set('dayView', 'list'); reload(); }, 'btn-toggle', { 'aria-pressed': String(dayView === 'list') }),
+      btn('Columns', () => { store.set('dayView', 'columns'); reload(); }, 'btn-toggle', { 'aria-pressed': String(dayView === 'columns') })) : null;
     const top = [flagsBar(),
-      viewSeg(mode, date, go),
+      viewSeg(mode, date, go), dayToggle,
       el('div', { class: 'row between' }, el('a', { href: go(mode, prevD), class: 'btn btn-ghost btn-sm', 'aria-label': 'Previous ' + mode }, '‹'),
         el('strong', { class: 'sched-title' }, mode === 'day' ? nice(date) : mode === 'week' ? 'Week of ' + nice(mondayOf(date)) : monthName(date)),
         el('a', { href: go(mode, nextD), class: 'btn btn-ghost btn-sm', 'aria-label': 'Next ' + mode }, '›')),
@@ -192,10 +266,10 @@
       panel];
     screen('Schedule', top, el('p', { class: 'muted' }, 'Loading…'));
     const { from, to } = scheduleWindow([mode, date]);
-    return U.swr([['getSchedule', { from, to }]], ([r]) => drawSchedule(r, { mode, date, from, to, crew, top, reload, go }));
+    return U.swr([['getSchedule', { from, to }]], ([r]) => drawSchedule(r, { mode, date, from, to, crew, top, reload, go, dayView }));
   }
 
-  function drawSchedule(r, { mode, date, from, to, crew, top, reload, go }) {
+  function drawSchedule(r, { mode, date, from, to, crew, top, reload, go, dayView }) {
     if (!r.ok) return screen('Schedule', top, errBox(r.error), btn('Try again', reload, 'btn-primary'));
     const stops = r.data.stops.filter(s => !crew || s.visit.crew === crew);
     const byDay = {};
@@ -203,12 +277,13 @@
     const count = st => stops.filter(s => s.visit.status === st).length;
     let body;
     if (mode === 'day') {
-      const groups = {};
+      const groups = {}, team = r.data.team || [], assign = { team, reload };
       stops.forEach(s => { const k = s.visit.crew || 'Unassigned'; (groups[k] = groups[k] || []).push(s); });
       body = [el('p', { class: 'muted' }, stops.length + ' stops · ' + count('Done') + ' done · ' + count('Skipped') + ' skipped'),
-        Object.keys(groups).sort().map(k => el('section', {}, el('h2', {}, k + ' (' + groups[k].length + ')'),
-          el('ul', { class: 'stops' }, groups[k].map((s, i) => visitRow(s, s.visit.route_order || i + 1))))),
-        stops.length ? null : el('p', { class: 'muted' }, 'Nothing on this day.')];
+        dayView === 'columns' ? dayColumns(stops, team, crew, reload)
+          : Object.keys(groups).sort().map(k => el('section', {}, el('h2', {}, k + ' (' + groups[k].length + ')'),
+            el('ul', { class: 'stops' }, groups[k].map((s, i) => visitRow(s, s.visit.route_order || i + 1, { assign }))))),
+        stops.length || dayView === 'columns' ? null : el('p', { class: 'muted' }, 'Nothing on this day.')];
     } else if (mode === 'week') {
       const days = []; for (let d = from; d <= to; d = ymdAdd(d, 1)) days.push(d);
       body = days.map(d => el('section', { class: 'week-day' }, el('h2', {}, link(nice(d) + ' (' + (byDay[d] || []).length + ')', go('day', d))),
@@ -322,8 +397,9 @@
         el('span', { class: 'grip', 'aria-hidden': 'true', title: 'Drag to reorder' }, '⠿'),
         el('span', { class: 'num' }, String(i + 1)),
         el('a', { class: 'stop-main', href: '#/visit/' + encodeURIComponent(v.visit_id) }, el('strong', {}, t),
-          el('span', { class: 'stop-sub' }, v.kind === 'Task' ? 'Task' + (v.est_minutes ? ' · ' + v.est_minutes + ' min' : '') : stopSub(s))),
-        chip(v.status),
+          el('span', { class: 'stop-sub' }, v.kind === 'Task' ? 'Task' + (v.est_minutes ? ' · ' + v.est_minutes + ' min' : '') : stopSub(s)),
+          s.who ? el('span', { class: 'who' }, s.who) : null),
+        pill(v),
         btn('📌', async e => {
           const b = e.currentTarget, want = v.pinned !== true;
           b.disabled = true;
@@ -371,6 +447,23 @@
     const out = el('div', {});
     const closeBtn = () => btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost');
     const canMove = v.status === 'Planned' || v.status === 'Moved', canSkip = ['Planned', 'Moved', 'InProgress'].indexOf(v.status) >= 0;
+    // pass 12: Reassign (assignVisit) — one tap per person; the server refuses Done / Skipped stops
+    const reassign = () => {
+      panel.hidden = false;
+      const cur = d.col || '';
+      fill(panel, el('h2', {}, 'Reassign to'), el('div', { class: 'assign-menu', role: 'menu', id: 'reassign-menu' },
+        assignees(d.team).map(e => btn(e.name + (e.role !== 'Crew' ? ' (' + e.role + ')' : e.crew ? ' · ' + e.crew : ''), async () => {
+          const res = await A.call('assignVisit', { visit_id: v.visit_id, employee_id: e.employee_id });
+          if (!res.ok) return fill(out, errBox(res.error));
+          toast('Assigned to ' + e.name); A.forceFresh(); reload();
+        }, 'btn-ghost', { role: 'menuitem', 'data-emp': e.employee_id, 'aria-current': e.employee_id === cur ? 'true' : false })),
+        btn('Unassigned', async () => {
+          const res = await A.call('assignVisit', { visit_id: v.visit_id, employee_id: '' });
+          if (!res.ok) return fill(out, errBox(res.error));
+          toast('Unassigned'); A.forceFresh(); reload();
+        }, 'btn-ghost', { role: 'menuitem', 'data-emp': '' })), out, closeBtn());
+      const first = panel.querySelector('.assign-menu button'); if (first) first.focus();
+    };
     const move = () => {
       const di = el('input', { id: 'move-date', type: 'date', value: v.date });
       panel.hidden = false;
@@ -401,12 +494,13 @@
     const tl = d.timeline || [];
     const title = cleanTitle(v.title), ruleT = d.rule ? cleanTitle(d.rule.title) : '';
     screen(title || (task ? 'Task' : 'Visit'),
-      el('div', { class: 'row between' }, chip(v.status), el('span', { class: 'muted' }, (task ? 'Task' : v.kind) + ' · ' + v.visit_id)),
+      el('div', { class: 'row between' }, pill(v), el('span', { class: 'muted' }, (task ? 'Task' : v.kind) + ' · ' + v.visit_id)),
       el('div', { class: 'card' },
         task ? kv('Client', 'None (task)') : kv('Client', v.client_id ? link(d.client_name || v.client_id, '#/client/' + encodeURIComponent(v.client_id)) : '—'),
         p ? kv('Property', link(addr(p) || p.property_id, '#/property/' + encodeURIComponent(p.property_id))) : null,
         kv('Date', nice(v.date) + (v.original_date && v.original_date !== v.date ? ' (was ' + v.original_date + ')' : '')),
         kv('Crew', [v.crew, v.assigned_ids].filter(Boolean).join(' · ')),
+        d.who ? kv('Who', d.who) : null,
         v.est_minutes ? kv('Planned', v.est_minutes + ' min') : null,
         v.skip_reason ? kv('Skip reason', v.skip_reason) : null,
         v.started_at ? kv('Started', fmtWhen(v.started_at)) : null, v.done_at ? kv('Done', fmtWhen(v.done_at)) : null,
@@ -421,6 +515,7 @@
       v.notes ? el('div', { class: 'note' }, v.notes) : null,
       el('div', { class: 'grid2' },
         btn('Move…', move, 'btn-ghost', { disabled: !canMove }), btn('Skip…', skip, 'btn-amber', { disabled: !canSkip }),
+        ASSIGNABLE.indexOf(v.status) >= 0 && d.team ? btn('Reassign…', reassign, 'btn-ghost', { id: 'visit-reassign' }) : null,
         task ? null : btn('Link to agreement…', linkAg, 'btn-ghost'),
         d.maps_url ? ext('Open in Maps', d.maps_url, 'btn btn-ghost') : null),
       panel,
@@ -861,6 +956,9 @@
       owner && f.ar_over_30 ? fcard(f.ar_over_30, 'Owed over 30 days', money(f.ar_over_30_cents), '#/invoices/open', 'warn', 'flag-ar30') : null,
       f.not_done_by_eod ? fcard(f.not_done_by_eod, 'Not done by 5 pm', 'still open today', '#/schedule/day/' + day, 'bad', 'flag-eod') : null,
       f.rain_makeups ? fcard(f.rain_makeups, 'Rain makeups', 'waiting to be done', '#/schedule/week/' + day, 'warn', 'flag-rain') : null,
+      // pass 12: open stops today in the Day columns' Unassigned column (amber from 2, red from 4, like the column header)
+      f.unassigned_today >= UNASSIGNED_WARN ? fcard(f.unassigned_today, 'Unassigned today: ' + f.unassigned_today, 'nobody is on these stops yet', '#/schedule/day/' + day,
+        f.unassigned_today >= UNASSIGNED_BAD ? 'bad' : 'warn', 'flag-unassigned') : null,
       // pass 11: robots with an open problem / due a blade change (Robots.gs robotFlags_) -> #/robots
       f.robots && (f.robots.errors || f.robots.blade_due) ? fcard(f.robots.errors + f.robots.blade_due, 'Robots', f.robots.errors + ' error' + (f.robots.errors === 1 ? '' : 's') + ' / ' + f.robots.blade_due + ' blade-change due', '#/robots', f.robots.errors ? 'bad' : 'warn', 'flag-robots') : null,
       (f.heartbeats || []).length ? fcard(f.heartbeats.length, 'Jobs late or failing', f.heartbeats.map(h => h.job + ' (' + h.status + ')').join(', '), owner ? '#/settings' : '#/schedule', 'bad', 'flag-jobs') : null

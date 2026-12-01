@@ -47,6 +47,28 @@
   const link = (label, href, cls) => el('a', { href, class: cls || '' }, label);
   const ext = (label, href, cls) => el('a', { href, class: cls || '', target: '_blank', rel: 'noopener' }, label);
   const chip = s => { const m = STATUS[s] || [s || '—', 'planned']; return el('span', { class: 'chip chip-' + m[1] }, m[0]); };
+  // Pass 12: a visit's live status pill (owner Schedule / Routing / visit page, crew Route / Job / All jobs). Planned grey; In progress green
+  // with a soft pulse and the start time; Done dark green with ✓ and start–done times; Skipped red with the reason struck through the label;
+  // Moved; Hold (payment). o.status / o.startedAt override the visit's own (the crew phone's taps not yet folded). .pill-l = the label.
+  const SKIP_LABEL = { Rain: 'Rain', Holiday: 'Holiday', ClientRequest: 'Client asked', NoAccess: 'No access', Other: 'Other' };
+  function timeRange(a, b) {
+    const x = fmtTime(a), y = fmtTime(b), sx = / ?[AP]M$/i.exec(x), sy = / ?[AP]M$/i.exec(y);
+    if (!x) return y;
+    if (!y) return x;
+    return (sx && sy && sx[0].toUpperCase() === sy[0].toUpperCase() ? x.slice(0, -sx[0].length) : x) + '–' + y;
+  }
+  function pill(v, o) {
+    o = o || {};
+    const st = o.status || (v && v.status) || 'Planned', started = o.startedAt || (v && v.started_at) || '', done = (v && v.done_at) || o.doneAt || '';
+    let cls = 'planned', label = st, detail = '';
+    if (st === 'InProgress') { cls = 'live'; label = 'In progress'; detail = started ? ' — clocked in ' + fmtTime(started) : ''; }
+    else if (st === 'Done') { cls = 'done'; label = '✓ Done'; detail = started || done ? ' ' + timeRange(started, done) : ''; }
+    else if (st === 'Skipped') { cls = 'skip'; label = 'Skipped'; detail = v && v.skip_reason ? ' — ' + (SKIP_LABEL[v.skip_reason] || v.skip_reason) : ''; }
+    else if (st === 'Moved') { cls = 'moved'; label = 'Moved'; }
+    else if (st === 'Hold') { cls = 'hold'; label = 'Hold'; detail = ' (payment)'; }
+    else if (st === 'Cancelled') { cls = 'planned'; label = 'Cancelled'; }
+    return el('span', { class: 'pill pill-' + cls, 'data-status': st }, el('span', { class: 'pill-l' }, label), detail ? el('span', { class: 'pill-d' }, detail) : null);
+  }
   const isCrew = () => !!me && me.role === 'Crew';
   const toast = msg => { const t = el('div', { class: 'toast', role: 'status' }, msg); document.body.append(t); setTimeout(() => t.remove(), 2600); };
 
@@ -493,7 +515,7 @@
     signInScreen();
   }
 
-  Object.assign(U, { Q, A, CFG, STATUS, SKIP_REASONS, CREWS, HOME_ROUTE, homeRoute, cleanTitle, stopTitle, stopSub, routeLegs, staticMapUrl, el, btn, link, ext, chip, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
+  Object.assign(U, { Q, A, CFG, STATUS, SKIP_REASONS, CREWS, HOME_ROUTE, homeRoute, cleanTitle, stopTitle, stopSub, routeLegs, staticMapUrl, el, btn, link, ext, chip, pill, timeRange, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
     mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, clockDo, loadToday, position, clockedIn: () => !!clockOn(clock), openSheet, closeSheet, render, swr, prefetch, showNotice, hideNotice,
     navSeq: () => navSeq,
     me: () => me, sync: () => sync, onEnter: f => enterHooks.push(f) });
