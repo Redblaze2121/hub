@@ -921,6 +921,12 @@
   const fcard = (n, label, sub, href, tone, id) => el('a', { class: 'fcard' + (tone ? ' fcard-' + tone : ''), href, id: id || false },
     el('strong', { class: 'fcard-n' }, String(n)), el('span', { class: 'fcard-l' }, label), sub ? el('span', { class: 'fcard-s' }, sub) : null);
 
+  function jobCard(hbs, status, word, tone, id, owner) {
+    const jobs = (hbs || []).filter(h => h.status === status);
+    if (!jobs.length) return null;
+    return fcard(jobs.length, word + ': ' + jobs.map(h => h.job).join(', '), status === 'NotRun' ? 'since the triggers were installed; informational' : status === 'Failed' ? 'last run threw: ' + (jobs[0].last_error || 'see the editor log') : 'no success in twice its interval',
+      owner ? '#/settings' : '#/schedule', tone, id);
+  }
   function capChart(c, dayMin) {
     const W = 300, top = 16, base = 66, full = base - top, col = W / 5, bw = 36;
     const label = c.crew + ' this week: ' + c.days.map((d, i) => WEEK[i] + ' ' + hrs(d.used_minutes) + ' of ' + hrs(d.avail_minutes || dayMin) + ' h').join(', ');
@@ -961,7 +967,9 @@
         f.unassigned_today >= UNASSIGNED_BAD ? 'bad' : 'warn', 'flag-unassigned') : null,
       // pass 11: robots with an open problem / due a blade change (Robots.gs robotFlags_) -> #/robots
       f.robots && (f.robots.errors || f.robots.blade_due) ? fcard(f.robots.errors + f.robots.blade_due, 'Robots', f.robots.errors + ' error' + (f.robots.errors === 1 ? '' : 's') + ' / ' + f.robots.blade_due + ' blade-change due', '#/robots', f.robots.errors ? 'bad' : 'warn', 'flag-robots') : null,
-      (f.heartbeats || []).length ? fcard(f.heartbeats.length, 'Jobs late or failing', f.heartbeats.map(h => h.job + ' (' + h.status + ')').join(', '), owner ? '#/settings' : '#/schedule', 'bad', 'flag-jobs') : null
+      // pass 12: three job states, same words as the Schedule banner. Not yet run = amber and informational; Failed / Late = red.
+      jobCard(f.heartbeats, 'Failed', 'Failed', 'bad', 'flag-jobs-failed', owner), jobCard(f.heartbeats, 'Late', 'Late', 'bad', 'flag-jobs-late', owner),
+      jobCard(f.heartbeats, 'NotRun', 'Not yet run', 'warn', 'flag-jobs-notrun', owner)
     ].filter(Boolean);
     const today_ = d.today || { crews: [] }, est = d.estimates || {}, leads = d.leads || {};
     const rev = owner && d.revenue ? d.revenue : null, ch = rev ? pct(rev.mtd.total_cents, rev.ly.total_cents) : null;
@@ -1086,7 +1094,11 @@
       const f = r.data, items = [[f.approvals_waiting, 'Approvals waiting', '#/approvals'], [f.call_list, 'Call list', '#/invoices/open'],
         [f.on_hold, 'On hold', '#/invoices/open'], [f.push_failures, 'Push failures', '#/approvals']].filter(x => x[0] > 0)
         .map(x => link(x[1] + ' ' + x[0], x[2], 'badge' + (x[1] === 'Approvals waiting' ? '' : ' badge-warn')));
-      if (f.late_jobs && f.late_jobs.length) items.push(link('Late: ' + f.late_jobs.join(', '), isOwner() ? '#/settings' : '#/schedule', 'badge badge-bad'));
+      // pass 12: job banner — red "Failed: …" and "Late: …", amber "Not yet run: …" (informational: no turn yet since installTriggers)
+      const to = isOwner() ? '#/settings' : '#/schedule';
+      if ((f.failed_jobs || []).length) items.push(link('Failed: ' + f.failed_jobs.join(', '), to, 'badge badge-bad job-failed'));
+      if ((f.late_jobs || []).length) items.push(link('Late: ' + f.late_jobs.join(', '), to, 'badge badge-bad job-late'));
+      if ((f.not_run_jobs || []).length) items.push(link('Not yet run: ' + f.not_run_jobs.join(', '), to, 'badge badge-info job-notrun'));
       fill(box, items);
     });
     return box;
