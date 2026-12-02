@@ -325,33 +325,39 @@
    * swr([[fn, args], ...], draw, opts): draw(replies) at once from the saved copies, then refresh in the background
    * (not when every copy is under a minute old) and draw again only if something changed. A failed refresh keeps the copy
    * on screen and says so in the notice line. draw gets replies shaped like A.call's ({ok, data} | {ok:false, error}).
+   * Pass 15: when only SOME parts have a saved copy, those draw at once and each missing part is a placeholder reply
+   * ({ok:false, loading:true, error:{code:'loading', message:'Loading…'}}) until the network fills it. "Changed" compares
+   * revisions (A.rev: the JSON without generated_at / cached / ms / reads / section_ages), so a reply that differs only in
+   * when it was made does not redraw the screen.
    */
+  const LOADING = { ok: false, loading: true, error: { code: 'loading', message: 'Loading…' } };
   async function swr(reqs, draw, opts) {
     const seq = navSeq, keys = reqs.map(([f, a]) => A.keyOf(f, a));
     const hits = await Promise.all(keys.map(k => A.cacheGet(k).catch(() => null)));
-    const all = hits.every(Boolean), here = () => seq === navSeq;
-    if (all && here()) {
-      const at = Math.min(...hits.map(h => h.at));
+    const all = hits.every(Boolean), some = hits.some(Boolean), here = () => seq === navSeq;
+    const oldest = () => Math.min(...hits.filter(Boolean).map(h => h.at));
+    if (some && here()) {
+      const at = oldest();
       lastFresh = at; drawSync();
-      await draw(hits.map(h => ({ ok: true, data: h.data })), { cached: true, at });
-      if (hits.every(A.isFresh)) return;
+      await draw(hits.map(h => (h ? { ok: true, data: h.data } : LOADING)), { cached: true, at, partial: !all });
+      if (all && hits.every(A.isFresh)) return;
     }
     const res = await Promise.all(reqs.map(([f, a]) => A.fetchFor(f, a, opts && opts.callOpts)));
     if (!here()) return;
-    const bad = res.find(r => !r.ok);
-    if (all) {
-      if (bad) showNotice('Showing the copy from ' + ago(Math.min(...hits.map(h => h.at))) + '. ' + errMsg(bad.error));
-      const changed = res.some((r, i) => r.ok && JSON.stringify(r.data) !== JSON.stringify(hits[i].data));
+    const bad = res.find((r, i) => !r.ok && hits[i]);
+    if (some) {
+      if (bad) showNotice('Showing the copy from ' + ago(oldest()) + '. ' + errMsg(bad.error));
+      const changed = !all || res.some((r, i) => r.ok && A.rev(r.data) !== A.rev(hits[i].data));
       if (!changed) return;
-      const merged = res.map((r, i) => (r.ok ? r : { ok: true, data: hits[i].data }));
-      if (busy() && !(opts && opts.always)) {
+      const merged = res.map((r, i) => (r.ok || !hits[i] ? r : { ok: true, data: hits[i].data }));
+      if (all && busy() && !(opts && opts.always)) {
         showNotice('Newer data is ready.');
         notice.append(' ', btn('Show it', () => { hideNotice(); draw(merged, { cached: false, changed: true }); }, 'btn-ghost btn-sm'));
         return;
       }
       return draw(merged, { cached: false, changed: true });
     }
-    return draw(res.map((r, i) => (r.ok || !hits[i] ? r : { ok: true, data: hits[i].data })), { cached: false });
+    return draw(res, { cached: false });
   }
   /** Warm the cache for a likely next screen, quietly (no "Updated" change, no redraw). Skipped when the copy is fresh. */
   async function prefetch(fn, args) {
@@ -400,18 +406,22 @@
     if (!A.isMock) A.renderButton(box).catch(e => box.replaceChildren(el('p', { class: 'error' }, e.message)));
   }
 
+  // Pass 15: the enter hooks (crew local state, geo reset, voice button) do not depend on each other, so they run together, with the crew
+  // clock load beside them. Owner / Office have no clock control: their clock state loads after the first screen is on its way.
   const enterHooks = [];
   async function enter(who, booting) {
     me = who; me.email = String(me.email || '').toLowerCase();
-    document.body.className = isCrew() ? 'role-crew' : 'role-office';
-    for (const f of enterHooks) await f(me);
-    await loadClock();
+    const crew = isCrew();
+    document.body.className = crew ? 'role-crew' : 'role-office';
+    if (!crew) clock = null;
+    await Promise.all(enterHooks.map(f => Promise.resolve().then(() => f(me))).concat(crew ? [loadClock()] : []));
     Q.setUser(me.email);
     clockEvent();
     drawAvatar(); drawClock();
     if (!booting) refreshServerHours();   // on open the bootstrap reply carries the hours
     const home = homeRoute();
     if (!location.hash || location.hash === '#/') location.hash = home; else render();
+    if (!crew) setTimeout(() => { if (me === who) loadClock().then(clockEvent).catch(() => {}); }, 0);
   }
 
   /* ---------- logo = Home button ---------- */

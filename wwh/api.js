@@ -201,6 +201,21 @@
   };   // a mutation not listed here (adminImport) clears everything
   let cdbp = null, forceUntil = 0;
   const pending = {};
+  /* Pass 15 (perf review #3):
+   *   mem       an in-memory Map above IndexedDB: a tab switch reads the copy from memory (cloned, so a screen that edits what it drew
+   *             never edits the cache), IndexedDB only on the first read of a key in this page load.
+   *   reading   every read in flight, by key: two screens (or a screen and a prefetch) asking for the same thing share one call.
+   *   gen       the cache generation. A successful mutation (invalidate) and sign-out bump it, drop the in-flight reads and the primed
+   *             bootstrap parts, and a reply that was asked for under an older generation is returned but never cached, so a request
+   *             that started before a change can't put the old answer back. */
+  const mem = new Map(), reading = {};
+  let gen = 0;
+  const clone = v => (v === undefined || v === null ? v : typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
+  function bumpGen() {
+    gen++;
+    Object.keys(reading).forEach(k => { delete reading[k]; });
+    Object.keys(pending).forEach(k => { delete pending[k]; });
+  }
   function cdb() {
     if (cdbp) return cdbp;
     cdbp = new Promise((ok, fail) => {
@@ -223,38 +238,57 @@
   const who = () => (isMock ? 'mock:' + (window.WWHMock ? window.WWHMock.getRole() : '') : String(claims(token).email || '').toLowerCase());
   function sortKeys(o) { if (!o || typeof o !== 'object' || Array.isArray(o)) return o; const r = {}; Object.keys(o).sort().forEach(k => { r[k] = sortKeys(o[k]); }); return r; }
   const keyOf = (fn, args) => who() + '|' + fn + '|' + JSON.stringify(sortKeys(args || {}));
-  const cacheGet = key => ctx('readonly', s => s.get(key));
-  const cachePut = (key, data) => ctx('readwrite', s => s.put({ data, at: Date.now() }, key));
+  async function cacheGet(key) {
+    if (mem.has(key)) return clone(mem.get(key));
+    const g0 = gen, hit = await ctx('readonly', s => s.get(key));
+    if (hit && g0 === gen && !mem.has(key)) mem.set(key, hit);
+    return hit;
+  }
+  function cachePut(key, data) {
+    const rec = { data: clone(data), at: Date.now() };
+    mem.set(key, rec);
+    return ctx('readwrite', s => s.put(rec, key));
+  }
   async function invalidate(fn) {
-    const fns = INVALIDATES[fn], me = who() + '|';
+    const fns = INVALIDATES[fn], me = who() + '|', hit = k => k.indexOf(me) === 0 && (!fns || fns.indexOf(k.slice(me.length).split('|')[0]) >= 0);
+    bumpGen();
+    [...mem.keys()].forEach(k => { if (hit(k)) mem.delete(k); });
     await ctx('readwrite', s => { const r = s.openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return;
-      const k = String(c.key), f = k.slice(me.length).split('|')[0];
-      if (k.indexOf(me) === 0 && (!fns || fns.indexOf(f) >= 0)) c.delete();
+      if (hit(String(c.key))) c.delete();
       c.continue(); }; return null; });
   }
-  const clearCache = () => ctx('readwrite', s => s.clear());
+  const clearCache = () => { bumpGen(); mem.clear(); return ctx('readwrite', s => s.clear()); };
   /** Background-refresh even fresh entries for the next ms (Sync now, Refresh buttons). */
   const forceFresh = ms => { forceUntil = Date.now() + (ms || 3000); };
   const forced = () => Date.now() <= forceUntil;
   const isFresh = hit => !!hit && Date.now() - hit.at < FRESH_MS && !forced();
 
-  /** The server reply for (fn, args): a primed bootstrap part if one is on the way, else a call. A good reply is cached. */
+  /**
+   * The server reply for (fn, args): a primed bootstrap part if one is on the way (prime caches it), else the same read already in
+   * flight, else a call. A good reply is cached once, and only if no mutation / sign-out happened since it was asked for.
+   */
   async function fetchFor(fn, args, opts) {
     const key = keyOf(fn, args);
-    let r = pending[key] ? await pending[key] : null;
-    if (!r) r = await call(fn, args, opts);
-    if (r && r.ok) await cachePut(key, r.data);
-    return r;
+    if (pending[key]) { const r = await pending[key]; if (r) return r; }
+    if (reading[key]) return reading[key];
+    const g0 = gen;
+    const p = call(fn, args, opts).then(async r => { if (r && r.ok && g0 === gen) await cachePut(key, r.data); return r; });
+    reading[key] = p;
+    try { return await p; } finally { if (reading[key] === p) delete reading[key]; }
   }
   /** parts: {key: [fn, args]} answered by one promise that resolves to a reply whose data has those parts by key. */
   function prime(parts, promise) {
+    const g0 = gen;
     Object.keys(parts).forEach(name => {
       const [fn, args] = parts[name], key = keyOf(fn, args);
       const p = promise.then(r => (r && r.ok ? (r.data[name] === undefined ? null : { ok: true, data: r.data[name] }) : r || null), () => null);
       pending[key] = p;
-      p.then(x => { if (x && x.ok) cachePut(key, x.data); if (pending[key] === p) delete pending[key]; });
+      p.then(x => { if (x && x.ok && g0 === gen) cachePut(key, x.data); if (pending[key] === p) delete pending[key]; });
     });
   }
+  /** Rev of a reply for "did it change?": its JSON without the fields that differ on every call (when, cached, timings). */
+  const VOLATILE = { generated_at: 1, cached: 1, ms: 1, reads: 1, section_ages: 1 };
+  const rev = data => JSON.stringify(data, (k, v) => (VOLATILE[k] ? undefined : v));
 
   function setTokenExpired() { exp = 0; }
 
@@ -265,6 +299,6 @@
   }
 
   window.WWHApi = { call, uuid, isMock, setToken, hasValidToken, renderButton, signOut, errText, normErr, calls: () => callLog.slice(), inflight: () => inflight,
-    keyOf, cacheGet, cachePut, fetchFor, prime, invalidate, clearCache, forceFresh, forced, isFresh, FRESH_MS,
+    keyOf, cacheGet, cachePut, fetchFor, prime, invalidate, clearCache, forceFresh, forced, isFresh, FRESH_MS, rev, gen: () => gen,
     email: () => (isMock ? '' : String(claims(token).email || '').toLowerCase()) };
 })();
