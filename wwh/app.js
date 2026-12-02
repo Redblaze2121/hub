@@ -389,10 +389,32 @@
     closeSheet();
     const parts = location.hash.split('/').slice(1).map(x => decodeURIComponent(x || '')), name = parts[0], args = parts.slice(1);
     drawNav(); drawClock(); drawSync();
-    const table = isCrew() ? U.crewScreens : U.officeScreens, route = table[name] || table[isCrew() ? 'route' : 'dashboard'];
+    const table = isCrew() ? U.crewScreens : U.officeScreens;
+    // pass 15 (Gemini f): a screen whose file is not loaded yet (LAZY_SCREENS) loads it first, then draws
+    if (!table[name] && LAZY_SCREENS[name] && !isCrew()) {
+      const seq = navSeq;
+      screen('Loading', el('p', { class: 'muted' }, 'Loading…'));
+      loadScript(LAZY_SCREENS[name]).then(() => { if (seq === navSeq) render(); }, e => screen('Error', el('p', { class: 'error' }, e.message)));
+      return;
+    }
+    const route = table[name] || table[isCrew() ? 'route' : 'dashboard'];
     Promise.resolve(route(args)).catch(e => screen('Error', el('p', { class: 'error' }, e.message)));
   }
   window.addEventListener('hashchange', render);
+  // Pass 15 (Gemini f): feature files the first screen never needs. team.js loads when Team opens (or when the browser is idle);
+  // voice.js (the mic button) loads once the first screen is on its way. The service worker still keeps both for offline use.
+  const LAZY_SCREENS = { team: 'team.js' }, LAZY_IDLE = ['voice.js', 'team.js'], loaded = {};
+  function loadLazy(src) { if (!loaded[src]) loaded[src] = loadScript(src).catch(e => { delete loaded[src]; throw e; }); return loaded[src]; }
+  const idle = (f, ms) => setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 2000 }) : f()), ms || 0);
+  function lazyAfterPaint() { idle(() => LAZY_IDLE.forEach(src => loadLazy(src).catch(() => { /* retried when its screen opens */ })), 50); }
+  // Pass 15 (Gemini g): the likely-next-screen prefetch waits PREFETCH_DELAY_MS and an idle moment, and is skipped on a slow or
+  // data-saver connection (it was 300 ms after bootstrap, competing with the first screen's own calls).
+  const PREFETCH_DELAY_MS = 3000;
+  function idlePrefetch(fn, args) {
+    const c = navigator.connection;
+    if (c && (c.saveData || /(^|-)2g$/.test(String(c.effectiveType || '')))) return;
+    idle(() => { if (me && !isCrew()) prefetch(fn, args); }, PREFETCH_DELAY_MS);
+  }
 
   /* ---------- sign-in and boot ---------- */
   function signInScreen(msg) {
@@ -422,6 +444,7 @@
     const home = homeRoute();
     if (!location.hash || location.hash === '#/') location.hash = home; else render();
     if (!crew) setTimeout(() => { if (me === who) loadClock().then(clockEvent).catch(() => {}); }, 0);
+    lazyAfterPaint();
   }
 
   /* ---------- logo = Home button ---------- */
@@ -435,7 +458,7 @@
   const localYmd = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   // Pass 15 (perf review #1): bootstrap builds only the opening screen's data. bootArgs names that screen (Api.gs BOOT_SCREENS_) and the
   // window / args the screen will ask for, so each part files under the same cache key as the screen's own call; bootParts says which
-  // parts to prime. {dashboard:true} rides along on the Dashboard so a backend from before pass 15 (no `screen`) still answers it.
+  // parts to prime. The Dashboard (Gemini review h) is not in bootstrap: its screen asks getDashboard alongside and draws the saved copy first.
   function bootArgs(today, known) {
     const parts = location.hash.split('/').slice(1).map(x => decodeURIComponent(x || '')), name = parts[0] || 'dashboard';
     if (known && known.role === 'Crew') return { date: today, screen: 'crew-route' };
@@ -443,7 +466,7 @@
       const w = U.scheduleWindow(name === 'today' ? ['day'].concat(parts.slice(1)) : parts.slice(1), today);
       return { date: today, from: w.from, to: w.to, screen: w.mode === 'routing' ? 'routing' : 'schedule' };
     }
-    if (name === 'dashboard' && !parts[1]) return { date: today, dashboard: true, screen: 'dashboard' };
+    if (name === 'dashboard' && !parts[1]) return { date: today, screen: 'dashboard' };   // Gemini h: getDashboard goes out at the same time
     if (name === 'clients') return { date: today, screen: 'clients' };
     if (name === 'approvals') return { date: today, screen: 'billing' };
     return { date: today, screen: 'none' };
@@ -452,7 +475,7 @@
     const range = { from: args.from || today, to: args.to || today };
     if (args.screen === 'schedule') return { schedule: ['getSchedule', range], flags: ['getBillingFlags', {}] };
     if (args.screen === 'routing') return { schedule: ['getSchedule', range] };
-    if (args.screen === 'dashboard') return { dashboard: ['getDashboard', {}] };
+    if (args.screen === 'dashboard') return { flags: ['getBillingFlags', {}] };
     if (args.screen === 'clients') return { clients: ['listClients', { q: '', limit: 50 }] };
     if (args.screen === 'billing') return { approvals: ['listApprovals', {}] };
     return {};
@@ -483,7 +506,7 @@
     if (!known) return;
     const same = ['role', 'crew', 'today', 'name', 'employee_id'].every(k => String(known[k] || '') === String(d.me[k] || ''));
     if (!same && me) return enter(d.me);   // a new day or a changed role: start over with the server's answer
-    if (me && !isCrew()) setTimeout(() => prefetch('listClients', { q: '', limit: 50 }), 300);   // likely next screen
+    if (me && !isCrew()) idlePrefetch('listClients', { q: '', limit: 50 });   // likely next screen
   }
   const notListedMsg = 'This Google account is not on the Wright Way team list. Ask Justin to add it.';
 
@@ -493,7 +516,7 @@
       banner.hidden = true;
       if (r.data.timesheet && r.data.me.role === 'Crew') serverMins = r.data.timesheet.total_minutes;
       await enter(r.data.me, true);
-      if (!isCrew()) setTimeout(() => prefetch('listClients', { q: '', limit: 50 }), 300);   // likely next screen
+      if (!isCrew()) idlePrefetch('listClients', { q: '', limit: 50 });   // likely next screen
       return;
     }
     const cached = await Q.kvGet('me');
@@ -524,7 +547,8 @@
   }
 
   function loadScript(src) {
-    return new Promise((ok, fail) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => fail(new Error('load ' + src)); document.head.append(s); });
+    if (loaded[src]) return loaded[src];
+    return (loaded[src] = new Promise((ok, fail) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => { delete loaded[src]; fail(new Error('load ' + src)); }; document.head.append(s); }));
   }
 
   async function boot() {

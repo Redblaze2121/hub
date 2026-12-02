@@ -30,6 +30,7 @@
     document.body.append(fab);
   }
   U.onEnter(() => { ensureFab(); fab.hidden = false; });
+  if (U.me()) { ensureFab(); fab.hidden = false; }   // pass 15 (Gemini f): this file loads after the first screen, often after enter() ran
   window.addEventListener('hashchange', () => { if (fab) fab.hidden = !U.me(); });
 
   function startListening() {

@@ -7,19 +7,28 @@
  * first (falling back to the cached copy), never to the app's index.html.
  * Bump VERSION on every deploy that changes a shell file: install re-downloads every shell file past the browser's
  * HTTP cache (cache: 'reload') and activate deletes the old version's cache. */
-const VERSION = 'wwh-shell-v30';
+const VERSION = 'wwh-shell-v31';
 const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'crew.js', 'geo.js', 'owner.js', 'propcalc.js', 'property.js', 'team.js', 'hub.js', 'voice.js', 'chem.js', 'robots.js', 'notices.js', 'quality.js', 'manifest.webmanifest',
   'accept/index.html', 'accept/accept.js', 'accept/accept.css',
   'assets/wrightway_logo_sage_transparent.png', 'assets/icon_192.png', 'assets/icon_512.png', 'assets/icon_512_maskable.png',
   'assets/icon_180_apple.png', 'assets/favicon.ico'];
 
+// Pass 15 (Gemini f): images and icons live in a long-lived, unversioned cache: a VERSION bump re-downloads the code files only, and an
+// asset is fetched again only when it is missing (a changed image needs a new file name, or ASSETS_CACHE bumped by hand).
+const ASSETS_CACHE = 'wwh-assets-1';
+const isAsset = u => /^assets\//.test(u);
+
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
+  const code = SHELL.filter(u => !isAsset(u)), assets = SHELL.filter(isAsset);
+  e.waitUntil(Promise.all([
+    caches.open(VERSION).then(c => c.addAll(code.map(u => new Request(u, { cache: 'reload' })))),
+    caches.open(ASSETS_CACHE).then(c => Promise.all(assets.map(u => c.match(u).then(hit => hit || c.add(u)))))
+  ]).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k.startsWith('wwh-') && k !== VERSION).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => k.startsWith('wwh-') && k !== VERSION && k !== ASSETS_CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 

@@ -653,6 +653,12 @@
         el('div', { class: 'muted' }, ruleLine(x)), el('div', { class: 'muted small' }, propName(x.property_id) + ' · from ' + x.effective_from + (x.effective_to ? ' to ' + x.effective_to : '') +
           (x.superseded_by ? ' · then ' + x.superseded_by : '')))))
         : el('p', { class: 'muted' }, 'No rules.'),
+      // Pass 15: lists come trimmed to 10 (more = {list: total}); "Show everything" asks getClient {full:true} once and redraws in place
+      Object.keys(r.data.more || {}).length ? btn('Show everything (' + Object.keys(r.data.more).map(k => r.data.more[k] + ' ' + k.replace(/_/g, ' ')).join(', ') + ')', async () => {
+        const f = await A.fetchFor('getClient', { client_id: id, full: true });
+        if (!f.ok) return toast(errMsg(f.error));
+        if (location.hash.indexOf('#/client/') === 0) drawClient(f, rr, id);
+      }, 'btn-ghost btn-sm', { id: 'client-full' }) : null,
       link('‹ Clients', '#/clients', 'btn btn-ghost'));
   }
 

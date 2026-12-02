@@ -387,7 +387,7 @@
   },
   {
    "name": "getClient",
-   "description": "Client page: client, contacts, properties, open invoices, agreements, visits, follow-ups, tasks, message history. {client_id} [read only]",
+   "description": "Client page: client, contacts, properties, open invoices, agreements, visits, follow-ups, tasks, message history (lists trimmed to 10 with more; full:true = all; section = one list). {client_id, full?, section?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
