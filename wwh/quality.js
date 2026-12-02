@@ -32,7 +32,19 @@
       k.nudge.count ? el('details', { id: 'kpi-nudge' }, el('summary', {}, k.nudge.count + ' quote' + (k.nudge.count === 1 ? '' : 's') + ' not accepted after ' + k.nudge.days + ' days'),
         el('ul', { class: 'plain' }, k.nudge.list.map(o => el('li', {}, link(o.client_name, '#/estimate/' + encodeURIComponent(o.agreement_id)), el('span', { class: 'muted small' }, ' · ' + o.status + ' ' + o.age_days + ' days ago'))))) : null,
       (cp.incomplete || []).length ? el('details', { id: 'kpi-incomplete' }, el('summary', {}, cp.incomplete_count + ' recurring client' + (cp.incomplete_count === 1 ? '' : 's') + ' missing something'),
-        el('ul', { class: 'plain' }, cp.incomplete.map(x => el('li', {}, link(x.display_name, '#/client/' + encodeURIComponent(x.client_id)), el('span', { class: 'muted small' }, ' · no ' + x.missing.join(', ')))))) : null)];
+        incList(cp.incomplete), cp.incomplete_count > cp.incomplete.length ? moreBtn(cp) : null) : null)];
+  }
+  const incList = list => el('ul', { class: 'plain', id: 'kpi-incomplete-list' }, list.map(x => el('li', {}, link(x.display_name, '#/client/' + encodeURIComponent(x.client_id)), el('span', { class: 'muted small' }, ' · no ' + x.missing.join(', ')))));
+  // Pass 15: the dashboard sends the first 10; "Show all" asks getDashboard {full:true} once and swaps the list in place.
+  function moreBtn(cp) {
+    const b = U.btn('Show all ' + cp.incomplete_count, async () => {
+      b.disabled = true;
+      const r = await U.A.fetchFor('getDashboard', { full: true });
+      const all = r.ok && r.data.kpis && r.data.kpis.completeness ? r.data.kpis.completeness.incomplete : null;
+      const box = document.getElementById('kpi-incomplete-list');
+      if (all && box) { box.replaceWith(incList(all)); b.remove(); } else b.disabled = false;
+    }, 'btn-ghost btn-sm', { id: 'kpi-incomplete-more' });
+    return b;
   }
 
   function kpiAnalysis(a) {

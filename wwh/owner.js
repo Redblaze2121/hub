@@ -483,6 +483,12 @@
     screen('Visit', el('p', { class: 'muted' }, 'Loading…'));
     return U.swr([['getVisit', { visit_id: id }]], ([r]) => drawVisit(r, id));
   }
+  // Pass 15: getVisit sends the newest 15 timeline rows and 12 photos/notes; "Show all" asks for {full:true} and redraws in place.
+  async function visitFull(id) {
+    const r = await A.fetchFor('getVisit', { visit_id: id, full: true });
+    if (!r.ok) return toast(errMsg(r.error));
+    if (location.hash.indexOf('#/visit/') === 0) drawVisit(r, id);
+  }
   function drawVisit(r, id) {
     if (!r.ok) return screen('Visit', errBox(r.error), link('‹ Schedule', '#/schedule', 'btn btn-ghost'));
     const d = r.data, v = d.visit, p = d.property, task = isTask(v), panel = el('div', { class: 'panel', hidden: true }), reload = () => visitDetail([id]);
@@ -577,6 +583,8 @@
       el('h2', {}, 'Timeline'),
       tl.length ? el('ul', { class: 'plain' }, tl.map(e => el('li', {}, el('strong', {}, EVENT_LABEL[e.type] || e.type), ' · ', fmtWhen(e.at), e.by ? ' · ' + e.by : '',
         e.reason ? ' · ' + e.reason : '', e.text ? ' · ' + e.text : ''))) : el('p', { class: 'muted' }, 'No crew activity yet.'),
+      (d.timeline_total || 0) > tl.length || (d.media_total || 0) > d.media.length
+        ? btn('Show all (' + (d.timeline_total || tl.length) + ' timeline, ' + (d.media_total || d.media.length) + ' photos/notes)', () => visitFull(id), 'btn-ghost btn-sm', { id: 'visit-full' }) : null,
       link('‹ Schedule', '#/schedule/day/' + v.date, 'btn btn-ghost'));
   }
 

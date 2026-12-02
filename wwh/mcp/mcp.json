@@ -401,7 +401,7 @@
   },
   {
    "name": "getDashboard",
-   "description": "Owner / Office dashboard: today, flags, capacity, revenue (Office: no money); sections cached on their own, section_ages says how old. {fresh?} [read only]",
+   "description": "Owner / Office dashboard: today, flags, capacity, revenue (Office: no money); sections cached on their own, section_ages says how old; long KPI lists trimmed unless full:true. {fresh?, full?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -521,7 +521,7 @@
   },
   {
    "name": "getSchedule",
-   "description": "Visits from..to (max 62 days) with per-day counts, the team and each stop's Day column. {from?, to?} [read only]",
+   "description": "Visits from..to (max 62 days) with per-day counts, the team and each stop's Day column (list fields; full:true = whole records). {from?, to?, full?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -561,7 +561,7 @@
   },
   {
    "name": "getToday",
-   "description": "Stops for a date in route order with client, property and Maps link. {date?} [read only]",
+   "description": "Stops for a date in route order with client, property and Maps link (route-card fields; full:true = whole records). {date?, full?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -575,7 +575,7 @@
   },
   {
    "name": "getVisit",
-   "description": "One visit: client, property, lines, photos, timeline, budget vs actual minutes. {visit_id} [read only]",
+   "description": "One visit: client, property, lines, photos, timeline (newest 15 / 12 unless full:true), budget vs actual minutes. {visit_id, full?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
