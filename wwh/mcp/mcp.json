@@ -162,7 +162,7 @@
   },
   {
    "name": "bootstrap",
-   "description": "Everything the first app screen needs in one call. {date?, from?, to?, dashboard?} [read only]",
+   "description": "Everything the first app screen needs in one call; screen builds only that screen (dashboard|schedule|routing|clients|billing|crew-route|none). {date?, from?, to?, dashboard?, screen?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",

@@ -423,22 +423,37 @@
 
   /* ---------- bootstrap: the first screen in one call (perf pass) ---------- */
   const localYmd = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  // The Schedule window the owner's first screen will ask for, so the bootstrap reply files under the same cache key.
-  // Home is the Dashboard: when the app opens on it (or on nothing), the same call brings the dashboard too.
-  function bootArgs(today) {
+  // Pass 15 (perf review #1): bootstrap builds only the opening screen's data. bootArgs names that screen (Api.gs BOOT_SCREENS_) and the
+  // window / args the screen will ask for, so each part files under the same cache key as the screen's own call; bootParts says which
+  // parts to prime. {dashboard:true} rides along on the Dashboard so a backend from before pass 15 (no `screen`) still answers it.
+  function bootArgs(today, known) {
     const parts = location.hash.split('/').slice(1).map(x => decodeURIComponent(x || '')), name = parts[0] || 'dashboard';
-    if ((name === 'schedule' || name === 'today') && U.scheduleWindow) { const w = U.scheduleWindow(parts.slice(1), today); return { date: today, from: w.from, to: w.to }; }
-    if (name === 'dashboard' && !parts[1]) return { date: today, dashboard: true };
-    return { date: today };
+    if (known && known.role === 'Crew') return { date: today, screen: 'crew-route' };
+    if ((name === 'schedule' || name === 'today') && U.scheduleWindow) {
+      const w = U.scheduleWindow(name === 'today' ? ['day'].concat(parts.slice(1)) : parts.slice(1), today);
+      return { date: today, from: w.from, to: w.to, screen: w.mode === 'routing' ? 'routing' : 'schedule' };
+    }
+    if (name === 'dashboard' && !parts[1]) return { date: today, dashboard: true, screen: 'dashboard' };
+    if (name === 'clients') return { date: today, screen: 'clients' };
+    if (name === 'approvals') return { date: today, screen: 'billing' };
+    return { date: today, screen: 'none' };
   }
-  /** Starts bootstrap and lets it answer whoAmI / getToday / myTimesheet / getSchedule / getBillingFlags for this load. */
+  function bootParts(args, today) {
+    const range = { from: args.from || today, to: args.to || today };
+    if (args.screen === 'schedule') return { schedule: ['getSchedule', range], flags: ['getBillingFlags', {}] };
+    if (args.screen === 'routing') return { schedule: ['getSchedule', range] };
+    if (args.screen === 'dashboard') return { dashboard: ['getDashboard', {}] };
+    if (args.screen === 'clients') return { clients: ['listClients', { q: '', limit: 50 }] };
+    if (args.screen === 'billing') return { approvals: ['listApprovals', {}] };
+    return {};
+  }
+  /** Starts bootstrap and lets it answer whoAmI (+ getToday / myTimesheet for crew, + the opening screen's call) for this load. */
   function startBootstrap(known) {
-    const today = (known && known.today) || localYmd(), args = bootArgs(today), crew = known && known.role === 'Crew';
+    const today = (known && known.today) || localYmd(), args = bootArgs(today, known), crew = known && known.role === 'Crew';
     const p = A.call('bootstrap', args);
     const parts = { me: ['whoAmI', {}] };
     if (!known || crew) Object.assign(parts, { today: ['getToday', {}], timesheet: ['myTimesheet', {}] });
-    if (!known || !crew) Object.assign(parts, { schedule: ['getSchedule', { from: args.from || today, to: args.to || today }], flags: ['getBillingFlags', {}] });
-    if ((!known || !crew) && args.dashboard) parts.dashboard = ['getDashboard', {}];
+    if (!known || !crew) Object.assign(parts, bootParts(args, today));
     A.prime(parts, p);
     p.then(r => afterBootstrap(r, known));
     return p;
