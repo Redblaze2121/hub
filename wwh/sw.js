@@ -1,13 +1,13 @@
 /* sw.js — app shell cache. Cache-first for the shell (index.html included: opening the app never waits for the
- * network), network-first for config.js (so filling it needs no version bump) but never more than CONFIG_WAIT_MS
- * before the cached copy is used, and hands off everything cross-origin (the API on script.google.com, Google sign-in,
+ * network). config.js (pass 15): cache-first too, revalidated in the background on every launch, so a changed API_URL /
+ * key applies on the NEXT launch, never mid-session, and filling it still needs no version bump; with no cached copy yet
+ * (first launch, or the copy was dropped) it is network-first. Hands off everything cross-origin (the API on script.google.com, Google sign-in,
  * ipify) untouched, i.e. network-only: the service worker never caches an API reply (the app keeps its own copies in
  * IndexedDB, per signed-in person). The public quote page (accept/) is its own page: its navigations go to the network
  * first (falling back to the cached copy), never to the app's index.html.
  * Bump VERSION on every deploy that changes a shell file: install re-downloads every shell file past the browser's
  * HTTP cache (cache: 'reload') and activate deletes the old version's cache. */
-const VERSION = 'wwh-shell-v29';
-const CONFIG_WAIT_MS = 1500;
+const VERSION = 'wwh-shell-v30';
 const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'crew.js', 'geo.js', 'owner.js', 'propcalc.js', 'property.js', 'team.js', 'hub.js', 'voice.js', 'chem.js', 'robots.js', 'notices.js', 'quality.js', 'manifest.webmanifest',
   'accept/index.html', 'accept/accept.js', 'accept/accept.css',
   'assets/wrightway_logo_sage_transparent.png', 'assets/icon_192.png', 'assets/icon_512.png', 'assets/icon_512_maskable.png',
@@ -42,17 +42,15 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (url.pathname.endsWith('/config.js')) {
-    // Fresh when the network answers quickly; on a weak signal the cached copy after CONFIG_WAIT_MS (the fetch still
-    // finishes in the background and updates the cache for next time).
-    const net = fetch(req).then(r => save(req, r));
-    const cached = () => caches.match(req, { ignoreSearch: true });
-    e.respondWith(new Promise(ok => {
-      let done = false;
-      const finish = r => { if (!done) { done = true; ok(r); } };
-      const t = setTimeout(() => cached().then(hit => { if (hit) finish(hit); }), CONFIG_WAIT_MS);
-      net.then(r => { clearTimeout(t); finish(r); }, () => { clearTimeout(t); cached().then(hit => finish(hit || Response.error())); });
-    }));
-    e.waitUntil(net.catch(() => {}));
+    // Answer from the cache at once (no network wait on a weak signal); the fetch still runs and stores the fresh copy for the
+    // next launch. The page has already read config.js by then, so an endpoint change never switches mid-session.
+    const key = new Request(url.origin + url.pathname);   // one copy, whatever the query string (a cache-buster must not pile up copies)
+    const work = caches.match(key).then(hit => {
+      const net = fetch(req).then(r => { if (r && r.ok && r.type === 'basic') { const copy = r.clone(); return caches.open(VERSION).then(c => c.put(key, copy)).then(() => r); } return r; });
+      return { hit, net };
+    });
+    e.respondWith(work.then(({ hit, net }) => hit || net.catch(() => Response.error())));
+    e.waitUntil(work.then(({ net }) => net.catch(() => {})));
     return;
   }
   e.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req).then(r => save(req, r))));
