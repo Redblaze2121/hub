@@ -56,5 +56,58 @@
     return out;
   }
 
-  Object.assign(U, { kpiBlock, kpiAnalysis, extraFlags });
+  /* ---------- pass 14 E: callbacks ("yellow slips", Quality.gs) ---------- */
+  const field = (lab, input) => el('div', {}, el('label', { for: input.id }, lab), input);
+  const niceD = d => (d ? U.dow(d) + ' ' + new Date(d + 'T12:00:00Z').toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '');
+  const cbList = (list, id) => el('ul', { class: 'plain', id }, list.map(c => el('li', { class: 'cb-row' },
+    el('a', { href: '#/visit/' + encodeURIComponent(c.visit_id), class: 'row between' }, el('span', {}, niceD(c.date) + ' · ' + (c.reason || 'Callback')), chip(c.status)),
+    el('div', { class: 'muted small' }, 'Fixes ' + (c.original_title ? U.cleanTitle(c.original_title) + ' ' : '') + niceD(c.original_date) + (c.tech_name ? ' · slip: ' + c.tech_name : '')))));
+
+  /** "Add callback…": reason + date (+ who, default the original tech). Unpaid; nothing is sent to the client. */
+  function callbackForm(d, panel, done) {
+    const v = d.visit, root = d.callback_of ? d.callback_of.visit_id : v.visit_id, msg = el('div', { 'aria-live': 'polite' });
+    const reason = el('textarea', { id: 'cb-reason', rows: '2', maxlength: '300', placeholder: 'What needs fixing (the crew sees this)' });
+    const date = el('input', { id: 'cb-date', type: 'date', value: U.ymdAdd(new Date().toISOString().slice(0, 10), 1) });
+    const team = (d.team || []).filter(e => e.role === 'Crew' || e.employee_id === (d.callback_tech || {}).employee_id);
+    const who = el('select', { id: 'cb-who' }, el('option', { value: '' }, 'Original tech' + (d.callback_tech && d.callback_tech.name ? ' (' + d.callback_tech.name + ')' : '')),
+      team.map(e => el('option', { value: e.employee_id }, e.name)));
+    const save = btn('Book callback', async () => {
+      if (!reason.value.trim()) { fill(msg, el('p', { class: 'error', role: 'alert' }, 'Say what needs fixing.')); return reason.focus(); }
+      save.disabled = true;
+      const args = { original_visit_id: root, reason: reason.value.trim(), date: date.value };
+      if (who.value) args.assigned_ids = who.value;
+      const r = await A.call('addCallback', args);
+      save.disabled = false;
+      if (!r.ok) return fill(msg, errBox(r.error));
+      toast('Callback booked for ' + niceD(r.data.visit.date)); panel.hidden = true; done();
+    }, 'btn-primary', { id: 'cb-save' });
+    panel.hidden = false;
+    fill(panel, el('h2', {}, 'Add callback'), el('p', { class: 'muted small' }, 'A callback is an unpaid return trip: no charge to the client, no P4P revenue, and its minutes count on the original visit. Nothing is sent to the client.'),
+      field('What needs fixing', reason), field('Date', date), field('Who', who), msg, el('div', { class: 'grid2' }, save, btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost')));
+    reason.focus();
+  }
+
+  /** Visit page: first-visit review (F) and callbacks (E). */
+  function visitQualityBlock(d, panel, done) {
+    if (!d || !d.visit) return null;
+    const out = [];
+    if (d.callback_of) out.push(el('div', { class: 'card cb-of', id: 'visit-callback-of' }, kv('Callback for', link(niceD(d.callback_of.date) + ' · ' + U.cleanTitle(d.callback_of.title || 'visit'), '#/visit/' + encodeURIComponent(d.callback_of.visit_id))),
+      d.callback_of.reason ? kv('Reason', d.callback_of.reason) : null, el('p', { class: 'muted small' }, 'Unpaid: no charge, no P4P revenue; its minutes count on the original visit.')));
+    if ((d.callbacks || []).length || d.can_callback) {
+      out.push(el('h2', {}, 'Callbacks'), (d.callbacks || []).length ? cbList(d.callbacks, 'visit-callbacks') : el('p', { class: 'muted', id: 'visit-callbacks' }, 'None.'),
+        d.can_callback ? btn('Add callback…', () => callbackForm(d, panel, done), 'btn-ghost', { id: 'visit-add-callback' }) : null);
+    }
+    return out.length ? out : null;
+  }
+
+  /** Client page: the client's callbacks. */
+  function clientQualityBlock(data) {
+    const list = (data && data.callbacks) || [];
+    return [el('h2', {}, 'Callbacks'), list.length ? cbList(list, 'client-callbacks') : el('p', { class: 'muted', id: 'client-callbacks' }, 'None.')];
+  }
+
+  /** Scorecard / Team list line: "1 in 30 days · 2 this season". */
+  const slipText = x => (x && x.callbacks_30d !== undefined ? x.callbacks_30d + ' in 30 days · ' + (x.callbacks_season || 0) + ' this season' : '');
+
+  Object.assign(U, { kpiBlock, kpiAnalysis, extraFlags, visitQualityBlock, clientQualityBlock, slipText });
 })();

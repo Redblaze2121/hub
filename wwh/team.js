@@ -59,7 +59,8 @@
     const editing = open === 'new' ? {} : list.find(e => e.employee_id === open) || null;
     const row = e => el('li', {}, el('a', { class: 'stop', href: '#/team/people/' + encodeURIComponent(e.employee_id), 'aria-label': 'Edit ' + e.name },
       el('span', { class: 'stop-main' }, el('strong', {}, e.name), el('span', { class: 'muted' }, [e.role, e.crew, e.email].filter(Boolean).join(' · ')),
-        owner ? el('span', { class: 'muted small' }, payLine(e, def)) : null), chip(e.active ? 'Active' : 'Inactive')));
+        owner ? el('span', { class: 'muted small' }, payLine(e, def)) : null,
+        e.callbacks_30d || e.callbacks_season ? el('span', { class: 'muted small emp-slips' + (e.callbacks_30d >= 2 ? ' over-budget' : '') }, 'Callbacks: ' + U.slipText(e)) : null), chip(e.active ? 'Active' : 'Inactive')));   // pass 14 E
     screen('Team', tabs('people'), editing ? personForm(editing, def, owner) : null,
       owner && !editing ? link('Add person', '#/team/people/new', 'btn btn-primary') : null,
       el('ul', { class: 'plain stops', id: 'emp-list' }, list.map(row)),
