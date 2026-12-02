@@ -401,7 +401,7 @@
   },
   {
    "name": "getDashboard",
-   "description": "Owner / Office dashboard: today, flags, capacity, revenue (Office: no money). [read only]",
+   "description": "Owner / Office dashboard: today, flags, capacity, revenue (Office: no money); sections cached on their own, section_ages says how old. {fresh?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
