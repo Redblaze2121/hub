@@ -52,7 +52,8 @@
     if (f.raise_prices) out.push(fcard('↑', 'Raise prices', 'close rate ' + d.kpis.close.pct + '%, week ' + d.kpis.close.capacity_full_pct + '% full', owner ? '#/pricing' : '#/dashboard', 'warn', 'flag-raise'));
     if (f.quotes_to_nudge) out.push(fcard(f.quotes_to_nudge, 'Quotes to nudge: ' + f.quotes_to_nudge, 'not accepted after ' + ((d.kpis && d.kpis.nudge.days) || 5) + ' days', '#/estimates/Sent', 'warn', 'flag-nudge'));
     if (f.callback_techs && f.callback_techs.length) out.push(fcard(f.callback_techs.length, 'Callbacks', f.callback_techs.map(x => x.name + ' ' + x.slips).join(', ') + ' in 30 days', '#/team/people', 'warn', 'flag-callbacks'));
-    if (f.first_visits) out.push(fcard(f.first_visits, 'First visits to review: ' + f.first_visits, 'held from billing until confirmed', '#/approvals', 'warn', 'flag-firstvisit'));
+    if (f.first_visits) out.push(fcard(f.first_visits, 'First visits to review: ' + f.first_visits, 'held from billing until confirmed',
+      (f.first_visit_list || []).length ? '#/visit/' + encodeURIComponent(f.first_visit_list[0].visit_id) : '#/approvals', 'warn', 'flag-firstvisit'));   // the oldest one first
     return out;
   }
 
@@ -87,10 +88,49 @@
     reason.focus();
   }
 
+  /* ---------- pass 14 F: first-visit review (Quality.gs confirmFirstVisit) ---------- */
+  function firstVisitCard(d, done) {
+    const fv = d.first_visit, v = d.visit;
+    if (!fv) return null;
+    if (!fv.pending) return el('div', { class: 'card fv-done', id: 'fv-card' }, kv('First visit', 'Confirmed' + (fv.confirmed_by ? ' by ' + fv.confirmed_by : '') + (fv.confirmed_at ? ' · ' + U.fmtWhen(fv.confirmed_at) : '')));
+    const owner = isOwner(), msg = el('div', { 'aria-live': 'polite' });
+    const photos = (d.media || []).filter(m => m.kind === 'Photo');
+    const price = owner ? el('input', { id: 'fv-price', type: 'text', inputmode: 'decimal', placeholder: fv.tbd ? 'Price for this visit' : 'Keep the price',
+      value: fv.tbd && fv.suggested_price_cents ? (fv.suggested_price_cents / 100).toFixed(2) : '' }) : null;
+    const go = btn('Confirm', async () => {
+      const args = { visit_id: v.visit_id };
+      if (price && price.value.trim()) {
+        const c = Math.round(Number(price.value.replace(/[$,\s]/g, '')) * 100);
+        if (!isFinite(c) || c < 0) { fill(msg, el('p', { class: 'error', role: 'alert' }, 'Type the price in dollars, e.g. 120.00.')); return price.focus(); }
+        args.price_cents = c;
+      }
+      go.disabled = true;
+      const r = await A.call('confirmFirstVisit', args);
+      go.disabled = false;
+      if (!r.ok) return fill(msg, errBox(r.error));
+      toast('First visit confirmed' + (r.data.invoice ? ' · ' + r.data.invoice.invoice_id + ' ' + r.data.invoice.status : '')); done();
+    }, 'btn-primary', { id: 'fv-confirm' });
+    return el('div', { class: 'card fv-card', id: 'fv-card' },
+      el('h2', {}, 'First visit: review before billing'),
+      el('p', { class: 'muted small' }, 'This is the first finished visit at this property, so its invoice is held until you confirm the work and the price.'),
+      kv('Time', (fv.actual_minutes ? fv.actual_minutes + ' min on site' : 'no time recorded') + (fv.budget_minutes ? ' · budget ' + fv.budget_minutes + ' min' : '')),
+      kv('Photos', photos.length ? photos.length + ' (below)' : 'none yet'),
+      owner ? kv('Price now', fv.tbd ? '$0 / TBD' : money(fv.line_cents)) : null,
+      owner && fv.suggested_price_cents ? kv('Suggested', el('span', { id: 'fv-suggest' }, money(fv.suggested_price_cents) + ' (' + fv.actual_minutes + ' min × ' + money(fv.target_rate_cents) + '/h)')) : null,
+      fv.quote ? el('div', { class: 'fv-quote', id: 'fv-quote' }, kv('Quote', fv.quote.agreement_id + ' · ' + fv.quote.status),
+        fv.quote.quote_note ? el('p', { class: 'note' }, fv.quote.quote_note) : null,
+        el('ul', { class: 'plain' }, fv.quote.lines.map(l => el('li', {}, l.name + (Number(l.qty) !== 1 ? ' × ' + l.qty : '') + (owner && l.price_cents !== undefined ? ' · ' + money(l.price_cents) : ''))))) : kv('Quote', 'none linked'),
+      fv.invoice ? kv('Invoice', fv.invoice.invoice_id + ' · ' + fv.invoice.status) : null,
+      price ? el('div', {}, el('label', { for: 'fv-price' }, 'Price (leave blank to keep it)'), price) : null,
+      msg, go);
+  }
+
   /** Visit page: first-visit review (F) and callbacks (E). */
   function visitQualityBlock(d, panel, done) {
     if (!d || !d.visit) return null;
     const out = [];
+    const fv = firstVisitCard(d, done);
+    if (fv) out.push(fv);
     if (d.callback_of) out.push(el('div', { class: 'card cb-of', id: 'visit-callback-of' }, kv('Callback for', link(niceD(d.callback_of.date) + ' · ' + U.cleanTitle(d.callback_of.title || 'visit'), '#/visit/' + encodeURIComponent(d.callback_of.visit_id))),
       d.callback_of.reason ? kv('Reason', d.callback_of.reason) : null, el('p', { class: 'muted small' }, 'Unpaid: no charge, no P4P revenue; its minutes count on the original visit.')));
     if ((d.callbacks || []).length || d.can_callback) {

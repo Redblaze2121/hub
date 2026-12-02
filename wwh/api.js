@@ -18,7 +18,7 @@
     // pass 9 (Quo texting): retried on a dead network with the same opId, so the server's op memo never sends a text twice
     onTheWay: 1, replyText: 1, setTextingSwitch: 1, reconcileYardbook: 1,
     // pass 14 E / F (Quality.gs)
-    addCallback: 1 };
+    addCallback: 1, confirmFirstVisit: 1 };
   const REFRESH_CODES = { unauthorized_token: 1, unauthorized_missing: 1 };
   const NET_RETRY_MS = [1000, 3000, 8000];
   const TOKEN_KEY = 'wwh.idToken';
@@ -196,7 +196,8 @@
     // pass 9
     onTheWay: ['getToday', 'bootstrap', 'getVisit', 'getSchedule'], replyText: HUB, setTextingSwitch: ['getSettings', 'getInvoice', 'listInbox', 'getToday', 'bootstrap'], reconcileYardbook: ['getReconReport'],
     // pass 14 E: a callback is a visit (Schedule, Today, client / visit pages) and a slip (scorecard, Team list, dashboard flag)
-    addCallback: VISITS.concat(['listEmployees', 'myScorecard', 'getScorecard'])
+    addCallback: VISITS.concat(['listEmployees', 'myScorecard', 'getScorecard']),
+    confirmFirstVisit: VISITS.concat(INVOICES)   // pass 14 F: releases a draft's hold (and may re-price it)
   };   // a mutation not listed here (adminImport) clears everything
   let cdbp = null, forceUntil = 0;
   const pending = {};
