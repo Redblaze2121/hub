@@ -1497,9 +1497,14 @@
       fill(out, r.data.summary.length ? r.data.summary.slice(0, 15).map(s => row(s.fn, s.count + '× · avg ' + s.avg_ms + ' ms · max ' + s.max_ms + ' ms · ' + s.avg_reads + ' reads' + (s.slow ? ' · ' + s.slow + ' slow' : '')))
         : el('p', { class: 'muted small' }, 'No timings yet.'));
     }, 'btn-ghost btn-sm', { id: 'perf-load' });
+    const kb = b => (b >= 1024 ? Math.round(b / 102.4) / 10 + ' KB' : b + ' B');
+    const scr = A.byScreen ? A.byScreen() : [];   // pass 15: per screen, all calls this session (up to the last 100)
     return [el('h2', {}, 'Performance'), el('div', { class: 'card', id: 'perf-box' },
+      scr.length ? [el('p', { class: 'muted small' }, 'By screen (this session): calls · data received · total ms.'),
+        el('div', { id: 'perf-screens' }, scr.map(x => row('#/' + x.screen, x.calls + ' call' + (x.calls === 1 ? '' : 's') + ' · ' + kb(x.bytes) + ' · ' + x.total_ms + ' ms · ' +
+          Object.keys(x.fns).map(f => f + (x.fns[f] > 1 ? ' ×' + x.fns[f] : '')).join(', '))))] : null,
       el('p', { class: 'muted small' }, 'Last ' + calls.length + ' calls from this device: server ms / total ms.'),
-      calls.map(c => row(c.fn, (c.server === null ? '—' : c.server + ' ms') + ' / ' + c.total + ' ms' + (c.reads ? ' · ' + c.reads + ' reads' : '') + (c.ok ? '' : ' · failed'))),
+      calls.map(c => row(c.fn, (c.server === null ? '—' : c.server + ' ms') + ' / ' + c.total + ' ms' + (c.reads ? ' · ' + c.reads + ' reads' : '') + (c.bytes ? ' · ' + kb(c.bytes) : '') + (c.ok ? '' : ' · failed'))),
       server, out)];
   }
 

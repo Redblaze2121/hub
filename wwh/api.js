@@ -26,12 +26,22 @@
   let token = '', exp = 0, waiters = [], gisReady = null;
   // Perf pass: every call's wall time (total) next to the server's own ms and reads; Settings shows the last 20.
   const CALL_LOG_MAX = 100, callLog = [];
+  // Pass 15: + bytes (reply size) and screen (the hash's first part when the call was made), for the per-screen Performance summary.
   function noteCall(fn, t0, res) {
     const rec = { fn, total: Math.round(performance.now() - t0), server: res && typeof res.ms === 'number' ? res.ms : null,
-      reads: res && res.reads ? res.reads.n : null, rows: res && res.reads ? res.reads.rows : null, ok: !!(res && res.ok), at: Date.now() };
+      reads: res && res.reads ? res.reads.n : null, rows: res && res.reads ? res.reads.rows : null, ok: !!(res && res.ok), at: Date.now(),
+      bytes: res && typeof res.__bytes === 'number' ? res.__bytes : null, screen: (location.hash.split('/')[1] || 'home').replace(/[^a-z]/gi, '') || 'home' };
     callLog.push(rec);
     if (callLog.length > CALL_LOG_MAX) callLog.shift();
     emit('wwh:apicall', rec);
+  }
+
+  /** Pass 15: the logged calls summed per screen: [{screen, calls, bytes, total_ms, fns: {fn: n}}], busiest first. */
+  function byScreen() {
+    const m = {};
+    callLog.forEach(c => { const x = m[c.screen] = m[c.screen] || { screen: c.screen, calls: 0, bytes: 0, total_ms: 0, fns: {} };
+      x.calls++; x.bytes += c.bytes || 0; x.total_ms += c.total; x.fns[c.fn] = (x.fns[c.fn] || 0) + 1; });
+    return Object.keys(m).map(k => m[k]).sort((a, b) => b.calls - a.calls || b.bytes - a.bytes);
   }
 
   function uuid() {
@@ -112,12 +122,13 @@
   // Resolves to the parsed reply, or {__http: status} when the server answered with an error page or non-JSON.
   // Throws only when no answer came back at all (that is a network failure).
   async function post(body) {
-    if (isMock) return window.WWHMock.handle(JSON.parse(JSON.stringify(body)));
+    const sized = (o, n) => { if (o && typeof o === 'object') Object.defineProperty(o, '__bytes', { value: n, enumerable: false }); return o; };
+    if (isMock) { const o = await window.WWHMock.handle(JSON.parse(JSON.stringify(body))); return sized(o, JSON.stringify(o || null).length); }
     const r = await fetch(window.WWH.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(body), redirect: 'follow', credentials: 'omit', cache: 'no-store' });
     const text = await r.text();
     if (r.status >= 400) return { __http: r.status };
-    try { return JSON.parse(text); } catch (e) { return { __http: r.status, __notJson: true }; }
+    try { return sized(JSON.parse(text), text.length); } catch (e) { return { __http: r.status, __notJson: true }; }
   }
 
   /** call(fn, args) -> {ok, data} | {ok:false, error:{code, message}, network?, auth?}. Mutating calls retry with the same opId. */
@@ -298,7 +309,7 @@
     if (!isMock && window.google && google.accounts) google.accounts.id.disableAutoSelect();
   }
 
-  window.WWHApi = { call, uuid, isMock, setToken, hasValidToken, renderButton, signOut, errText, normErr, calls: () => callLog.slice(), inflight: () => inflight,
+  window.WWHApi = { call, uuid, isMock, setToken, hasValidToken, renderButton, signOut, errText, normErr, calls: () => callLog.slice(), byScreen, inflight: () => inflight,
     keyOf, cacheGet, cachePut, fetchFor, prime, invalidate, clearCache, forceFresh, forced, isFresh, FRESH_MS, rev, gen: () => gen,
     email: () => (isMock ? '' : String(claims(token).email || '').toLowerCase()) };
 })();
