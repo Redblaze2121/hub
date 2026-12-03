@@ -129,7 +129,7 @@
       kv('Photos', photos.length ? photos.length + ' (below)' : 'none yet'),
       owner ? kv('Price now', fv.tbd ? '$0 / TBD' : money(fv.line_cents)) : null,
       owner && fv.suggested_price_cents ? kv('Suggested', el('span', { id: 'fv-suggest' }, money(fv.suggested_price_cents) + ' (' + fv.actual_minutes + ' min × ' + money(fv.target_rate_cents) + '/h)')) : null,
-      fv.quote ? el('div', { class: 'fv-quote', id: 'fv-quote' }, kv('Quote', fv.quote.agreement_id + ' · ' + fv.quote.status),
+      fv.quote ? el('div', { class: 'fv-quote', id: 'fv-quote' }, kv('Quote', 'Estimate #' + fv.quote.agreement_id + ' · ' + fv.quote.status),
         fv.quote.quote_note ? el('p', { class: 'note' }, fv.quote.quote_note) : null,
         el('ul', { class: 'plain' }, fv.quote.lines.map(l => el('li', {}, l.name + (Number(l.qty) !== 1 ? ' × ' + l.qty : '') + (owner && l.price_cents !== undefined ? ' · ' + money(l.price_cents) : ''))))) : kv('Quote', 'none linked'),
       fv.invoice ? kv('Invoice', fv.invoice.invoice_id + ' · ' + fv.invoice.status) : null,

@@ -29,8 +29,8 @@
     const items = [['people', 'People'], ['timesheets', 'Timesheets']].concat(isOwner() ? [['p4p', 'P4P']] : []).concat([['equipment', 'Equipment']]);
     const seg = el('div', { class: 'seg' + (items.length === 3 ? ' seg3' : ''), role: 'group', 'aria-label': 'Team', id: 'team-tabs' },
       items.map(([k, t]) => link(t, '#/team/' + k, 'btn btn-toggle' + (k === cur ? ' on' : ''))));
-    // hub merge: Office reaches Activity (with Undo) from Team; the Owner from Settings
-    return isOwner() ? seg : [seg, el('a', { href: '#/activity', class: 'btn btn-ghost btn-sm', id: 'team-activity' }, 'Activity (undo) ›')];
+    // hub merge: Activity (with Undo) from Team; pass 16: Team is a top-level tab for the Owner too
+    return [seg, el('a', { href: '#/activity', class: 'btn btn-ghost btn-sm', id: 'team-activity' }, 'Activity (undo) ›')];
   }
   function team(args) {
     const sub = args[0] || 'people';

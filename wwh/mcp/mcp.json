@@ -1,7 +1,7 @@
 {
  "name": "Wright Way Hub",
  "description": "Wright Way Landscaping CRM (schedule, clients, visits, estimates, invoices, team). Calls run with an agent key: the key's role (ReadOnly, Office or Owner) and scopes decide which of these tools work. No tool approves, sends, bills, pays, voids or texts anything.",
- "schema_version": "2.6.0",
+ "schema_version": "2.7.0",
  "generated_by": "tools/gen_mcp.js from apps-script/Api.gs API_FNS (do not edit by hand)",
  "transport": "stdio (tools/mcp-bridge/index.js or docs/mcp/wwh-mcp.js), env WWH_API_URL + WWH_AGENT_KEY",
  "tools": [
@@ -162,7 +162,7 @@
   },
   {
    "name": "bootstrap",
-   "description": "Everything the first app screen needs in one call; screen builds only that screen (dashboard|schedule|routing|clients|billing|crew-route|none). {date?, from?, to?, dashboard?, screen?} [read only]",
+   "description": "Everything the first app screen needs in one call; screen builds only that screen (dashboard|schedule|routing|clients|billing|crew-route|none). Owner/Office replies carry nav_counts (getNavCounts). {date?, from?, to?, dashboard?, screen?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -442,6 +442,20 @@
    }
   },
   {
+   "name": "getNavCounts",
+   "description": "Nav badge counts: inbox_unread, approvals, holds, late_jobs (cached 60 s). [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "getP4PRun",
    "description": "One P4P run with lines. Owner. {run_id} [read only]",
    "roles": [
@@ -521,7 +535,7 @@
   },
   {
    "name": "getSchedule",
-   "description": "Visits from..to (max 62 days) with per-day counts, the team and each stop's Day column (list fields; full:true = whole records). {from?, to?, full?} [read only]",
+   "description": "Visits from..to (max 62 days) with per-day counts, the team and each stop's Day column (list fields; full:true = whole records). mode: month = only per-day counts by category (mow / treatment / project / urgent / other), no visits. {from?, to?, full?, mode?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -1008,6 +1022,19 @@
    }
   },
   {
+   "name": "moveVisits",
+   "description": "Move several Planned / Moved visits to one date (status Moved, assignment kept); Done, Skipped, started and billed ones are refused one by one. {visit_ids, to_date} -> {moved, refused: [{visit_id, why}]} [writes]",
+   "roles": [
+    "Office",
+    "Owner"
+   ],
+   "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "myTimesheet",
    "description": "Timesheet summary for one person and date. {employee_id?, date?} [read only]",
    "roles": [
@@ -1068,6 +1095,19 @@
     "Owner"
    ],
    "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "pushDay",
+   "description": "Push every open stop of a day to the next work day (or to_date); dry:true only reports the target day's load (stops, budget minutes, crew capacity). {date, to_date?, dry?} [writes]",
+   "roles": [
+    "Office",
+    "Owner"
+   ],
+   "mutates": true,
    "inputSchema": {
     "type": "object",
     "additionalProperties": true
@@ -1182,6 +1222,19 @@
   {
    "name": "setInboxStatus",
    "description": "Mark an Inbox item Handled / NotNeeded / NeedsNextStep. {inbox_id, status} [writes]",
+   "roles": [
+    "Office",
+    "Owner"
+   ],
+   "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "setPropertyFlags",
+   "description": "Set a property's dry-out days after rain (0-3, 3 = 3+) and early-start OK (blank = default: Commercial yes, else no) with a note. {property_id, dry_out_days?, early_start_ok?, note?} [writes]",
    "roles": [
     "Office",
     "Owner"

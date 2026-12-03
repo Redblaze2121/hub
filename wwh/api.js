@@ -18,12 +18,27 @@
     // pass 9 (Quo texting): retried on a dead network with the same opId, so the server's op memo never sends a text twice
     onTheWay: 1, replyText: 1, setTextingSwitch: 1, reconcileYardbook: 1,
     // pass 14 E / F (Quality.gs)
-    addCallback: 1, confirmFirstVisit: 1 };
+    addCallback: 1, confirmFirstVisit: 1,
+    // pass 16 (BUILD_BRIEF_PASS16 contracts 1-4, 6)
+    moveVisits: 1, pushDay: 1, completeVisit: 1, clockOut: 1, setPropertyFlags: 1, revokeSession: 1 };
   const REFRESH_CODES = { unauthorized_token: 1, unauthorized_missing: 1 };
   const NET_RETRY_MS = [1000, 3000, 8000];
-  const TOKEN_KEY = 'wwh.idToken';
+  const TOKEN_KEY = 'wwh.idToken', SESSION_KEY = 'wwh.session';
   const isMock = !window.WWH || !window.WWH.API_URL;
   let token = '', exp = 0, waiters = [], gisReady = null;
+  /* Pass 16 (contract 6): Hub sessions. A Google ID token lives an hour; after the first good call with one the app trades it once
+   * (createSession) for a 30-day Hub session token, kept in localStorage, and every later call carries {sessionToken} instead of
+   * {idToken}. The server answering unauthorized_session (expired, revoked, person no longer Active) drops it and the call goes again
+   * through the Google flow. Sign out revokes it. The mock runs without sessions unless the page has ?mocksessions=1 (pwa-smoke). */
+  const useSessions = !isMock || /[?&]mocksessions=1/.test(location.search);
+  const SESSION_DEAD = { unauthorized_session: 1, session_expired: 1, session_revoked: 1 };
+  let sess = null, exchanging = null;
+  function setSession(s) {
+    sess = s && s.token ? s : null;
+    try { sess ? localStorage.setItem(SESSION_KEY, JSON.stringify(sess)) : localStorage.removeItem(SESSION_KEY); } catch (e) { /* private mode */ }
+  }
+  try { const s0 = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); if (s0 && s0.token) sess = s0; } catch (e) { /* ignore */ }
+  const sessionValid = () => useSessions && !!sess && Date.parse(sess.expires_at) - 60e3 > Date.now();
   // Perf pass: every call's wall time (total) next to the server's own ms and reads; Settings shows the last 20.
   const CALL_LOG_MAX = 100, callLog = [];
   // Pass 15: + bytes (reply size) and screen (the hash's first part when the call was made), for the per-screen Performance summary.
@@ -81,7 +96,7 @@
   }
   try { const saved = localStorage.getItem(TOKEN_KEY); if (saved) setToken(saved); } catch (e) { /* ignore */ }
 
-  const hasValidToken = () => !!token && exp - 60e3 > Date.now();
+  const hasValidToken = () => sessionValid() || (!!token && exp - 60e3 > Date.now());
 
   function loadGis() {
     if (gisReady) return gisReady;
@@ -139,22 +154,35 @@
     let res;
     try { res = await call1(fn, args, opts); } finally { inflight--; }
     noteCall(fn, t0, res);
-    if (res && res.ok && MUTATING[fn]) await invalidate(fn);
+    if (res && res.ok && MUTATING[fn] && !(fn === 'pushDay' && args && args.dry === true)) await invalidate(fn);
     return res;
+  }
+  /** Pass 16: trade the Google token for a Hub session once (after a good call made with it). Never throws. */
+  function exchange() {
+    if (exchanging || sessionValid() || !useSessions) return exchanging;
+    const email = String(claims(token).email || '').toLowerCase();
+    exchanging = call('createSession', { idToken: token }, { quiet: true }).then(r => {
+      if (r && r.ok && r.data && r.data.session_token) setSession({ token: r.data.session_token, expires_at: r.data.expires_at, session_id: r.data.session_id || '', email });
+      return r;
+    }).catch(() => null).then(r => { exchanging = null; return r; });
+    return exchanging;
   }
   async function call1(fn, args, opts) {
     const opId = (opts && opts.opId) || uuid();
-    let tries = 0, refreshed = false;
+    let tries = 0, refreshed = false, sessDropped = false;
     for (;;) {
-      let idToken = '';
+      let idToken = '', sessionToken = '';
       if (fn !== 'ping') {
-        try { idToken = await getToken(); } catch (e) {
-          const net = /^network/.test(e.message);
-          return fail(net ? 'network' : 'signin_required', e.message, { opId, auth: true, network: net });
+        if (fn !== 'createSession' && sessionValid()) sessionToken = sess.token;
+        else {
+          try { idToken = await getToken(); } catch (e) {
+            const net = /^network/.test(e.message);
+            return fail(net ? 'network' : 'signin_required', e.message, { opId, auth: true, network: net });
+          }
         }
       }
       let res;
-      try { res = await post({ fn, args: args || {}, idToken, opId }); } catch (e) {
+      try { res = await post(Object.assign({ fn, args: args || {}, idToken, opId }, sessionToken ? { sessionToken } : {})); } catch (e) {
         if (MUTATING[fn] && tries < NET_RETRY_MS.length && navigator.onLine) { await sleep(NET_RETRY_MS[tries++]); continue; }
         return fail('network', 'network: ' + e.message, { opId, network: true });
       }
@@ -167,8 +195,10 @@
       if (res.ok && !(opts && opts.quiet)) emit('wwh:apiok', { fn });
       if (!res.ok) {
         res.error = normErr(res.error);
+        if (sessionToken && SESSION_DEAD[res.error.code] && !sessDropped) { sessDropped = true; setSession(null); continue; }   // pass 16: back to Google
         if (REFRESH_CODES[res.error.code] && !refreshed) { refreshed = true; setTokenExpired(); continue; }
       }
+      if (res.ok && idToken && fn !== 'createSession' && useSessions && !sessionValid()) exchange();   // pass 16
       return res;
     }
   }
@@ -181,12 +211,14 @@
   const VISITS = ['bootstrap', 'getToday', 'getSchedule', 'getVisit', 'getClient', 'getProperty', 'listRules', 'myTimesheet', 'getDashboard', 'getCapacity', 'recommendDay',
     'myScorecard', 'getScorecard', 'listTimesheets', 'listEquipment'];
   const P4P = ['listP4PRuns', 'getP4PRun', 'previewP4P'], TEAM = ['listEmployees', 'listTimesheets', 'bootstrap', 'getCapacity', 'getDashboard', 'myScorecard', 'getScorecard', 'previewP4P'];
-  const INVOICES = ['bootstrap', 'listApprovals', 'listInvoices', 'getInvoice', 'getBillingFlags', 'getClient', 'getSchedule', 'getToday', 'getVisit', 'getDashboard', 'getAnalysis'];
+  const INVOICES = ['bootstrap', 'getNavCounts', 'listApprovals', 'listInvoices', 'getInvoice', 'getBillingFlags', 'getClient', 'getSchedule', 'getToday', 'getVisit', 'getDashboard', 'getAnalysis'];
   const AGREEMENTS = ['listAgreements', 'getAgreement', 'getClient', 'getProperty', 'getVisit', 'listRules', 'getSchedule', 'getToday', 'bootstrap', 'getDashboard', 'getCapacity', 'recommendDay'];
-  const HUB = ['listInbox', 'listPipeline', 'listTasks', 'listMyTasks', 'getDoNext', 'getDashboard', 'getClient', 'listSuggestions', 'listActivity', 'getToday', 'bootstrap'];
+  const HUB = ['getNavCounts', 'listInbox', 'listPipeline', 'listTasks', 'listMyTasks', 'getDoNext', 'getDashboard', 'getClient', 'listSuggestions', 'listActivity', 'getToday', 'bootstrap'];
   const INVALIDATES = {
     postEvents: VISITS.concat(['getBillingFlags', 'listApprovals']), uploadPhoto: ['getVisit', 'getProperty'],
-    rainDay: VISITS, moveVisit: VISITS, addVisit: VISITS, setRouteOrder: VISITS, claimVisit: VISITS, skipVisit: VISITS, addTask: VISITS, setVisitAgreement: VISITS.concat(['getAgreement']),
+    rainDay: VISITS, moveVisit: VISITS, moveVisits: VISITS, pushDay: VISITS, clockOut: VISITS,   // pass 16
+    completeVisit: VISITS.concat(['getBillingFlags', 'listApprovals', 'listTimesheets', 'myTimesheet', 'getNavCounts']),
+    setPropertyFlags: ['getProperty', 'getVisit', 'getToday', 'bootstrap'], revokeSession: ['listSessions'], addVisit: VISITS, setRouteOrder: VISITS, claimVisit: VISITS, skipVisit: VISITS, addTask: VISITS, setVisitAgreement: VISITS.concat(['getAgreement']),
     changeRuleFrequency: VISITS,
     approveInvoice: INVOICES, approveAllClean: INVOICES, holdInvoice: INVOICES, editInvoiceLines: INVOICES, voidInvoice: INVOICES, recordPayment: INVOICES,
     resendInvoice: INVOICES, buildDrafts: INVOICES, createPrepayInvoice: INVOICES, releaseHold: INVOICES,
@@ -246,7 +278,7 @@
       t.oncomplete = () => ok(out); t.onerror = t.onabort = () => ok(undefined);
     });
   }
-  const who = () => (isMock ? 'mock:' + (window.WWHMock ? window.WWHMock.getRole() : '') : String(claims(token).email || '').toLowerCase());
+  const who = () => (isMock ? 'mock:' + (window.WWHMock ? window.WWHMock.getRole() : '') : String(claims(token).email || (sess && sess.email) || '').toLowerCase());
   function sortKeys(o) { if (!o || typeof o !== 'object' || Array.isArray(o)) return o; const r = {}; Object.keys(o).sort().forEach(k => { r[k] = sortKeys(o[k]); }); return r; }
   const keyOf = (fn, args) => who() + '|' + fn + '|' + JSON.stringify(sortKeys(args || {}));
   async function cacheGet(key) {
@@ -287,6 +319,13 @@
     reading[key] = p;
     try { return await p; } finally { if (reading[key] === p) delete reading[key]; }
   }
+  /** Pass 16: the data for (fn, args) from a bootstrap part on its way or the saved copy; never a network call (null when neither). */
+  async function peek(fn, args) {
+    const key = keyOf(fn, args);
+    if (pending[key]) { const r = await pending[key]; if (r && r.ok) return r.data; }
+    const hit = await cacheGet(key);
+    return hit ? hit.data : null;
+  }
   /** parts: {key: [fn, args]} answered by one promise that resolves to a reply whose data has those parts by key. */
   function prime(parts, promise) {
     const g0 = gen;
@@ -303,13 +342,20 @@
 
   function setTokenExpired() { exp = 0; }
 
-  function signOut() {
+  /** Pass 16: Sign out revokes this device's Hub session first (best effort, at most 4 s), then forgets every token. */
+  async function signOut() {
+    const s = sess;
+    if (s && sessionValid()) {
+      try { await Promise.race([call('revokeSession', { current: true }), sleep(4000)]); } catch (e) { /* offline: it expires */ }
+    }
+    setSession(null);
     clearCache();
     setToken('');
     if (!isMock && window.google && google.accounts) google.accounts.id.disableAutoSelect();
   }
 
   window.WWHApi = { call, uuid, isMock, setToken, hasValidToken, renderButton, signOut, errText, normErr, calls: () => callLog.slice(), byScreen, inflight: () => inflight,
-    keyOf, cacheGet, cachePut, fetchFor, prime, invalidate, clearCache, forceFresh, forced, isFresh, FRESH_MS, rev, gen: () => gen,
-    email: () => (isMock ? '' : String(claims(token).email || '').toLowerCase()) };
+    keyOf, cacheGet, cachePut, fetchFor, prime, peek, invalidate, clearCache, forceFresh, forced, isFresh, FRESH_MS, rev, gen: () => gen,
+    email: () => (isMock ? '' : String(claims(token).email || (sess && sess.email) || '').toLowerCase()),
+    session: () => (sess ? { session_id: sess.session_id, expires_at: sess.expires_at, valid: sessionValid() } : null), useSessions };
 })();

@@ -105,6 +105,7 @@
   function drawInbox(r, st) {
     if (!r.ok) return screen('Inbox', workNav('inbox'), inboxTabs(st), errBox(r.error), btn('Try again', () => reloadInbox(st), 'btn-primary'));
     const d = r.data, items = d.items || [];
+    if (d.counts && U.setNavCounts) U.setNavCounts({ inbox_unread: d.counts.New || 0 });   // pass 16: badge follows the list
     screen('Inbox', workNav('inbox', d.counts && d.counts.New), inboxTabs(st, d.counts),
       items.length ? el('ul', { class: 'plain inbox-list', id: 'inbox-list' }, items.map(it => inboxCard(it, st, d.ai, d.texting))) : el('p', { class: 'muted', id: 'inbox-empty' }, st === 'New' ? 'Nothing new.' : 'Nothing here.'),
       el('p', { class: 'muted small' }, 'Texts and calls come from Quo, emails from the business Gmail. ' + (d.texting ? 'Answer a text here (Send text) or in Quo; emails in Gmail.' : 'Replies are sent from Quo or Gmail by a person.') +

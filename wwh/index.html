@@ -28,12 +28,15 @@
 </head>
 <body>
   <a class="skip" href="#view">Skip to content</a>
-  <header class="top">
-    <div id="topl" class="top-l"></div>
-    <div id="topc" class="top-c"><button type="button" id="homebtn" class="homebtn" role="button" aria-label="Home"><img class="wordmark" src="assets/wrightway_logo_sage_transparent.png" alt="" width="246" height="48"></button></div>
-    <div id="topr" class="top-r"></div>
-  </header>
-  <nav id="nav" class="nav" aria-label="Screens" hidden></nav>
+  <!-- pass 16: the bar and the laptop tab row are one sticky block (the tabs no longer slide under the bar); on a phone the tabs are the bottom bar -->
+  <div id="chrome" class="chrome">
+    <header class="top">
+      <div id="topl" class="top-l"></div>
+      <div id="topc" class="top-c"><button type="button" id="homebtn" class="homebtn" role="button" aria-label="Home"><img class="wordmark" src="assets/wrightway_logo_sage_transparent.png" alt="" width="246" height="48"></button></div>
+      <div id="topr" class="top-r"></div>
+    </header>
+    <nav id="nav" class="nav" aria-label="Screens" hidden></nav>
+  </div>
   <div id="banner" class="banner" role="alert" hidden></div>
   <main id="view" tabindex="-1"><h1>Wright Way Hub</h1><p class="muted">Loading…</p></main>
   <div id="sheet" class="sheet" role="dialog" aria-label="Menu" hidden></div>

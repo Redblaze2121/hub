@@ -59,17 +59,24 @@
   }
   function pill(v, o) {
     o = o || {};
-    const st = o.status || (v && v.status) || 'Planned', started = o.startedAt || (v && v.started_at) || '', done = (v && v.done_at) || o.doneAt || '';
+    // pass 16: a paused visit (clockOut) stays InProgress on the server with paused_at set; it shows as Paused
+    const st0 = o.status || (v && v.status) || 'Planned', st = st0 === 'InProgress' && !o.status && v && (v.paused_at || v.paused) ? 'Paused' : st0, started = o.startedAt || (v && v.started_at) || '', done = (v && v.done_at) || o.doneAt || '';
     let cls = 'planned', label = st, detail = '';
     if (st === 'InProgress') { cls = 'live'; label = 'In progress'; detail = started ? ' — clocked in ' + fmtTime(started) : ''; }
     else if (st === 'Done') { cls = 'done'; label = '✓ Done'; detail = started || done ? ' ' + timeRange(started, done) : ''; }
     else if (st === 'Skipped') { cls = 'skip'; label = 'Skipped'; detail = v && v.skip_reason ? ' — ' + (SKIP_LABEL[v.skip_reason] || v.skip_reason) : ''; }
     else if (st === 'Moved') { cls = 'moved'; label = 'Moved'; }
+    else if (st === 'Paused') { cls = 'paused'; label = 'Paused'; detail = ' (clocked out, not done)'; }   // pass 16: clockOut
     else if (st === 'Hold') { cls = 'hold'; label = 'Hold'; detail = ' (payment)'; }
     else if (st === 'Cancelled') { cls = 'planned'; label = 'Cancelled'; }
     return el('span', { class: 'pill pill-' + cls, 'data-status': st }, el('span', { class: 'pill-l' }, label), detail ? el('span', { class: 'pill-d' }, detail) : null);
   }
   const isCrew = () => !!me && me.role === 'Crew';
+  /* Pass 16: Crew view (Owner / Office, avatar menu): the crew tabs (Route, Job, All jobs, Me) for the signed-in person, remembered on
+   * this device until "Back to office". Only the screens and the tabs change: the role (and what the server shows or hides) stays the same,
+   * and money is still shown to the Owner. crewUi() = the person sees the crew app (a crew member, or Owner / Office in Crew view). */
+  let crewView = false;
+  const crewUi = () => isCrew() || (!!me && crewView);
   const toast = msg => { const t = el('div', { class: 'toast', role: 'status' }, msg); document.body.append(t); setTimeout(() => t.remove(), 2600); };
 
   // Crew never renders money, even if a field slips through.
@@ -113,6 +120,76 @@
         '&destination=' + encodeURIComponent(leg[leg.length - 1]) + (mid.length ? '&waypoints=' + mid.map(encodeURIComponent).join('|') : '') + '&travelmode=driving' });
     }
     return legs;
+  }
+  /* Pass 16 (P0, owner run-through 2026-12-03): ONE visit row for Day / Week / Routing (Owner/Office) and the crew Route. The title gets
+   * the whole width; the status pill and the buttons are a second line under 600 px (before, the pill + Maps + Assign sat on the title's
+   * line and squeezed it to ~90 px: one letter cluster per line). o = {id, href, onclick, num, lead, title (nodes), sub (text), extra (nodes),
+   * pill, acts (nodes), after (nodes under the row: menus, quick buttons), cls, attrs (li attributes / drag handlers)}. */
+  function vrow(o0) {
+    const flat = x => (Array.isArray(x) ? x.flat(Infinity) : x), o = Object.assign({}, o0, { title: flat(o0.title), extra: flat(o0.extra), acts: flat(o0.acts), after: flat(o0.after) });
+    return el('li', Object.assign({ class: 'stop-wrap vrow' + (o.cls ? ' ' + o.cls : ''), 'data-id': o.id }, o.attrs || {}),
+      el('div', { class: 'vrow-in' },
+        el('a', { class: 'stop vrow-link', href: o.href, onclick: o.onclick || false }, o.lead || null, o.num !== undefined && o.num !== null ? el('span', { class: 'num' }, String(o.num)) : null,
+          el('span', { class: 'stop-main vrow-text' }, el('strong', { class: 'vrow-t' }, o.title), o.sub ? el('span', { class: 'stop-sub vrow-s' }, o.sub) : null, o.extra || null)),
+        el('div', { class: 'vrow-acts' }, o.pill || null, o.acts || null)),
+      o.after || null);
+  }
+  /* Pass 16: "Route from here" (phones): Google Maps directions from where the phone is (one position read, on the tap) through the next
+   * ROUTE_BATCH stops still to do (not Done / Skipped) in route order, ending at the shop (Settings SHOP_* when the server sends it, else the
+   * batch's last stop). Google takes about ten points a link, so a long day goes in batches: once those are Done the button offers the next. */
+  const ROUTE_BATCH = 9, NOT_LEFT = ['Done', 'Skipped', 'Cancelled'];
+  function shopPlace() {
+    const b = bootSettings();
+    if (b.SHOP_LAT && b.SHOP_LNG) return b.SHOP_LAT + ',' + b.SHOP_LNG;
+    return b.SHOP_ADDRESS || '';
+  }
+  function routeFromHere(stops, statusOf) {
+    const left = stops.filter(s => s.visit && s.visit.kind !== 'Task' && NOT_LEFT.indexOf(statusOf ? statusOf(s.visit) : s.visit.status) < 0 && place(s.property));
+    if (!left.length) return null;
+    const total = stops.filter(s => s.visit && s.visit.kind !== 'Task' && place(s.property)).length, batch = left.slice(0, ROUTE_BATCH), done = total - left.length;
+    const shop = shopPlace(), pts = batch.map(s => place(s.property)), dest = shop || pts[pts.length - 1], way = shop ? pts : pts.slice(0, -1);
+    const label = 'Route from here' + (left.length > ROUTE_BATCH || done ? ' (stops ' + (done + 1) + '–' + (done + batch.length) + ' of ' + total + ')' : '');
+    const url = o => 'https://www.google.com/maps/dir/?api=1' + (o ? '&origin=' + encodeURIComponent(o) : '') + '&destination=' + encodeURIComponent(dest) +
+      (way.length ? '&waypoints=' + way.map(encodeURIComponent).join('|') : '') + '&travelmode=driving';
+    const b = btn(label, async () => {
+      b.disabled = true;
+      // one read, on the tap; no position (denied, timed out) = no origin, and Google Maps starts from the phone's own location
+      const pos = navigator.geolocation ? await new Promise(ok => navigator.geolocation.getCurrentPosition(p => ok(p.coords.latitude.toFixed(6) + ',' + p.coords.longitude.toFixed(6)), () => ok(''),
+        { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 })) : '';
+      b.disabled = false;
+      const u = url(pos);
+      b.dataset.url = u;
+      window.open(u, '_blank', 'noopener');
+    }, 'btn-primary route-here', { id: 'route-here', 'data-url': url(''), 'data-stops': String(batch.length) });
+    return b;
+  }
+  // Bootstrap's settings part (WORK_DAYS, SHOP_* when the server sends them), kept on this device for the next open.
+  let bootSet = null;
+  function bootSettings() { if (!bootSet) { try { bootSet = JSON.parse(store.get('bootSettings') || '{}') || {}; } catch (e) { bootSet = {}; } } return bootSet; }
+  function setBootSettings(o) { if (o && typeof o === 'object') { bootSet = o; store.set('bootSettings', JSON.stringify(o)); } }
+  const workDays = () => String(bootSettings().WORK_DAYS || 'Mon,Tue,Wed,Thu,Fri').split(',').map(x => x.trim()).filter(Boolean);
+  function nextWorkDay(ymd) { let d = ymdAdd(ymd, 1); for (let i = 0; i < 14 && workDays().indexOf(dow(d)) < 0; i++) d = ymdAdd(d, 1); return d; }
+  /* Pass 16: "Move ▾" on Day / Week / Routing rows and day cards: Tomorrow / Next work day / Pick a date -> moveVisits. host = the row's menu
+   * box (a second tap closes it); done(result) runs after the call. Done / Skipped / billed stops come back refused, with the reason. */
+  const MOVABLE = ['Planned', 'Moved', 'Hold', 'InProgress', 'Paused'];
+  function moveMenu(v, title, host, done) {
+    if (host.firstChild) { host.replaceChildren(); return; }
+    const t1 = ymdAdd(v.date, 1), nw = nextWorkDay(v.date), pick = el('input', { type: 'date', id: 'mv-date-' + v.visit_id, value: nw, 'aria-label': 'Move ' + title + ' to date' });
+    const go = async to => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(to || '')) return pick.focus();
+      host.replaceChildren(el('p', { class: 'muted small' }, 'Moving…'));
+      const r = await A.call('moveVisits', { visit_ids: [v.visit_id], to_date: to });
+      host.replaceChildren();
+      if (!r.ok) return toast(errMsg(r.error));
+      const no = (r.data.refused || [])[0];
+      toast(no ? 'Not moved: ' + (no.why || 'refused') : 'Moved to ' + dow(to) + ' ' + to.slice(5) + ': ' + title);
+      A.forceFresh(); done(r.data);
+    };
+    host.replaceChildren(el('div', { class: 'assign-menu move-menu', role: 'menu', 'aria-label': 'Move ' + title },
+      btn('Tomorrow (' + dow(t1) + ')', () => go(t1), 'btn-ghost', { role: 'menuitem', 'data-move': 'tomorrow' }),
+      nw !== t1 ? btn('Next work day (' + dow(nw) + ' ' + nw.slice(5) + ')', () => go(nw), 'btn-ghost', { role: 'menuitem', 'data-move': 'nextwork' }) : null,
+      el('div', { class: 'row move-pick' }, pick, btn('Move', () => go(pick.value), 'btn-primary btn-sm', { 'data-move': 'pick', 'aria-label': 'Move to the picked date' }))));
+    const f = host.querySelector('button'); if (f) f.focus();
   }
   // Static map only with a key (WWH.MAPS_KEY); callers hide the map without one. Pins labelled 1-9 then A-Z in list order.
   function staticMapUrl(stops) {
@@ -195,7 +272,18 @@
       el('p', { class: 'muted small', id: 'queue-count' }, 'Queue: ' + (s.waiting || 0) + ' waiting · ' + (s.rejected || 0) + ' need attention'),
       s.lastError && (s.waiting || s.rejected) ? el('p', { class: 'error small' }, 'Last error: ' + s.lastError) : null,
       s.lastOk ? el('p', { class: 'muted small' }, 'Last sent ' + fmtTime(s.lastOk)) : null,
-      link('Queue details', '#/sync', 'btn btn-ghost'), btn('Sign out', signOut, 'btn-ghost'));
+      // pass 16: Settings left the tab row; it lives here with the Crew view switch (owner run-through 2026-12-03)
+      !isCrew() && me.role === 'Owner' ? el('a', { href: '#/settings', class: 'btn btn-ghost', id: 'menu-settings' }, 'Settings') : null,
+      !isCrew() ? btn(crewView ? 'Back to office' : 'Crew view', () => setCrewView(!crewView), crewView ? 'btn-primary' : 'btn-ghost', { id: 'menu-crewview', 'aria-pressed': String(crewView) }) : null,
+      link('Queue details', '#/sync', 'btn btn-ghost'), btn('Sign out', signOut, 'btn-ghost', { id: 'menu-signout' }));
+  }
+  function setCrewView(on) {
+    crewView = !!on && !isCrew(); store.set('crewView', crewView ? '1' : '');
+    closeSheet();
+    document.body.className = crewUi() ? 'role-crew' + (crewView ? ' crew-view' : '') : 'role-office';
+    toast(crewView ? 'Crew view: your route and jobs. Avatar menu → Back to office.' : 'Back to the office screens');
+    const h = homeRoute(), go = () => { if (location.hash === h) render(); else location.hash = h; };
+    if (crewView) loadClock().then(() => { clockEvent(); go(); }, go); else { clock = null; clockEvent(); go(); }
   }
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) closeSheet(); });
   document.addEventListener('click', e => {
@@ -229,7 +317,7 @@
   }
   function shownHours() { return serverMins !== null && !sync.waiting ? fmtH(serverMins) : hours(clock); }
   function drawClock() {
-    if (!isCrew()) { topL.replaceChildren(); return; }
+    if (!crewUi()) { topL.replaceChildren(); return; }
     const on = clockOn(clock), state = on ? (clock.brk ? 'On ' + clock.brk.toLowerCase() : 'Clocked in') : 'Clocked out';
     topL.replaceChildren(
       el('button', { type: 'button', class: 'clock' + (on ? ' clock-on' : ''), id: 'clockbtn', onclick: toggleClock, 'aria-label': state + ', ' + shownHours() + ' hours today. Tap to clock ' + (on ? 'out' : 'in') },
@@ -266,14 +354,14 @@
   }
   // Pass 10 (voice.js): a confirmed voice "clock in / out / break" goes through the same taps and local clock state as the buttons.
   function clockDo(type, kind) {
-    if (!isCrew() || !clock) return tap(type, kind ? { payload: { kind } } : {});
+    if (!crewUi() || !clock) return tap(type, kind ? { payload: { kind } } : {});
     if (type === 'clock_in') { clock.on = true; clock.brk = ''; return clockTap('clock_in', { t: 'in' }); }
     if (type === 'clock_out') { clock.on = false; clock.brk = ''; return clockTap('clock_out', { t: 'out' }); }
     if (type === 'break_end') { clock.brk = ''; return clockTap('break_end', { t: 'end' }); }
     const k = kind || 'Break'; clock.brk = k; return clockTap('break_start', { t: 'brk', kind: k }, { kind: k });
   }
   async function refreshServerHours() {
-    if (!isCrew() || !navigator.onLine) return;
+    if (!crewUi() || !navigator.onLine) return;
     const r = await A.call('myTimesheet', {});
     if (r.ok) { serverMins = r.data.total_minutes; drawClock(); }
   }
@@ -365,21 +453,62 @@
   }
 
   /* ---------- router ---------- */
-  // P4P pass: crew get a small "Me" tab (scorecard + equipment quick log); Office get a Team tab; the Owner opens Team from Settings.
+  // P4P pass: crew get a small "Me" tab (scorecard + equipment quick log).
   const CREW_TABS = [['#/route', 'Route'], ['#/job', 'Job'], ['#/all', 'All jobs', 'nav-small'], ['#/me', 'Me', 'nav-small']];
-  // Hub merge: Inbox is a top-nav tab on a laptop (nav-wide: hidden under 700 px, where the Dashboard's work row links Inbox / Pipeline / Tasks).
-  const OFFICE_TABS = [['#/inbox', 'Inbox', 'nav-wide'], ['#/schedule', 'Schedule'], ['#/clients', 'Clients'], ['#/estimates', 'Estimates'], ['#/invoices', 'Invoices'], ['#/approvals', 'Approvals']];
+  // Pass 16 (owner, 2026-12-03 12:39): Dashboard · Inbox · Schedule · Clients · Estimates · Invoices · Approvals · Team for Owner and Office (Team
+  // has no P4P for Office). Settings moved to the avatar menu. Inbox stays laptop-only (nav-wide: under 700 px the Dashboard's work row links
+  // Inbox / Pipeline / Tasks), so a phone has seven tabs. Badges (Inbox unread, Approvals, Dashboard late jobs) come from nav_counts.
+  const OFFICE_TABS = [['#/dashboard', 'Dashboard', '', 'dash'], ['#/inbox', 'Inbox', 'nav-wide', 'inbox'], ['#/schedule', 'Schedule'], ['#/clients', 'Clients'], ['#/estimates', 'Estimates'],
+    ['#/invoices', 'Invoices'], ['#/approvals', 'Approvals', '', 'approvals'], ['#/team', 'Team']];
   const TAB_OF = { stop: 'job', photo: 'job', today: 'schedule', visit: 'schedule', client: 'clients', property: 'clients', measure: 'clients', estimate: 'estimates', invoice: 'invoices',
-    pipeline: 'inbox', tasks: 'inbox', recon: 'invoices' };
+    pipeline: 'inbox', tasks: 'inbox', recon: 'invoices', activity: 'team' };
   U.crewScreens = U.crewScreens || {};
   U.officeScreens = U.officeScreens || {};
+  /* ---------- pass 16: nav badges from nav_counts (bootstrap on open; getNavCounts every NAV_TTL_MS on a timer, never on a screen open) ---------- */
+  const NAV_TTL_MS = 120e3;
+  let navCounts = null, navAt = 0, navTimer = null;
+  try { const c0 = JSON.parse(store.get('navCounts') || 'null'); if (c0 && c0.c) { navCounts = c0.c; navAt = c0.at || 0; } } catch (e) { /* ignore */ }
+  // late_jobs + failed_jobs (Builder S nav_counts); a number or a list of job names
+  const lateN = c => (Array.isArray(c.late_jobs) ? c.late_jobs.length : Number(c.late_jobs) || 0) + (Array.isArray(c.failed_jobs) ? c.failed_jobs.length : Number(c.failed_jobs) || 0);
+  function setNavCounts(part) {
+    if (!part || typeof part !== 'object') return;
+    navCounts = Object.assign({}, navCounts || {}, part); navAt = Date.now();
+    store.set('navCounts', JSON.stringify({ c: navCounts, at: navAt }));
+    if (me && !crewUi()) drawBadges();
+    window.dispatchEvent(new CustomEvent('wwh:navcounts', { detail: navCounts }));
+  }
+  function badgeOf(key) {
+    const c = navCounts || {}, n = key === 'inbox' ? Number(c.inbox_unread) || 0 : key === 'approvals' ? Number(c.approvals) || 0 : key === 'dash' ? lateN(c) : 0;
+    return n > 0 ? el('span', { class: 'nbadge' + (key === 'dash' ? ' nbadge-bad' : ''), 'data-badge': key, 'aria-hidden': 'true' }, n > 99 ? '99+' : String(n)) : null;
+  }
+  const BADGE_WORDS = { inbox: ' unread', approvals: ' waiting', dash: ' late or failed job(s)' };
+  function drawBadges() {
+    nav.querySelectorAll('a[data-key]').forEach(a => {
+      const k = a.dataset.key, old = a.querySelector('.nbadge'), b = badgeOf(k), label = a.querySelector('.nav-l').textContent;
+      if (old) old.remove();
+      if (b) a.append(b);
+      if (b) a.setAttribute('aria-label', label + ', ' + b.textContent + BADGE_WORDS[k]); else a.removeAttribute('aria-label');
+    });
+  }
+  // A quiet refresh on a timer (and when the app comes back to the front), so a screen open never pays for the badges.
+  function navTick() {
+    clearTimeout(navTimer);
+    navTimer = setTimeout(navTick, NAV_TTL_MS);
+    if (!me || crewUi() || !navigator.onLine || document.hidden || Date.now() - navAt < NAV_TTL_MS - 1000) return;
+    A.fetchFor('getNavCounts', {}, { quiet: true }).then(r => { if (r && r.ok) setNavCounts(r.data); }, () => {});
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && me) navTick(); });
+  // A change that moves a badge (approve, hold, an inbox status, Mark done) asks again a moment later.
+  window.addEventListener('wwh:apicall', e => { const f = (e.detail && e.detail.fn) || '';
+    if (e.detail.ok && /^(approve|holdInvoice|voidInvoice|recordPayment|setInboxStatus|inboxTo|releaseHold|buildDrafts|completeVisit)/.test(f)) { navAt = 0; setTimeout(navTick, 1500); } });
   function drawNav() {
-    const items = isCrew() ? CREW_TABS : OFFICE_TABS.concat(me.role === 'Owner' ? [['#/settings', 'Settings']] : [['#/team', 'Team']]);
-    const name = location.hash.split('/')[1] || (isCrew() ? 'route' : 'dashboard'),
-      cur = '#/' + ((name === 'team' || name === 'activity') && me.role === 'Owner' ? 'settings' : name === 'activity' ? 'team' : TAB_OF[name] || name);
-    nav.replaceChildren(...items.map(([h, t, cls]) => el('a', { href: h, class: cls || false, 'aria-current': h === cur ? 'page' : false }, t)));
-    nav.className = 'nav' + (isCrew() ? '' : ' nav-office');
+    const crew = crewUi(), items = crew ? CREW_TABS : OFFICE_TABS;
+    const name = location.hash.split('/')[1] || (crew ? 'route' : 'dashboard'), cur = '#/' + (TAB_OF[name] || name);
+    nav.replaceChildren(...items.map(([h, t, cls, key]) => el('a', { href: h, class: cls || false, 'aria-current': h === cur ? 'page' : false, 'data-key': key || false },
+      el('span', { class: 'nav-l' }, t))));
+    nav.className = 'nav' + (crew ? '' : ' nav-office');
     nav.hidden = false;
+    if (!crew) drawBadges();
   }
 
   function render() {
@@ -389,15 +518,16 @@
     closeSheet();
     const parts = location.hash.split('/').slice(1).map(x => decodeURIComponent(x || '')), name = parts[0], args = parts.slice(1);
     drawNav(); drawClock(); drawSync();
-    const table = isCrew() ? U.crewScreens : U.officeScreens;
+    // pass 16: Crew view keeps Settings and the Sync queue reachable from the avatar menu
+    const crew = crewUi(), table = crew ? Object.assign({}, U.crewScreens, isCrew() ? {} : { settings: U.officeScreens.settings }) : U.officeScreens;
     // pass 15 (Gemini f): a screen whose file is not loaded yet (LAZY_SCREENS) loads it first, then draws
-    if (!table[name] && LAZY_SCREENS[name] && !isCrew()) {
+    if (!table[name] && LAZY_SCREENS[name] && !crew) {
       const seq = navSeq;
       screen('Loading', el('p', { class: 'muted' }, 'Loading…'));
       loadScript(LAZY_SCREENS[name]).then(() => { if (seq === navSeq) render(); }, e => screen('Error', el('p', { class: 'error' }, e.message)));
       return;
     }
-    const route = table[name] || table[isCrew() ? 'route' : 'dashboard'];
+    const route = table[name] || table[crew ? 'route' : 'dashboard'];
     Promise.resolve(route(args)).catch(e => screen('Error', el('p', { class: 'error' }, e.message)));
   }
   window.addEventListener('hashchange', render);
@@ -413,7 +543,7 @@
   function idlePrefetch(fn, args) {
     const c = navigator.connection;
     if (c && (c.saveData || /(^|-)2g$/.test(String(c.effectiveType || '')))) return;
-    idle(() => { if (me && !isCrew()) prefetch(fn, args); }, PREFETCH_DELAY_MS);
+    idle(() => { if (me && !crewUi()) prefetch(fn, args); }, PREFETCH_DELAY_MS);
   }
 
   /* ---------- sign-in and boot ---------- */
@@ -433,28 +563,31 @@
   const enterHooks = [];
   async function enter(who, booting) {
     me = who; me.email = String(me.email || '').toLowerCase();
+    crewView = !isCrew() && store.get('crewView') === '1';   // pass 16
     const crew = isCrew();
-    document.body.className = crew ? 'role-crew' : 'role-office';
-    if (!crew) clock = null;
-    await Promise.all(enterHooks.map(f => Promise.resolve().then(() => f(me))).concat(crew ? [loadClock()] : []));
+    document.body.className = crewUi() ? 'role-crew' + (crewView ? ' crew-view' : '') : 'role-office';
+    if (!crewUi()) clock = null;
+    await Promise.all(enterHooks.map(f => Promise.resolve().then(() => f(me))).concat(crewUi() ? [loadClock()] : []));
     Q.setUser(me.email);
     clockEvent();
     drawAvatar(); drawClock();
     if (!booting) refreshServerHours();   // on open the bootstrap reply carries the hours
     const home = homeRoute();
     if (!location.hash || location.hash === '#/') location.hash = home; else render();
-    if (!crew) setTimeout(() => { if (me === who) loadClock().then(clockEvent).catch(() => {}); }, 0);
+    if (!crew && !crewView) setTimeout(() => { if (me === who) loadClock().then(clockEvent).catch(() => {}); }, 0);
+    if (!crew) { clearTimeout(navTimer); navTimer = setTimeout(navTick, NAV_TTL_MS); }   // pass 16: badges refresh on a timer
     lazyAfterPaint();
   }
 
   /* ---------- logo = Home button ---------- */
-  const homeRoute = () => (isCrew() ? CREW_HOME : HOME_ROUTE);
+  const homeRoute = () => (crewUi() ? CREW_HOME : HOME_ROUTE);
   document.getElementById('homebtn').addEventListener('click', () => {
     if (!me) return;
     if (location.hash === homeRoute()) render(); else location.hash = homeRoute();
   });
 
   /* ---------- bootstrap: the first screen in one call (perf pass) ---------- */
+  let bootScreen = '';
   const localYmd = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   // Pass 15 (perf review #1): bootstrap builds only the opening screen's data. bootArgs names that screen (Api.gs BOOT_SCREENS_) and the
   // window / args the screen will ask for, so each part files under the same cache key as the screen's own call; bootParts says which
@@ -464,7 +597,8 @@
     if (known && known.role === 'Crew') return { date: today, screen: 'crew-route' };
     if ((name === 'schedule' || name === 'today') && U.scheduleWindow) {
       const w = U.scheduleWindow(name === 'today' ? ['day'].concat(parts.slice(1)) : parts.slice(1), today);
-      return { date: today, from: w.from, to: w.to, screen: w.mode === 'routing' ? 'routing' : 'schedule' };
+      // pass 16: the month view asks getSchedule {mode:'month'} (counts per day, no visit rows); bootstrap passes the mode through
+      return Object.assign({ date: today, from: w.from, to: w.to, screen: w.mode === 'routing' ? 'routing' : 'schedule' }, w.mode === 'month' ? { mode: 'month' } : {});
     }
     if (name === 'dashboard' && !parts[1]) return { date: today, screen: 'dashboard' };   // Gemini h: getDashboard goes out at the same time
     if (name === 'clients') return { date: today, screen: 'clients' };
@@ -472,7 +606,7 @@
     return { date: today, screen: 'none' };
   }
   function bootParts(args, today) {
-    const range = { from: args.from || today, to: args.to || today };
+    const range = Object.assign({ from: args.from || today, to: args.to || today }, args.mode === 'month' ? { mode: 'month' } : {});
     if (args.screen === 'schedule') return { schedule: ['getSchedule', range], flags: ['getBillingFlags', {}] };
     if (args.screen === 'routing') return { schedule: ['getSchedule', range] };
     if (args.screen === 'dashboard') return { flags: ['getBillingFlags', {}] };
@@ -484,6 +618,7 @@
   function startBootstrap(known) {
     const today = (known && known.today) || localYmd(), args = bootArgs(today, known), crew = known && known.role === 'Crew';
     const p = A.call('bootstrap', args);
+    bootScreen = args.screen;   // pass 16: opening on the Dashboard already makes two calls (bootstrap + getDashboard): no prefetch on top
     const parts = { me: ['whoAmI', {}] };
     if (!known || crew) Object.assign(parts, { today: ['getToday', {}], timesheet: ['myTimesheet', {}] });
     if (!known || !crew) Object.assign(parts, bootParts(args, today));
@@ -498,6 +633,8 @@
       return;
     }
     const d = r.data;
+    if (d.nav_counts) setNavCounts(d.nav_counts);   // pass 16: the badges ride on bootstrap
+    if (d.settings) setBootSettings(d.settings);   // pass 16: WORK_DAYS (Move ▾, Push day), SHOP_* (Route from here)
     await Q.kvSet('me', d.me);
     if (d.today && d.me.role === 'Crew') {
       await Q.kvSet('today', { date: d.today.date, stops: scrub(d.today.stops || []), by_crew: null, up_next: d.today.up_next || [], on_the_way: d.today.on_the_way === true, fetched_at: new Date().toISOString() });
@@ -506,7 +643,7 @@
     if (!known) return;
     const same = ['role', 'crew', 'today', 'name', 'employee_id'].every(k => String(known[k] || '') === String(d.me[k] || ''));
     if (!same && me) return enter(d.me);   // a new day or a changed role: start over with the server's answer
-    if (me && !isCrew()) idlePrefetch('listClients', { q: '', limit: 50 });   // likely next screen
+    if (me && !crewUi() && bootScreen !== 'dashboard') idlePrefetch('listClients', { q: '', limit: 50 });   // likely next screen
   }
   const notListedMsg = 'This Google account is not on the Wright Way team list. Ask Justin to add it.';
 
@@ -516,7 +653,7 @@
       banner.hidden = true;
       if (r.data.timesheet && r.data.me.role === 'Crew') serverMins = r.data.timesheet.total_minutes;
       await enter(r.data.me, true);
-      if (!isCrew()) idlePrefetch('listClients', { q: '', limit: 50 });   // likely next screen
+      if (!crewUi() && bootScreen !== 'dashboard') idlePrefetch('listClients', { q: '', limit: 50 });   // likely next screen
       return;
     }
     const cached = await Q.kvGet('me');
@@ -539,7 +676,8 @@
     const s = Q.status();
     if (s.waiting + s.rejected && !confirm('You have unsent events. They stay on this phone and send when you sign back in. Sign out?')) return;
     closeSheet();
-    A.signOut(); for (const k of ['me', 'today', 'clock', 'local', 'job']) await Q.kvDel(k); Q.setUser('');
+    await A.signOut(); for (const k of ['me', 'today', 'clock', 'local', 'job']) await Q.kvDel(k); Q.setUser('');   // pass 16: revokes the session first
+    store.set('crewView', ''); crewView = false; store.set('navCounts', ''); navCounts = null; navAt = 0; clearTimeout(navTimer);
     hideNotice();
     if (A.isMock && window.WWHMock.reset) window.WWHMock.reset();
     me = null; clock = null; serverMins = null; lastFresh = 0; clockEvent();
@@ -564,7 +702,8 @@
     signInScreen();
   }
 
-  Object.assign(U, { Q, A, CFG, STATUS, SKIP_REASONS, CREWS, HOME_ROUTE, homeRoute, cleanTitle, stopTitle, stopSub, routeLegs, staticMapUrl, el, btn, link, ext, chip, pill, timeRange, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
+  Object.assign(U, { crewUi, crewView: () => crewView, setNavCounts, navCounts: () => navCounts, vrow, routeFromHere, moveMenu, MOVABLE, nextWorkDay, workDays, bootSettings,
+    Q, A, CFG, STATUS, SKIP_REASONS, CREWS, HOME_ROUTE, homeRoute, cleanTitle, stopTitle, stopSub, routeLegs, staticMapUrl, el, btn, link, ext, chip, pill, timeRange, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
     mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, clockDo, loadToday, position, clockedIn: () => !!clockOn(clock), openSheet, closeSheet, render, swr, prefetch, showNotice, hideNotice,
     navSeq: () => navSeq,
     me: () => me, sync: () => sync, onEnter: f => enterHooks.push(f) });

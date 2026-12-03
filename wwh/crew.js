@@ -25,7 +25,7 @@
   }
   function shownStatus(v) {
     const l = local.map[v.visit_id];
-    if (!l) return v.status;
+    if (!l) return v.status === 'InProgress' && (v.paused_at || v.paused) ? 'Paused' : v.status;   // pass 16: paused = InProgress + paused_at
     if (v.status === 'Done' || v.status === 'Cancelled' || v.status === 'Moved') return v.status;
     return l;
   }
@@ -36,7 +36,7 @@
     return pill(Object.assign({}, v, extra), { status: st, startedAt: v.started_at || at.start || '' });
   }
   const findStop = id => (today && today.stops.find(s => s.visit && s.visit.visit_id === id)) || null;
-  const openStop = s => ['Planned', 'InProgress', 'Moved'].indexOf(shownStatus(s.visit)) >= 0;
+  const openStop = s => ['Planned', 'InProgress', 'Moved', 'Paused'].indexOf(shownStatus(s.visit)) >= 0;   // pass 16: Paused = clocked out, not finished
   const isTask = s => s.visit && s.visit.kind === 'Task';
   // Pass 11: "350 m" / "1.2 mi" from the phone to the stop, or '' when either position is unknown.
   const distText = s => (U.geoDistTo && !isTask(s) && s.property ? U.fmtDist(U.geoDistTo(s.property)) : '');
@@ -81,7 +81,15 @@
     drawRoute(r);
   }
   const refresh = () => crewRoute({ force: true });
-  function drawRoute(r) {
+  /* Pass 16: Crew view (Owner / Office): the stops assigned to the signed-in person; with none assigned, every stop today (said so). */
+  function viewRoute(r) {
+    if (!r.snap || U.isCrew() || !U.crewView()) return r;
+    const me = U.me(), mine = r.snap.stops.filter(s => s.col === me.employee_id || String((s.visit && s.visit.assigned_ids) || '').split(',').map(x => x.trim()).indexOf(me.employee_id) >= 0);
+    if (mine.length) return Object.assign({}, r, { snap: Object.assign({}, r.snap, { stops: mine }), note: el('p', { class: 'note', id: 'crewview-note' }, 'Crew view: the stops assigned to you.') });
+    return Object.assign({}, r, { note: el('p', { class: 'note', id: 'crewview-note' }, 'Crew view: nothing is assigned to you today, so this is every stop.') });
+  }
+  function drawRoute(r0) {
+    const r = viewRoute(r0);
     if (!r.snap) return screen('Route', el('p', { class: 'error' }, 'Could not load today: ' + errMsg(r.error)), btn('Try again', refresh, 'btn-primary'));
     const today = r.snap;
     const stops = today.stops, done = stops.filter(s => shownStatus(s.visit) === 'Done').length, legs = routeLegs(stops);
@@ -93,30 +101,27 @@
         btn('Map', () => { routeMode = 'map'; crewRoute(); }, 'btn-toggle', { 'aria-pressed': String(routeMode === 'map') })));
     }
     const routeLinks = legs.map(l => ext(legs.length > 1 ? 'Open route in Maps (stops ' + l.from + '–' + l.to + ')' : 'Open whole route in Maps', l.url, 'btn btn-sage'));
-    if (!stops.length) return screen('Route', head, el('p', { class: 'muted' }, 'No stops today.'), btn('Refresh', refresh, 'btn-ghost'));
+    if (!stops.length) return screen('Route', head, r.note || null, el('p', { class: 'muted' }, 'No stops today.'), btn('Refresh', refresh, 'btn-ghost'));
+    // pass 16: the shared row (U.vrow, same as the office Day / Week / Routing lists): title + client · address over the whole width,
+    // the pill and Maps on the second line under 600 px, then Start / Done / Skip
     const body = CFG.MAPS_KEY && routeMode === 'map'
       ? el('img', { class: 'map', src: staticMapUrl(stops), alt: 'Map of today\'s ' + stops.length + ' stops, numbered in route order', width: '640', height: '480' })
-      : el('ol', { class: 'stops' }, stops.map((s, i) => el('li', { class: 'stop-wrap' + (isTask(s) ? ' stop-task' : ''), 'data-id': s.visit.visit_id },
-        el('div', { class: 'stop-row' },
-          el('a', { href: '#/job/' + encodeURIComponent(s.visit.visit_id), class: 'stop', onclick: () => Q.kvSet('job', s.visit.visit_id) },
-            el('span', { class: 'num' }, String(i + 1)),
-            isTask(s)
-              ? el('span', { class: 'stop-main' }, el('strong', {}, s.visit.title || 'Task'), el('span', { class: 'muted' }, 'Task' + (s.visit.est_minutes ? ' · ' + s.visit.est_minutes + ' min' : '')),
-                s.visit.notes ? el('span', { class: 'muted' }, s.visit.notes) : null)
-              : el('span', { class: 'stop-main' }, el('strong', {}, stopTitle(s)), el('span', { class: 'stop-sub' }, stopSub(s) || 'No address'), distSpan(s)),
-            stopPill(s.visit)),
-          stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null),
-        quickActs(s))));
-    screen('Route', head, routeLinks, body, btn('Refresh', refresh, 'btn-ghost'));
+      : el('ol', { class: 'stops' }, stops.map((s, i) => U.vrow({ id: s.visit.visit_id, href: '#/job/' + encodeURIComponent(s.visit.visit_id), onclick: () => Q.kvSet('job', s.visit.visit_id),
+        num: i + 1, cls: isTask(s) ? 'stop-task' : '',
+        title: isTask(s) ? s.visit.title || 'Task' : stopTitle(s),
+        sub: isTask(s) ? 'Task' + (s.visit.est_minutes ? ' · ' + s.visit.est_minutes + ' min' : '') + (s.visit.notes ? ' · ' + s.visit.notes : '') : stopSub(s) || 'No address',
+        extra: isTask(s) ? null : distSpan(s), pill: stopPill(s.visit), acts: stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null, after: quickActs(s) })));
+    // pass 16: Route from here (the phone's position, the next 9 stops still to do, the shop); Open whole route stays for planning
+    screen('Route', head, r.note || null, U.routeFromHere(stops, shownStatus), routeLinks, body, btn('Refresh', refresh, 'btn-ghost'));
     if (U.geoSample) U.geoSample();   // pass 11: one position read for the distances (clocked in, permission already given)
   }
 
   /* ---------- pass 12: Start / Done / Skip right on the Route row (the same events and skip reasons as the Job screen) ---------- */
   function quickActs(s) {
     const st = shownStatus(s.visit), t = stopTitle(s), b = [];
-    if (['Planned', 'Moved', 'Skipped'].indexOf(st) >= 0) b.push(btn('Start', () => quickTap(s, 'visit_start'), 'btn-sage', { 'aria-label': 'Start: ' + t, 'data-act': 'start' }));
-    if (st === 'InProgress') b.push(btn('Done', () => quickTap(s, 'visit_done'), 'btn-primary', { 'aria-label': 'Done: ' + t, 'data-act': 'done' }));
-    if (['Planned', 'Moved', 'InProgress'].indexOf(st) >= 0) b.push(btn('Skip…', e => { e.stopPropagation(); skipSheet(s); }, 'btn-ghost', { 'aria-label': 'Skip: ' + t, 'data-act': 'skip' }));
+    if (['Planned', 'Moved', 'Skipped', 'Paused'].indexOf(st) >= 0) b.push(btn(st === 'Paused' ? 'Resume' : 'Start', () => quickTap(s, 'visit_start'), 'btn-sage', { 'aria-label': (st === 'Paused' ? 'Resume: ' : 'Start: ') + t, 'data-act': 'start' }));
+    if (st === 'InProgress' || st === 'Paused') b.push(btn('Done', () => quickTap(s, 'visit_done'), 'btn-primary', { 'aria-label': 'Done: ' + t, 'data-act': 'done' }));
+    if (['Planned', 'Moved', 'InProgress', 'Paused'].indexOf(st) >= 0) b.push(btn('Skip…', e => { e.stopPropagation(); skipSheet(s); }, 'btn-ghost', { 'aria-label': 'Skip: ' + t, 'data-act': 'skip' }));
     return b.length ? el('div', { class: 'quick' }, b) : null;
   }
   async function quickTap(s, type, payload) {
@@ -142,6 +147,60 @@
     const saved = await Q.kvGet('job'), s = saved && findStop(saved);
     if (s) return s;
     return (today && (today.stops.find(openStop) || today.stops[0])) || null;
+  }
+
+  /* Pass 16 (contract 3): Clock out (not finished). "Mark complete?" Yes = the normal Done tap; No = clockOut (needs a connection): the
+   * open time on the job closes and the stop stays open as Paused (Resume / Done later). Queued taps go first, so the server has the Start. */
+  function clockOutSheet(s, act, again) {
+    const v = s.visit;
+    const no = btn('No, I will come back', async () => {
+      no.disabled = true;
+      try { await Q.retryAll(); } catch (e) { /* the queue keeps its own error */ }
+      const r = await A.call('clockOut', { visit_id: v.visit_id });
+      no.disabled = false;
+      if (!r.ok) { toast(r.error && (r.error.code === 'network' || /^network/.test(A.errText(r.error))) ? 'Clock out needs a connection.' : errMsg(r.error)); return; }
+      await setLocal(v.visit_id, 'Paused');
+      U.closeSheet(); toast('Clocked out · the job stays open'); again();
+    }, 'btn-ghost', { id: 'co-no' });
+    U.openSheet('clockout', 'form-sheet', el('h2', {}, 'Mark complete?'), el('p', { class: 'muted small' }, stopTitle(s)),
+      el('div', { class: 'grid2', id: 'clockout-sheet' }, btn('Yes, it is done', () => { U.closeSheet(); act('visit_done', 'Done'); }, 'btn-primary', { id: 'co-yes' }), no),
+      btn('Cancel', () => U.closeSheet(), 'btn-ghost', { id: 'co-cancel' }));
+  }
+
+  /* Pass 16 (contract 4): what the crew knows about the property, set from the Job screen: dry-out days after rain (0 = same day … 3+;
+   * rain pushes use it) and Early start OK (default yes for commercial, no for residential; tap to override, with a note). setPropertyFlags
+   * needs a connection; the saved route copy is updated so the screen shows the new values at once. */
+  const DRY = [['0', 'Same day'], ['1', '1 day'], ['2', '2 days'], ['3', '3+ days']];
+  const yes = x => x === true || x === 'true';
+  function flagsBlock(s, again) {
+    const p = s.property || {}, pid = p.property_id || s.visit.property_id;
+    if (!pid) return null;
+    const dry = p.dry_out_days === '' || p.dry_out_days === undefined || p.dry_out_days === null ? '' : String(Math.min(3, Number(p.dry_out_days)));
+    const def = yes(p.early_start_default), early = p.early_start_ok === undefined || p.early_start_ok === '' ? def : yes(p.early_start_ok);
+    const msg = el('p', { class: 'muted small', id: 'pf-msg', 'aria-live': 'polite' });
+    const note = el('input', { id: 'pf-note', type: 'text', maxlength: '300', value: p.flags_note || '', placeholder: 'e.g. low spot by the back gate stays wet' });
+    const save = async (patch, b) => {
+      if (b) b.disabled = true;
+      msg.textContent = 'Saving…';
+      const r = await A.call('setPropertyFlags', Object.assign({ property_id: pid }, patch));
+      if (b) b.disabled = false;
+      if (!r.ok) { msg.textContent = r.error && (r.error.code === 'network' || /^network/.test(A.errText(r.error))) ? 'Saving needs a connection.' : errMsg(r.error); return; }
+      // what was asked, then whatever the server says it saved (its flags object, when it sends one)
+      Object.assign(p, 'dry_out_days' in patch ? { dry_out_days: patch.dry_out_days } : {}, 'early_start_ok' in patch ? { early_start_ok: patch.early_start_ok } : {},
+        'note' in patch ? { flags_note: patch.note } : {}, r.data && r.data.flags && typeof r.data.flags === 'object' ? r.data.flags : {});
+      if (today) await Q.kvSet('today', today);
+      toast('Saved for this property'); again();
+    };
+    return el('div', { class: 'card', id: 'prop-flags' }, el('h2', {}, 'Property'),
+      el('p', { class: 'small pf-label', id: 'pf-dry-label' }, 'Dry-out days after rain'),
+      el('div', { class: 'seg seg4', role: 'group', 'aria-labelledby': 'pf-dry-label' }, DRY.map(([k, t]) => btn(t, e => save({ dry_out_days: Number(k) }, e.currentTarget), 'btn-toggle btn-sm',
+        { id: 'pf-dry-' + k, 'aria-pressed': String(dry === k) }))),
+      el('p', { class: 'small pf-label', id: 'pf-early-label' }, 'Early start OK (gas equipment before 8)', el('span', { class: 'muted' }, ' · default ' + (def ? 'yes (commercial)' : 'no (residential)'))),
+      el('div', { class: 'seg', role: 'group', 'aria-labelledby': 'pf-early-label' },
+        btn('Yes', e => save({ early_start_ok: true }, e.currentTarget), 'btn-toggle btn-sm', { id: 'pf-early-yes', 'aria-pressed': String(early) }),
+        btn('No', e => save({ early_start_ok: false }, e.currentTarget), 'btn-toggle btn-sm', { id: 'pf-early-no', 'aria-pressed': String(!early) })),
+      el('label', { for: 'pf-note' }, 'Note'), el('div', { class: 'row-inline' }, note, btn('Save note', e => save({ note: note.value.trim() }, e.currentTarget), 'btn-ghost', { id: 'pf-note-save' })),
+      msg);
   }
 
   async function crewJob(id) {
@@ -187,9 +246,12 @@
       p.access_notes ? el('div', { class: 'card' }, el('h2', {}, 'Access'), el('p', {}, p.access_notes)) : null,
       otw,
       el('div', { class: 'card' }, el('h2', {}, 'Checklist'), checklist.length ? el('ul', {}, checklist.map(t => el('li', {}, t))) : el('p', { class: 'muted' }, 'Nothing listed.')),
+      task ? null : flagsBlock(s, again),   // pass 16: dry-out days, early start (crew can set them)
       el('div', { class: 'grid2 actions' },
-        btn('Start', () => act('visit_start', 'InProgress'), 'btn-sage', { disabled: st !== 'Planned' && st !== 'Skipped' && st !== 'Moved' }),
-        btn('Done', () => act('visit_done', 'Done'), 'btn-primary', { disabled: st === 'Done' }),
+        btn(st === 'Paused' ? 'Resume' : 'Start', () => act('visit_start', 'InProgress'), 'btn-sage', { id: 'job-start', disabled: ['Planned', 'Skipped', 'Moved', 'Paused'].indexOf(st) < 0 }),
+        btn('Done', () => act('visit_done', 'Done'), 'btn-primary', { id: 'job-done', disabled: st === 'Done' }),
+        // pass 16 (Yardbook pattern): leave the job without finishing it; the sheet asks "Mark complete?" first
+        st === 'InProgress' ? btn('Clock out (not finished)', e => { e.stopPropagation(); clockOutSheet(s, act, again); }, 'btn-ghost', { id: 'job-clockout' }) : null,
         btn('Skip…', showSkip, 'btn-amber', { disabled: st === 'Done' }),
         btn('Photo', showPhoto, 'btn-ghost'),
         btn('Note…', showNote, 'btn-ghost'),
@@ -397,6 +459,7 @@
 
   const job = args => crewJob(args[0] || '');
   const route = () => crewRoute();   // the router passes hash args; a route load is never forced
+  U.downscale = downscale;   // pass 16: the office visit page's "Add photo…" shrinks a file the same way
   Object.assign(U.crewScreens, { route, today: route, job, stop: job, photo: job, sync: syncScreen, all: allJobs, me: meScreen });
   U.officeScreens.sync = syncScreen;
 })();

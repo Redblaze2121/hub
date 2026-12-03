@@ -26,6 +26,29 @@
   const field = (label, input) => [el('label', { for: input.id }, label), input];
   // replaceChildren() does not flatten arrays (field() returns two nodes), so every fill goes through here.
   const fill = (node, ...kids) => node.replaceChildren(...kids.flat(3).filter(k => k !== null && k !== undefined && k !== false && k !== ''));
+  // Pass 16 (owner: bare ids confuse): "Estimate #A-0001", "Invoice #9500" / "Invoice #INV-0002" wherever an id shows.
+  const estLabel = id => 'Estimate #' + id;
+  // Pass 16: a photo from the computer (file picker, no camera hint), shrunk like the crew's (crew.js U.downscale), sent through the queue.
+  function officePhotoPanel(panel, refs, done, cancel) {
+    let blob = null;
+    const prev = el('div', { class: 'preview' }), cap = el('input', { id: 'vp-cap', type: 'text', maxlength: '300', placeholder: 'Optional' });
+    const save = btn('Save photo', async () => {
+      if (!blob) return;
+      save.disabled = true;
+      await U.tap('photo', Object.assign({}, refs, { payload: { caption: cap.value.trim() } }), { blob });
+      toast('Photo saved; it uploads now'); done();
+    }, 'btn-primary', { id: 'vp-save', disabled: true });
+    const input = el('input', { id: 'vp-file', type: 'file', accept: 'image/*', onchange: async e => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      fill(prev, el('p', { class: 'muted' }, 'Preparing…'));
+      try { blob = U.downscale ? await U.downscale(f) : f; fill(prev, el('img', { src: URL.createObjectURL(blob), alt: 'Photo preview' }), el('p', { class: 'muted' }, Math.round(blob.size / 1024) + ' KB')); save.disabled = false; }
+      catch (err) { fill(prev, el('p', { class: 'error' }, err.message)); }
+    } });
+    fill(panel, el('h2', {}, 'Photo'), el('label', { for: 'vp-file' }, 'Pick a photo from this computer or phone'), input, prev, el('label', { for: 'vp-cap' }, 'Caption'), cap,
+      el('div', { class: 'grid2' }, save, cancel));
+    input.focus();
+  }
   let quoteOpts = null;
   // Catalog, tiers and templates change rarely: a saved copy under 10 minutes old is used without a call (perf pass).
   async function options() {
@@ -44,22 +67,33 @@
   const nice = d => dow(d) + ' ' + new Date(d + 'T12:00:00Z').toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const isTask = v => v.kind === 'Task';
 
-  // opts.assign = {team, reload}: the Day list gets the same "Assign ▾" menu as the Columns cards (pass 12).
+  /* Pass 16 (P0): the row is U.vrow (app.js), the same component as Week, Routing and the crew Route. Bold title = service + client;
+   * the muted line under it = kind (recurring / one-off / rain makeup), planned minutes, price (Owner, when the list has it) and the address.
+   * Under 600 px the status pill, Maps, Assign ▾ and Move ▾ sit on their own line under the title. opts.assign = {team, reload} (pass 12);
+   * opts.move = reload (pass 16). */
+  const KIND_WORD = { Recurring: 'Recurring', OneOff: 'One-off', Makeup: 'Rain makeup', Callback: 'Callback', SiteVisit: 'Site visit', Robot: 'Robot', Commercial: 'Commercial' };
+  function rowTitle(s) {
+    const v = s.visit, svc = cleanTitle(v.title);
+    if (isTask(v)) return [el('span', { class: 'vrow-svc' }, svc || 'Task')];
+    return [el('span', { class: 'vrow-svc' }, svc || s.client_name || 'Stop'), svc && s.client_name ? [el('span', { class: 'vrow-dot', 'aria-hidden': 'true' }, ' · '), el('span', { class: 'vrow-cli' }, s.client_name)] : null];
+  }
+  function rowSub(s) {
+    const v = s.visit;
+    if (isTask(v)) return ['Task', v.crew, v.est_minutes ? v.est_minutes + ' min' : ''].filter(Boolean).join(' · ');
+    return [KIND_WORD[v.kind] || v.kind, v.est_minutes ? v.est_minutes + ' min' : '', isOwner() && v.price_cents !== '' && v.price_cents !== undefined ? money(v.price_cents) : '',
+      addr(s.property) || 'No address'].filter(Boolean).join(' · ');
+  }
   function visitRow(s, n, opts) {
-    const v = s.visit, task = isTask(v), host = el('div', { class: 'menu-host' });
-    const canAssign = opts && opts.assign && ASSIGNABLE.indexOf(v.status) >= 0;
-    return el('li', { class: 'stop-wrap' + (task ? ' stop-task' : ''), 'data-id': v.visit_id },
-      el('div', { class: 'stop-row' },
-        el('a', { class: 'stop', href: '#/visit/' + encodeURIComponent(v.visit_id) },
-          el('span', { class: 'num' }, String(n)),
-          el('span', { class: 'stop-main' }, el('strong', {}, stopTitle(s)),
-            el('span', { class: 'stop-sub' }, task ? 'Task · ' + (v.crew || '') + (v.est_minutes ? ' · ' + v.est_minutes + ' min' : '') : stopSub(s)),
-            s.who ? el('span', { class: 'who' }, s.who) : null,
-            v.kind === 'Makeup' ? el('span', { class: 'muted' }, 'Rain makeup') : null),
-          pill(v)),
-        stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null,
-        canAssign ? btn(s.col ? 'Reassign ▾' : 'Assign ▾', () => assignMenu(s, opts.assign.team, host, opts.assign.reload), 'btn-ghost row-assign', { 'aria-haspopup': 'true', 'aria-label': (s.col ? 'Reassign: ' : 'Assign: ') + stopTitle(s) }) : null),
-      host);
+    const v = s.visit, task = isTask(v), host = el('div', { class: 'menu-host' }), t = stopTitle(s);
+    const canAssign = opts && opts.assign && ASSIGNABLE.indexOf(v.status) >= 0, canMove = opts && opts.move && U.MOVABLE.indexOf(v.status) >= 0;
+    return U.vrow({ id: v.visit_id, href: '#/visit/' + encodeURIComponent(v.visit_id), num: n, cls: task ? 'stop-task' : '', title: rowTitle(s), sub: rowSub(s),
+      extra: s.who ? el('span', { class: 'who' }, s.who) : null, pill: pill(v),
+      acts: [stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null,
+        canAssign ? btn(s.col ? 'Reassign ▾' : 'Assign ▾', () => { if (host.querySelector('.move-menu')) fill(host); assignMenu(s, opts.assign.team, host, opts.assign.reload); }, 'btn-ghost row-assign',
+          { 'aria-haspopup': 'true', 'aria-label': (s.col ? 'Reassign: ' : 'Assign: ') + t }) : null,
+        canMove ? btn('Move ▾', () => { if (host.querySelector('[role=menu]:not(.move-menu)')) fill(host); U.moveMenu(v, t, host, opts.move); }, 'btn-ghost row-move',
+          { 'aria-haspopup': 'true', 'aria-label': 'Move: ' + t, 'data-vid': v.visit_id }) : null],
+      after: host });
   }
 
   /* ---------- pass 12: assign (Day columns, Day list, visit page) ---------- */
@@ -159,7 +193,9 @@
             el('span', { class: 'stop-sub' }, isTask(v) ? 'Task' + (v.est_minutes ? ' · ' + v.est_minutes + ' min' : '') : stopSub(s) || 'No address'),
             el('span', {}, pill(v)), s.who ? el('span', { class: 'who' }, s.who) : null, sl,
             el('div', { class: 'dcard-acts' }, stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-sm') : null,
-              can ? btn(s.col ? 'Reassign ▾' : 'Assign ▾', () => assignMenu(s, team, host, reload), 'btn-ghost btn-sm', { 'aria-haspopup': 'true', 'aria-label': (s.col ? 'Reassign: ' : 'Assign: ') + stopTitle(s) }) : null),
+              can ? btn(s.col ? 'Reassign ▾' : 'Assign ▾', () => { if (host.querySelector('.move-menu')) fill(host); assignMenu(s, team, host, reload); }, 'btn-ghost btn-sm', { 'aria-haspopup': 'true', 'aria-label': (s.col ? 'Reassign: ' : 'Assign: ') + stopTitle(s) }) : null,
+              U.MOVABLE.indexOf(v.status) >= 0 ? btn('Move ▾', () => { if (host.querySelector('[role=menu]:not(.move-menu)')) fill(host); U.moveMenu(v, stopTitle(s), host, reload); }, 'btn-ghost btn-sm row-move',
+                { 'aria-haspopup': 'true', 'aria-label': 'Move: ' + stopTitle(s), 'data-vid': v.visit_id }) : null),
             host);
           return li;
         }), mine.length ? null : el('li', { class: 'muted small' }, 'No stops.')));
@@ -240,7 +276,7 @@
       const d = el('input', { id: 'v-date', type: 'date', value: date });
       const c = sel('v-crew', [['', 'Property crew']].concat(CREWS), '');
       const pr = el('input', { id: 'v-price', type: 'text', inputmode: 'decimal', placeholder: '0.00' });
-      const ag = sel('v-ag', [['', 'No agreement']].concat(ags.map(g => [g.agreement_id, g.agreement_id + ' · ' + (KIND_LABEL[g.kind] || g.kind) + ' · ' + g.status])), preset.agreement_id || '');
+      const ag = sel('v-ag', [['', 'No agreement']].concat(ags.map(g => [g.agreement_id, estLabel(g.agreement_id) + ' · ' + (KIND_LABEL[g.kind] || g.kind) + ' · ' + g.status])), preset.agreement_id || '');
       const go = btn('Add visit', async () => {
         if (!ti.value.trim()) { fill(out, el('p', { class: 'error' }, 'Give the visit a title.')); ti.focus(); return; }
         const args = { property_id: p.value, date: d.value, title: ti.value.trim() };
@@ -303,17 +339,74 @@
         el('a', { href: go(mode, nextD), class: 'btn btn-ghost btn-sm', 'aria-label': 'Next ' + mode }, '›')),
       el('div', { class: 'grid2 tight' }, el('div', {}, el('label', { for: 'crew-filter', class: 'visually-hidden' }, 'Crew'), crewSel),
         link('Today', go(mode, today()), 'btn btn-ghost')),
-      el('div', { class: 'grid3' }, btn('Rain day…', () => rainPanel(panel, date, reload), 'btn-amber'), btn('Add visit…', () => visitPanel(panel, date, reload), 'btn-primary'),
-        btn('Add task…', () => taskPanel(panel, date, crew, reload), 'btn-sage')),
+      // pass 16: a rain day's other answer on the Day view: push every unfinished stop to the next work day (a dry run first shows the load there)
+      el('div', { class: mode === 'day' ? 'grid2 day-acts' : 'grid3' }, btn('Rain day…', () => rainPanel(panel, date, reload), 'btn-amber'),
+        mode === 'day' ? btn('Push day → ' + dow(U.nextWorkDay(date)) + '…', () => pushPanel(panel, date, reload), 'btn-ghost', { id: 'push-day' }) : null,
+        btn('Add visit…', () => visitPanel(panel, date, reload), 'btn-primary'), btn('Add task…', () => taskPanel(panel, date, crew, reload), 'btn-sage')),
       panel];
     screen('Schedule', top, el('p', { class: 'muted' }, 'Loading…'));
     const { from, to } = scheduleWindow([mode, date]);
-    return U.swr([['getSchedule', { from, to }]], ([r]) => drawSchedule(r, { mode, date, from, to, crew, top, reload, go, dayView }));
+    // pass 16 (contract 5): Month asks for counts per day by category only (no visit rows): a small reply for six weeks
+    const req = mode === 'month' ? { from, to, mode: 'month' } : { from, to };
+    return U.swr([['getSchedule', req]], ([r]) => drawSchedule(r, { mode, date, from, to, crew, top, reload, go, dayView }));
+  }
+
+  // Pass 16: Push day. pushDay {dry:true} first ("N stops move; Tue would have X stops / Y h of Z h"), then Confirm -> pushDay. Never Done / Skipped.
+  async function pushPanel(panel, date, reload) {
+    const to = U.nextWorkDay(date), out = el('div', { id: 'push-out', 'aria-live': 'polite' }, el('p', { class: 'muted' }, 'Checking ' + nice(to) + '…'));
+    panel.hidden = false;
+    fill(panel, el('h2', {}, 'Push ' + nice(date) + ' → ' + nice(to)), out, btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost', { id: 'push-cancel' }));
+    const r = await A.call('pushDay', { date, to_date: to, only_unfinished: true, dry: true });
+    if (!r.ok) return fill(out, errBox(r.error));
+    const d = r.data, L = d.target_load || {}, h = m => (Math.round((Number(m) || 0) / 6) / 10).toString(), over = L.over !== undefined ? !!L.over : L.capacity_minutes && L.budget_minutes > L.capacity_minutes;
+    if (!d.moved) return fill(out, el('p', { class: 'muted', id: 'push-none' }, 'Nothing to push: every stop on ' + nice(date) + ' is done, skipped or started.'));
+    const go = btn('Push ' + d.moved + ' stop' + (d.moved === 1 ? '' : 's') + ' to ' + dow(d.to_date || to), async () => {
+      go.disabled = true;
+      const res = await A.call('pushDay', { date, to_date: d.to_date || to, only_unfinished: true });
+      go.disabled = false;
+      if (!res.ok) return fill(out, errBox(res.error));
+      panel.hidden = true;
+      toast(res.data.moved + ' stop(s) moved to ' + nice(d.to_date || to) + (res.data.refused ? ' · ' + res.data.refused + ' stayed (started)' : ''));
+      A.forceFresh(); reload();
+    }, over ? 'btn-amber' : 'btn-primary', { id: 'push-go' });
+    fill(out, el('p', { id: 'push-summary' }, d.moved + ' stop' + (d.moved === 1 ? '' : 's') + ' move' + (d.moved === 1 ? 's' : '') + '; ' + nice(d.to_date || to) + ' would have ' + L.stops + ' stops / ' +
+      h(L.budget_minutes) + ' h of ' + h(L.capacity_minutes) + ' h.'), d.refused ? el('p', { class: 'muted small' }, d.refused + ' started stop(s) stay on ' + nice(date) + '.') : null,
+      over ? el('p', { class: 'error', id: 'push-over' }, 'That day would be over capacity by ' + h(L.budget_minutes - L.capacity_minutes) + ' h.') : null, go);
+    go.focus();
+  }
+
+  // Pass 16 month cell colours (proposal in the backlog): mowing green, treatments orange, projects purple, urgent red.
+  const CATS = [['mow', 'Mowing'], ['treatment', 'Treatment'], ['project', 'Project'], ['urgent', 'Urgent'], ['other', 'Other']];   // other: grey (server category it could not place)
+  const catOfStop = v => (v.kind === 'Callback' || v.callback_of || (v.date < today() && ['Done', 'Skipped', 'Cancelled', 'Hold'].indexOf(v.status) < 0) ? 'urgent'
+    : /treat|chem|fert|weed|spray/i.test(v.title || '') ? 'treatment' : /bed|leaf|install|project|landscape|mulch|cleanup/i.test(v.title || '') ? 'project' : 'mow');
+  function monthDays(r, crew) {
+    if (r.data.mode === 'month' || !r.data.stops) return r.data.days || {};
+    // an older server (no month mode): the counts from the visit rows, by the same categories
+    const days = {};
+    r.data.stops.filter(s => !crew || s.visit.crew === crew).forEach(s => { const v = s.visit, d = days[v.date] = days[v.date] || { total: 0, done: 0, skipped: 0, by_cat: { mow: 0, treatment: 0, project: 0, urgent: 0 } };
+      d.total++; if (v.status === 'Done') d.done++; if (v.status === 'Skipped') d.skipped++; d.by_cat[catOfStop(v)]++; });
+    return days;
   }
 
   function drawSchedule(r, { mode, date, from, to, crew, top, reload, go, dayView }) {
     if (!r.ok) return screen('Schedule', top, errBox(r.error), btn('Try again', reload, 'btn-primary'));
-    const stops = r.data.stops.filter(s => !crew || s.visit.crew === crew);
+    if (mode === 'month') {
+      const days = monthDays(r, crew), month = date.slice(0, 7), cells = [];
+      for (let d = from; d <= to; d = ymdAdd(d, 1)) {
+        const c = days[d] || { total: 0, done: 0, skipped: 0, by_cat: {} }, bc = c.by_cat || {}, sk = c.skipped || 0, dn = c.done || 0;
+        const parts = CATS.filter(([k]) => bc[k] > 0);
+        cells.push(el('a', { class: 'mday' + (d.slice(0, 7) !== month ? ' mday-out' : '') + (d === today() ? ' mday-today' : ''), href: go('day', d), 'data-date': d,
+          'aria-label': nice(d) + ': ' + c.total + ' stops' + (parts.length ? ' (' + parts.map(([k, w]) => bc[k] + ' ' + w.toLowerCase()).join(', ') + ')' : '') + (dn ? ', ' + dn + ' done' : '') + (sk ? ', ' + sk + ' skipped' : '') },
+          el('span', { class: 'mday-n' }, String(Number(d.slice(8)))), el('span', { class: 'mday-c' }, c.total ? String(c.total) : '·'),
+          parts.length ? el('span', { class: 'mday-cats', 'aria-hidden': 'true' }, parts.map(([k]) => el('span', { class: 'mc mc-' + k }, String(bc[k])))) : null,
+          sk ? el('span', { class: 'mday-s' }, sk + ' skip') : null));
+      }
+      return screen('Schedule', top,
+        el('p', { class: 'legend small', id: 'month-legend' }, CATS.map(([k, w]) => el('span', { class: 'mleg' }, el('span', { class: 'mc mc-' + k }, '■'), ' ' + w))),
+        crew && r.data.mode === 'month' ? el('p', { class: 'muted small' }, 'Month counts cover every crew.') : null,
+        el('div', { class: 'month-head' }, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => el('span', {}, x))), el('div', { class: 'month', role: 'list', id: 'month-grid' }, cells));
+    }
+    const stops = (r.data.stops || []).filter(s => !crew || s.visit.crew === crew);
     const byDay = {};
     stops.forEach(s => { (byDay[s.visit.date] = byDay[s.visit.date] || []).push(s); });
     const count = st => stops.filter(s => s.visit.status === st).length;
@@ -324,22 +417,12 @@
       body = [el('p', { class: 'muted' }, stops.length + ' stops · ' + count('Done') + ' done · ' + count('Skipped') + ' skipped'),
         dayView === 'columns' ? [suggestBar(date, reload), dayColumns(stops, team, crew, reload, date)]
           : Object.keys(groups).sort().map(k => el('section', {}, el('h2', {}, k + ' (' + groups[k].length + ')'),
-            el('ul', { class: 'stops' }, groups[k].map((s, i) => visitRow(s, s.visit.route_order || i + 1, { assign }))))),
+            el('ul', { class: 'stops' }, groups[k].map((s, i) => visitRow(s, s.visit.route_order || i + 1, { assign, move: reload }))))),
         stops.length || dayView === 'columns' ? null : el('p', { class: 'muted' }, 'Nothing on this day.')];
-    } else if (mode === 'week') {
+    } else {
       const days = []; for (let d = from; d <= to; d = ymdAdd(d, 1)) days.push(d);
       body = days.map(d => el('section', { class: 'week-day' }, el('h2', {}, link(nice(d) + ' (' + (byDay[d] || []).length + ')', go('day', d))),
-        (byDay[d] || []).length ? el('ul', { class: 'stops' }, byDay[d].map((s, i) => visitRow(s, i + 1))) : el('p', { class: 'muted small' }, 'Nothing planned.')));
-    } else {
-      const month = date.slice(0, 7), cells = [];
-      for (let d = from; d <= to; d = ymdAdd(d, 1)) {
-        const list = byDay[d] || [], sk = list.filter(s => s.visit.status === 'Skipped').length, dn = list.filter(s => s.visit.status === 'Done').length;
-        cells.push(el('a', { class: 'mday' + (d.slice(0, 7) !== month ? ' mday-out' : '') + (d === today() ? ' mday-today' : ''), href: go('day', d),
-          'aria-label': nice(d) + ': ' + list.length + ' stops' + (dn ? ', ' + dn + ' done' : '') + (sk ? ', ' + sk + ' skipped' : '') },
-          el('span', { class: 'mday-n' }, String(Number(d.slice(8)))), el('span', { class: 'mday-c' }, list.length ? String(list.length) : '·'),
-          sk ? el('span', { class: 'mday-s' }, sk + ' skip') : null));
-      }
-      body = [el('div', { class: 'month-head' }, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => el('span', {}, x))), el('div', { class: 'month', role: 'list' }, cells)];
+        (byDay[d] || []).length ? el('ul', { class: 'stops' }, byDay[d].map((s, i) => visitRow(s, i + 1, { move: reload }))) : el('p', { class: 'muted small' }, 'Nothing planned.')));
     }
     screen('Schedule', top, body);
   }
@@ -428,20 +511,24 @@
       if (b) b.focus();
       focusKey = '';
     }
+    // pass 16: the shared row (U.vrow); grip in front, pill + Pin + Move ▾ + arrows on the second line under 600 px
     function row(s, i) {
-      const v = s.visit, t = stopTitle(s);
-      const li = el('li', { draggable: 'true', 'data-id': v.visit_id,
-        ondragstart: e => { dragFrom = i; li.classList.add('dragging'); try { e.dataTransfer.setData('text/plain', v.visit_id); e.dataTransfer.effectAllowed = 'move'; } catch (x) { /* old browsers */ } },
-        ondragend: () => { li.classList.remove('dragging'); },
-        ondragover: e => { e.preventDefault(); li.classList.add('drop-here'); },
-        ondragleave: () => { li.classList.remove('drop-here'); },
-        ondrop: e => { e.preventDefault(); li.classList.remove('drop-here'); if (dragFrom >= 0) move(dragFrom, i); dragFrom = -1; } },
-        el('span', { class: 'grip', 'aria-hidden': 'true', title: 'Drag to reorder' }, '⠿'),
-        el('span', { class: 'num' }, String(i + 1)),
-        el('a', { class: 'stop-main', href: '#/visit/' + encodeURIComponent(v.visit_id) }, el('strong', {}, t),
-          el('span', { class: 'stop-sub' }, v.kind === 'Task' ? 'Task' + (v.est_minutes ? ' · ' + v.est_minutes + ' min' : '') : stopSub(s)),
-          s.who ? el('span', { class: 'who' }, s.who) : null),
-        pill(v),
+      const v = s.visit, t = stopTitle(s), host = el('div', { class: 'menu-host' });
+      let li = null;
+      li = U.vrow({ id: v.visit_id, href: '#/visit/' + encodeURIComponent(v.visit_id), num: i + 1, cls: isTask(v) ? 'stop-task' : '',
+        lead: el('span', { class: 'grip', 'aria-hidden': 'true', title: 'Drag to reorder' }, '⠿'),
+        title: rowTitle(s), sub: rowSub(s), extra: s.who ? el('span', { class: 'who' }, s.who) : null, pill: pill(v), after: host,
+        attrs: { draggable: 'true',
+          ondragstart: e => { dragFrom = i; li.classList.add('dragging'); try { e.dataTransfer.setData('text/plain', v.visit_id); e.dataTransfer.effectAllowed = 'move'; } catch (x) { /* old browsers */ } },
+          ondragend: () => { li.classList.remove('dragging'); },
+          ondragover: e => { e.preventDefault(); li.classList.add('drop-here'); },
+          ondragleave: () => { li.classList.remove('drop-here'); },
+          ondrop: e => { e.preventDefault(); li.classList.remove('drop-here'); if (dragFrom >= 0) move(dragFrom, i); dragFrom = -1; } },
+        acts: rowActs(s, v, t, i, host) });
+      return li;
+    }
+    function rowActs(s, v, t, i, host) {
+      return [
         btn('📌', async e => {
           const b = e.currentTarget, want = v.pinned !== true;
           b.disabled = true;
@@ -452,10 +539,10 @@
           toast(want ? 'Pinned to the front' : 'Unpinned'); changed();
         }, 'btn-ghost pin' + (v.pinned === true ? ' pinned' : ''), { 'aria-pressed': String(v.pinned === true), 'aria-label': (v.pinned === true ? 'Unpin: ' : 'Pin to front: ') + t, 'data-dir': 'pin',
           title: v.pinned === true ? 'Pinned: stays first' : 'Pin to the front' }),
+        U.MOVABLE.indexOf(v.status) >= 0 ? btn('Move ▾', () => U.moveMenu(v, t, host, reload), 'btn-ghost row-move', { 'aria-haspopup': 'true', 'aria-label': 'Move to another day: ' + t, 'data-vid': v.visit_id }) : null,
         el('span', { class: 'arrows' },
           btn('▲', () => { move(i, i - 1, 'up'); }, 'btn-ghost arrow', { 'aria-label': 'Move up: ' + t, 'data-dir': 'up', disabled: i === 0 }),
-          btn('▼', () => { move(i, i + 1, 'down'); }, 'btn-ghost arrow', { 'aria-label': 'Move down: ' + t, 'data-dir': 'down', disabled: i === list.length - 1 })));
-      return li;
+          btn('▼', () => { move(i, i + 1, 'down'); }, 'btn-ghost arrow', { 'aria-label': 'Move down: ' + t, 'data-dir': 'down', disabled: i === list.length - 1 }))];
     }
     function draw() {
       fill(listEl, list.map(row));
@@ -463,7 +550,9 @@
       if (dirty) state.append(' · ', el('span', { class: 'dirty' }, 'Not saved'));
       saveBtn.disabled = !dirty || !list.length;
       const open = list.filter(s => ROUTE_OPEN.indexOf(s.visit.status) >= 0), legs = routeLegs(open);
-      fill(extras, legs.map(l => ext(legs.length > 1 ? 'Open route in Maps (stops ' + l.from + '–' + l.to + ')' : 'Open whole route in Maps', l.url, 'btn btn-ghost route-maps')),
+      // pass 16: Route from here (the phone's position, the next 9 stops still to do, then the shop); Open whole route stays for planning
+      fill(extras, date === today() ? U.routeFromHere(list) : null,
+        legs.map(l => ext(legs.length > 1 ? 'Open route in Maps (stops ' + l.from + '–' + l.to + ')' : 'Open whole route in Maps', l.url, 'btn btn-ghost route-maps')),
         CFG.MAPS_KEY && list.length ? el('img', { class: 'map', id: 'route-map', src: staticMapUrl(list), alt: 'Map of ' + crew + ' stops, numbered in this order', width: '640', height: '480' }) : null);
     }
     draw();
@@ -531,13 +620,60 @@
       }, 'btn-amber'))), out, closeBtn());
     };
     const linkAg = () => {
-      const s = sel('link-ag', [['', 'No agreement']].concat(d.client_agreements.map(g => [g.agreement_id, g.agreement_id + ' · ' + (KIND_LABEL[g.kind] || g.kind) + ' · ' + g.status])), v.agreement_id || '');
+      const s = sel('link-ag', [['', 'No agreement']].concat(d.client_agreements.map(g => [g.agreement_id, estLabel(g.agreement_id) + ' · ' + (KIND_LABEL[g.kind] || g.kind) + ' · ' + g.status])), v.agreement_id || '');
       panel.hidden = false;
       fill(panel, el('h2', {}, 'Link to agreement'), field('Agreement', s), out, el('div', { class: 'grid2' }, btn('Save link', async () => {
         const res = await A.call('setVisitAgreement', { visit_id: v.visit_id, agreement_id: s.value });
         if (!res.ok) return fill(out, errBox(res.error));
         toast(s.value ? 'Linked to ' + s.value : 'Link removed'); reload();
       }, 'btn-primary'), closeBtn()));
+    };
+    const finished = ['Done', 'Skipped', 'Cancelled'].indexOf(v.status) >= 0, paused = !!(d.paused || v.paused_at);   // pass 16: paused = InProgress + paused_at
+    // pass 16 (contract 3): Mark done from the office: who did it, minutes on site (a timesheet segment for them), date, note -> completeVisit.
+    // The server runs the same Done hooks as a crew tap (invoice draft, callbacks, P4P).
+    const markDone = () => {
+      const me = U.me(), team = (d.team || []).length ? d.team : [{ employee_id: me.employee_id, name: me.name, role: me.role }];
+      const pickWho = d.col && team.some(e => e.employee_id === d.col) ? d.col : team.some(e => e.employee_id === me.employee_id) ? me.employee_id : team[0].employee_id;
+      const who = sel('md-who', team.map(e => [e.employee_id, e.name + (e.role !== 'Crew' ? ' (' + e.role + ')' : e.crew ? ' · ' + e.crew : '')]), pickWho);
+      const mins = el('input', { id: 'md-min', type: 'number', min: '0', max: '1440', step: '5', inputmode: 'numeric', value: String(v.est_minutes || (d.budget && d.budget.budget_minutes) || '') });
+      const dt = el('input', { id: 'md-date', type: 'date', value: v.date <= today() ? v.date : today() });
+      const note = el('textarea', { id: 'md-note', rows: '2', maxlength: '500' });
+      const go = btn('Mark done', async () => {
+        const m = mins.value === '' ? 0 : Number(mins.value);
+        if (!(m >= 0 && m <= 1440)) { fill(out, el('p', { class: 'error', role: 'alert' }, 'Minutes: a number from 0 to 1440.')); return mins.focus(); }
+        go.disabled = true;
+        const res = await A.call('completeVisit', Object.assign({ visit_id: v.visit_id, done_by_employee_id: who.value, date: dt.value }, m ? { minutes: m } : {}, note.value.trim() ? { note: note.value.trim() } : {}));
+        go.disabled = false;
+        if (!res.ok) return fill(out, errBox(res.error));
+        toast('Done' + (m ? ' · ' + m + ' min on the timesheet' : '')); A.forceFresh(); reload();
+      }, 'btn-primary', { id: 'md-go' });
+      panel.hidden = false;
+      fill(panel, el('h2', {}, 'Mark done'), el('p', { class: 'muted small' }, 'Same as Done on a crew phone: the invoice draft, callbacks and P4P follow. The minutes go on that person\'s timesheet for that date.'),
+        field('Done by', who), field('Minutes on site (optional)', mins), field('Date', dt), field('Note (optional)', note), out, el('div', { class: 'grid2' }, go, closeBtn()));
+      who.focus();
+    };
+    // pass 16 (contract 3): Clock out (not finished): closes the open time on the visit; the visit stays open (Paused)
+    const clockOutV = async e => {
+      if (!confirm('Clock out of this visit without finishing it? It stays open (Paused) for later.')) return;
+      const b = e.currentTarget; b.disabled = true;
+      const res = await A.call('clockOut', { visit_id: v.visit_id });
+      b.disabled = false;
+      if (!res.ok) return fill(out, errBox(res.error));
+      toast('Clocked out · the visit stays open'); A.forceFresh(); reload();
+    };
+    // pass 16: Photo / Note from a PC (a file from the computer, not only the camera), through the same queue as a crew phone (uploadPhoto / note event)
+    const refs = { visit_id: v.visit_id, property_id: v.property_id || (p && p.property_id) || '' };
+    const afterQueue = () => { panel.hidden = true; A.forceFresh(); setTimeout(() => { if (location.hash.indexOf('#/visit/') === 0) reload(); }, 1500); };
+    const addPhoto = () => { panel.hidden = false; officePhotoPanel(panel, refs, afterQueue, closeBtn()); };
+    const addNote = () => {
+      const ta = el('textarea', { id: 'vn-text', rows: '3', maxlength: '1000' });
+      panel.hidden = false;
+      fill(panel, el('h2', {}, 'Note'), field('Note on this visit', ta), el('div', { class: 'grid2' }, btn('Save note', async () => {
+        if (!ta.value.trim()) return ta.focus();
+        await U.tap('note', Object.assign({}, refs, { payload: { text: ta.value.trim() } }));
+        toast('Note saved'); afterQueue();
+      }, 'btn-primary', { id: 'vn-save' }), closeBtn()));
+      ta.focus();
     };
     const tl = d.timeline || [];
     const title = cleanTitle(v.title), ruleT = d.rule ? cleanTitle(d.rule.title) : '';
@@ -559,9 +695,14 @@
         isOwner() && !task && v.price_cents !== '' && v.price_cents !== undefined ? kv('Price', money(v.price_cents)) : null,
         // UI nit 2026-11-30: the rule row repeated the visit's own title ("Bed care" twice); it names the rule only when it differs.
         d.rule ? kv('Rule', (ruleT && ruleT !== title ? ruleT + ' · ' : '') + d.rule.frequency + ' · ' + d.rule.rule_id) : null,
-        kv('Agreement', d.agreement ? link(d.agreement.agreement_id + ' · ' + (KIND_LABEL[d.agreement.kind] || d.agreement.kind) + ' · ' + d.agreement.status, '#/estimate/' + encodeURIComponent(d.agreement.agreement_id)) : (task ? '—' : 'None')),
-        v.invoice_id ? kv('Invoice', v.invoice_id) : null),
+        kv('Agreement', d.agreement ? link(estLabel(d.agreement.agreement_id) + ' · ' + (KIND_LABEL[d.agreement.kind] || d.agreement.kind) + ' · ' + d.agreement.status, '#/estimate/' + encodeURIComponent(d.agreement.agreement_id)) : (task ? '—' : 'None')),
+        v.invoice_id ? kv('Invoice', link('Invoice #' + v.invoice_id, '#/invoice/' + encodeURIComponent(v.invoice_id))) : null),
       v.notes ? el('div', { class: 'note' }, v.notes) : null,
+      // pass 16: the office can finish a visit (Mark done…, Clock out) and add a photo or note from a PC
+      el('div', { class: 'grid2', id: 'visit-acts' },
+        finished ? null : btn('Mark done…', markDone, 'btn-primary', { id: 'visit-done' }),
+        v.status === 'InProgress' && !paused ? btn('Clock out (not finished)', clockOutV, 'btn-ghost', { id: 'visit-clockout' }) : null,
+        btn('Add photo…', addPhoto, 'btn-ghost', { id: 'visit-photo' }), btn('Add note…', addNote, 'btn-ghost', { id: 'visit-note' })),
       el('div', { class: 'grid2' },
         btn('Move…', move, 'btn-ghost', { disabled: !canMove }), btn('Skip…', skip, 'btn-amber', { disabled: !canSkip }),
         ASSIGNABLE.indexOf(v.status) >= 0 && d.team ? btn('Reassign…', reassign, 'btn-ghost', { id: 'visit-reassign' }) : null,
@@ -613,7 +754,7 @@
   const visitList = vs => (vs && vs.length ? el('ul', { class: 'plain' }, vs.map(v => el('li', {}, el('a', { href: '#/visit/' + encodeURIComponent(v.visit_id), class: 'row between' },
     el('span', {}, nice(v.date) + ' · ' + (cleanTitle(v.title) || v.kind)), chip(v.status))))) : el('p', { class: 'muted' }, 'None.'));
   const agList = ags => (ags && ags.length ? el('ul', { class: 'plain' }, ags.map(g => el('li', {}, el('a', { href: '#/estimate/' + encodeURIComponent(g.agreement_id), class: 'row between' },
-    el('span', {}, g.agreement_id + ' · ' + (KIND_LABEL[g.kind] || g.kind) + (g.address ? ' · ' + g.address : '') + ' · ' + money(g.subtotal_cents)), chip(g.status))))) : el('p', { class: 'muted' }, 'None yet.'));
+    el('span', {}, estLabel(g.agreement_id) + ' · ' + (KIND_LABEL[g.kind] || g.kind) + (g.address ? ' · ' + g.address : '') + ' · ' + money(g.subtotal_cents)), chip(g.status))))) : el('p', { class: 'muted' }, 'None yet.'));
 
   async function clientPage(args) {
     const id = args[0] || '';
@@ -640,7 +781,7 @@
       U.clientNoticeBlock ? U.clientNoticeBlock(c, r.data, () => { A.forceFresh(); clientPage([id]); }) : null,   // pass 14 (notices.js): reminder opt-in
       U.clientQualityBlock ? U.clientQualityBlock(r.data) : null,   // pass 14 (quality.js): callbacks
       el('h2', {}, 'Open invoices'), inv.length ? el('ul', { class: 'plain' }, inv.map(i => el('li', {}, el('div', { class: 'row between' },
-        el('strong', {}, i.invoice_num ? '#' + i.invoice_num : (i.yb_invoice_num ? 'Yardbook #' + i.yb_invoice_num : i.invoice_id)), el('span', {}, money(i.amount_due_cents !== '' ? i.amount_due_cents : i.total_cents))),
+        el('strong', {}, i.invoice_num ? 'Invoice #' + i.invoice_num : (i.yb_invoice_num ? 'Yardbook #' + i.yb_invoice_num : 'Invoice #' + i.invoice_id)), el('span', {}, money(i.amount_due_cents !== '' ? i.amount_due_cents : i.total_cents))),
         el('div', { class: 'muted small' }, i.status + (i.due_date ? ' · due ' + i.due_date : '') + (i.hold_reason ? ' · ' + i.hold_reason : '')))))
         : el('p', { class: 'muted' }, 'None open.'),
       el('h2', {}, 'Upcoming visits'), visitList(r.data.visits_upcoming),
@@ -727,7 +868,7 @@
       el('p', { class: 'muted' }, r.data.total + (status ? ' ' + status.toLowerCase() : '') + ' estimate(s)'),
       el('ul', { class: 'stops' }, r.data.agreements.map(g => el('li', {}, el('a', { class: 'stop', href: '#/estimate/' + encodeURIComponent(g.agreement_id) },
         el('span', { class: 'stop-main' }, el('strong', {}, g.client_name), el('span', { class: 'muted' }, (KIND_LABEL[g.kind] || g.kind) + ' · ' + g.address),
-          el('span', { class: 'muted small' }, g.agreement_id + ' · ' + money(g.subtotal_cents) + ' · updated ' + fmtWhen(g.updated_at))), chip(g.status))))));
+          el('span', { class: 'muted small' }, estLabel(g.agreement_id) + ' · ' + money(g.subtotal_cents) + ' · updated ' + fmtWhen(g.updated_at))), chip(g.status))))));
   }
 
   // New estimate: client (search or preset) -> property -> kind -> tier -> Create draft.
@@ -861,7 +1002,7 @@
       fill(totBox, kv('Subtotal', money(t.sub)), kv(exempt ? 'Tax (exempt)' : 'Estimated tax (' + (rate / 100) + '%)', money(t.tax)), kv(g.kind === 'OneOff' || g.kind === 'Robot' ? 'Total' : 'Total per visit', money(t.total)),
         bh ? kv('Budget hours', el('span', { id: 'ag-budget' }, bh)) : null); };
     const mark = () => { dirty = true; drawTotals(); };
-    const head = [el('div', { class: 'row between' }, chip(g.status), el('span', { class: 'muted' }, g.agreement_id + ' · ' + (KIND_LABEL[g.kind] || g.kind))),
+    const head = [el('div', { class: 'row between' }, chip(g.status), el('span', { class: 'muted' }, estLabel(g.agreement_id) + ' · ' + (KIND_LABEL[g.kind] || g.kind))),
       el('div', { class: 'card' }, kv('Client', d.client ? link(d.client.display_name, '#/client/' + encodeURIComponent(d.client.client_id)) : g.client_id),
         kv('Property', d.property ? link(addr(d.property), '#/property/' + encodeURIComponent(d.property.property_id)) : g.property_id),
         d.client && d.client.billing_email ? kv('Email', d.client.billing_email) : null,
@@ -1058,11 +1199,15 @@
     ].concat(U.extraFlags ? U.extraFlags(d, fcard, owner) : []).filter(Boolean);
     const today_ = d.today || { crews: [] }, est = d.estimates || {}, leads = d.leads || {};
     const rev = owner && d.revenue ? d.revenue : null, ch = rev ? pct(rev.mtd.total_cents, rev.ly.total_cents) : null;
+    // pass 16: the badges follow what the Dashboard just read (no extra call)
+    U.setNavCounts(Object.assign({ approvals: f.approvals_waiting || 0 }, d.inbox_new !== undefined ? { inbox_unread: d.inbox_new } : {},
+      Array.isArray(f.heartbeats) ? { late_jobs: f.heartbeats.filter(h => h.status === 'Failed' || h.status === 'Late').length } : {}));
+    // pass 16 (owner, 2026-12-03): Dashboard is the first tab; what is urgent (late / failed jobs, holds, overdue money, review flags) comes first
     screen('Dashboard', dashTabs(''),
-      U.workNav ? U.workNav('', d.inbox_new) : null,
-      U.doNextBlock ? U.doNextBlock(d.do_next) : null,   // hub merge: Do-next is the top layer (top 5 + show more)
       el('section', { id: 'dash-flags', 'aria-label': 'Needs attention' }, flags.length ? el('div', { class: 'fcards' }, flags)
         : el('p', { class: 'allclear', id: 'dash-clear' }, 'All clear: nothing needs you right now.')),
+      U.workNav ? U.workNav('', d.inbox_new) : null,
+      U.doNextBlock ? U.doNextBlock(d.do_next) : null,   // hub merge: Do-next (top 5 + show more)
       el('h2', {}, 'Today'),
       today_.crews.length ? el('ul', { class: 'plain', id: 'dash-today' }, today_.crews.map(c => {
         const left = c.planned + c.started, w = c.total ? Math.round(c.done / c.total * 100) : 0;
@@ -1184,17 +1329,29 @@
 
   // pass 9: 'yardbook' = the imported Yardbook history (closed invoices), listed by Yardbook invoice date; never in the other tabs
   const INV_TABS = [['draft', 'Draft/Held'], ['approved', 'Approved/Sending'], ['open', 'Open'], ['processing', 'Processing'], ['paid', 'Paid'], ['other', 'Other'], ['yardbook', 'Yardbook']];
-  const invLabel = i => (i.invoice_num !== '' && i.invoice_num !== undefined ? '#' + i.invoice_num : i.yb_invoice_num ? 'Yardbook #' + i.yb_invoice_num : i.invoice_id);
+  const invLabel = i => (i.invoice_num !== '' && i.invoice_num !== undefined ? 'Invoice #' + i.invoice_num : i.yb_invoice_num ? 'Yardbook #' + i.yb_invoice_num : 'Invoice #' + i.invoice_id);
+  // pass 16: the server's label ("#9500", "INV-0002", "Yardbook #8120") as a heading: "Invoice #9500", "Invoice #INV-0002"
+  const invTitle = l => (/^#/.test(l || '') ? 'Invoice ' + l : /^(Yardbook|YB)/.test(l || '') ? l : 'Invoice #' + (l || ''));
   const reasonsOf = r => (Array.isArray(r) ? r : String(r || '').split('; ').filter(Boolean));
 
   // Badges on top of Schedule/Today: approvals waiting, call list, on hold, push failures, late jobs. Filled after the screen draws.
+  /* Pass 16 (perf findings 2026-12-03): the Schedule banner costs no call of its own. It draws from the saved getBillingFlags copy (the
+   * bootstrap call fills it when the app opens on Schedule or the Dashboard) and, without one, from nav_counts (bootstrap / getNavCounts). */
   function flagsBar() {
     const box = el('div', { class: 'flags', id: 'flags', 'aria-live': 'polite' });
-    U.swr([['getBillingFlags', {}]], ([r]) => {
-      if (!r.ok) return;
-      const f = r.data, items = [[f.approvals_waiting, 'Approvals waiting', '#/approvals'], [f.call_list, 'Call list', '#/invoices/open'],
+    const onCounts = () => { if (!box.isConnected && box.dataset.drawn) { window.removeEventListener('wwh:navcounts', onCounts); return; } draw(); };
+    window.addEventListener('wwh:navcounts', onCounts);
+    // Sync now / Refresh (A.forced) is a person asking for fresh numbers: then, and only then, the banner asks the server
+    const src = () => (A.forced() ? A.fetchFor('getBillingFlags', {}, { quiet: true }).then(r => (r && r.ok ? r.data : A.peek('getBillingFlags', {}))) : A.peek('getBillingFlags', {}));
+    const draw = () => src().catch(() => null).then(data => {
+      box.dataset.drawn = '1';
+      const hit = data ? { data } : null, nc = U.navCounts() || {};
+      const f = hit ? hit.data : { approvals_waiting: Number(nc.approvals) || 0, on_hold: Number(nc.holds) || 0, late_jobs: Array.isArray(nc.late_jobs) ? nc.late_jobs : [] };
+      const late = !hit && !Array.isArray(nc.late_jobs) && Number(nc.late_jobs) > 0 ? Number(nc.late_jobs) : 0;
+      const items = [[f.approvals_waiting, 'Approvals waiting', '#/approvals'], [f.call_list, 'Call list', '#/invoices/open'],
         [f.on_hold, 'On hold', '#/invoices/open'], [f.push_failures, 'Push failures', '#/approvals']].filter(x => x[0] > 0)
         .map(x => link(x[1] + ' ' + x[0], x[2], 'badge' + (x[1] === 'Approvals waiting' ? '' : ' badge-warn')));
+      if (late) items.push(link('Late or failed jobs: ' + late, isOwner() ? '#/settings' : '#/dashboard', 'badge badge-bad job-late'));
       // pass 12: job banner — red "Failed: …" and "Late: …", amber "Not yet run: …" (informational: no turn yet since installTriggers)
       const to = isOwner() ? '#/settings' : '#/schedule';
       if ((f.failed_jobs || []).length) items.push(link('Failed: ' + f.failed_jobs.join(', '), to, 'badge badge-bad job-failed'));
@@ -1202,6 +1359,7 @@
       if ((f.not_run_jobs || []).length) items.push(link('Not yet run: ' + f.not_run_jobs.join(', '), to, 'badge badge-info job-notrun'));
       fill(box, items);
     });
+    draw();
     return box;
   }
 
@@ -1219,6 +1377,7 @@
   function drawApprovals(r) {
     if (!r.ok) return screen('Approvals', errBox(r.error));
     const d = r.data, g = d.groups, clean = g.Clean;
+    if (U.setNavCounts) U.setNavCounts({ approvals: (g.Clean || []).length + (g.Held || []).length + (g.NeedsInfo || []).length });   // pass 16: badge follows the list
     const all = btn('Approve all clean (' + clean.length + ')', async () => {
       if (!confirm('Approve ' + clean.length + ' clean invoice(s), ' + money(d.clean_total_cents) + ' in all?\n\nThey go to Stripe on the next send run (every 10 minutes) if billing is on.')) return;
       all.disabled = true;
@@ -1260,9 +1419,11 @@
     let t = null;
     const run = () => U.swr([['listInvoices', { status: tab, q: q.value.trim() }]], ([r]) => {
       if (!r.ok) return screen('Invoices', head(null), errBox(r.error));
+      // pass 16: the search box keeps focus only while someone is typing in it (it never takes focus when the screen opens: the phone keyboard jumped up)
+      const typing = document.activeElement === q;
       fill(out, r.data.invoices.length ? el('ul', { class: 'stops', id: 'inv-list' }, r.data.invoices.map(invoiceRow)) : el('p', { class: 'muted' }, 'No invoices here.'));
       screen('Invoices', head(r.data), out);
-      q.focus({ preventScroll: true });
+      if (typing) q.focus({ preventScroll: true });
     });
     q.addEventListener('input', () => { store.set('invQ', q.value); clearTimeout(t); t = setTimeout(run, 300); });
     screen('Invoices', head(null), el('p', { class: 'muted' }, 'Loading…'));
@@ -1383,7 +1544,7 @@
       done();
     }, 'btn-primary', { id: 'send-go' });
     const box = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'send-title', id: 'send-sheet' },
-      el('h2', { id: 'send-title' }, (resend ? 'Resend ' : 'Send ') + 'invoice' + (d.label && !/^INV-/.test(d.label) ? ' ' + d.label : '')),
+      el('h2', { id: 'send-title' }, (resend ? 'Resend ' : 'Send ') + invTitle(d.label)),
       el('p', { class: 'muted small' }, (c.display_name || '') + ' · ' + money(i.amount_due_cents !== '' && i.amount_due_cents !== undefined && i.stripe_invoice_id ? i.amount_due_cents : i.total_cents)),
       field('Send to (email)', email),
       el('label', { class: 'check-mini', for: 'send-save' }, save, el('span', {}, 'Save as this client\'s invoice email')),
@@ -1407,8 +1568,15 @@
     const r = await A.call('previewInvoiceHtml', { invoice_id: d.invoice.invoice_id });
     if (!r.ok) return fill(panel, errBox(r.error));
     const frame = el('iframe', { id: 'inv-frame', class: 'inv-frame', title: 'Invoice preview', sandbox: 'allow-same-origin' });
-    frame.srcdoc = r.data.html;
-    fill(panel, el('h2', {}, 'Invoice as the client sees it'), frame, btn('Close preview', () => { panel.hidden = true; }, 'btn-ghost'));
+    // pass 16: fit the phone's width (no sideways scroll). The invoice HTML stacks its header under 600 px by its own media query (contract 7);
+    // this guard keeps any wide table or image inside the frame, and the frame grows to the invoice's height instead of scrolling inside.
+    const fit = '<meta name="viewport" content="width=device-width, initial-scale=1"><style id="wwh-fit">html,body{max-width:100%;overflow-x:hidden;margin:0}' +
+      'body{padding:8px;box-sizing:border-box;overflow-wrap:anywhere}table{max-width:100%!important;width:100%!important;table-layout:fixed}td,th{overflow-wrap:anywhere;word-break:break-word}' +
+      'img{max-width:100%!important;height:auto!important}div,section{max-width:100%!important}</style>';
+    const html = String(r.data.html || '');
+    frame.srcdoc = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + fit) : fit + html;
+    frame.addEventListener('load', () => { try { const b = frame.contentDocument.documentElement; frame.style.height = Math.min(Math.max(b.scrollHeight + 4, 240), 4000) + 'px'; } catch (e) { /* keep 70vh */ } });
+    fill(panel, el('h2', {}, 'Invoice as the client sees it'), el('div', { class: 'inv-frame-box' }, frame), btn('Close preview', () => { panel.hidden = true; }, 'btn-ghost', { id: 'inv-preview-close' }));
   }
 
   async function invoiceDetail(args) {
@@ -1426,7 +1594,7 @@
       fill(panel, el('h2', {}, 'Hold — why?'), field('Reason', t), el('div', { class: 'grid2' }, btn('Hold', () => (t.value.trim() ? act('holdInvoice', { reason: t.value.trim() }, 'Held') : t.focus()), 'btn-amber'),
         btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost'))); t.focus(); };
     const voidP = () => { const rb = el('input', { id: 'void-rebill', type: 'checkbox' }); panel.hidden = false;
-      fill(panel, el('h2', {}, 'Void ' + d.label + '?'), el('p', { class: 'muted small' }, i.stripe_invoice_id ? 'The Stripe invoice is voided too; the client can no longer pay it.' : 'Nothing was sent to Stripe.'),
+      fill(panel, el('h2', {}, 'Void ' + invTitle(d.label) + '?'), el('p', { class: 'muted small' }, i.stripe_invoice_id ? 'The Stripe invoice is voided too; the client can no longer pay it.' : 'Nothing was sent to Stripe.'),
         el('label', { class: 'check', for: 'void-rebill' }, rb, el('span', {}, 'Bill these visits again later')),
         el('div', { class: 'grid2' }, btn('Void', () => act('voidInvoice', { reason: 'voided in the app', release_visits: rb.checked }, 'Voided'), 'btn-amber', { id: 'void-go' }),
           btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost'))); };
@@ -1443,7 +1611,7 @@
       can.void ? btn('Void…', voidP, 'btn-ghost', { id: 'inv-void' }) : null);
     const lineList = el('ul', { class: 'plain', id: 'inv-lines' }, d.lines.map(l => el('li', { class: 'row between' },
       el('span', {}, (l.description || l.name) + (Number(l.qty) !== 1 ? ' × ' + l.qty : '') + (l.source === 'BankCredit' ? ' · credit' : '')), el('span', {}, money(l.amount_cents)))));
-    screen(d.label + ' · ' + (d.client.display_name || ''),
+    screen(invTitle(d.label) + ' · ' + (d.client.display_name || ''),
       el('div', { class: 'row between' }, chip(i.status), el('span', { class: 'muted' }, i.kind + ' · ' + i.invoice_id + (i.source === 'yardbook_open' ? ' · from Yardbook' : i.source === 'yardbook_history' ? ' · Yardbook history' + (i.yb_invoice_date ? ' (' + i.yb_invoice_date + ')' : '') : ''))),
       el('div', { class: 'card' }, kv('Client', link(d.client.display_name || i.client_id, '#/client/' + encodeURIComponent(i.client_id))),
         d.client.collections_status && d.client.collections_status !== 'OK' ? kv('Collections', chip(d.client.collections_status)) : null,
@@ -1548,10 +1716,12 @@
       if (!r.ok) return fill(msg, errBox(r.error));
       fill(msg); amt.value = ''; note.value = ''; toast('Added ' + money(c) + ' · ' + chn.value); load();
     }, 'btn-primary', { id: 'ms-add' });
-    setTimeout(load, 0);
+    // pass 16 (one call per screen open): the latest rows load when "Recent spend" is opened (or after an add), not with Settings
+    const more = el('details', { id: 'ms-details', class: 'lazy', ontoggle: () => { if (more.open) load(); } }, el('summary', { id: 'ms-summary' }, 'Recent spend'), list);
+    add.addEventListener('click', () => { more.open = true; });
     return [el('h2', {}, 'Marketing spend'), el('div', { class: 'card', id: 'ms-block' },
       el('div', { class: 'grid2 tight' }, el('div', {}, field('Date', d)), el('div', {}, field('Channel', chn))),
-      el('div', { class: 'grid2 tight' }, el('div', {}, field('Amount ($)', amt)), el('div', {}, field('Note', note))), msg, add, list)];
+      el('div', { class: 'grid2 tight' }, el('div', {}, field('Amount ($)', amt)), el('div', {}, field('Note', note))), msg, add, more)];
   }
 
   async function settings() {
@@ -1696,8 +1866,32 @@
         el('p', { class: 'muted small' }, 'Limits: ' + r.data.per_minute + ' calls a minute per key, and the daily cap. Never allowed to an agent: ' + (r.data.deny || []).slice(0, 8).join(', ') + '…'));
       if (keyIn) keyIn.focus();
     };
-    draw();
-    return [el('h2', {}, 'Agent access'), box];
+    // pass 16 (one call per screen open): the keys load when the section is opened
+    const wrap = el('details', { id: 'ak-details', class: 'lazy', ontoggle: () => { if (wrap.open && !box.dataset.loaded) { box.dataset.loaded = '1'; draw(); } } },
+      el('summary', { id: 'ak-summary' }, 'Agent keys (Claude Desktop)'), box);
+    return [el('h2', {}, 'Agent access'), wrap];
+  }
+
+  /* Pass 16 (contract 6): Hub sign-in sessions (30 days per device). The Owner sees everyone's, anyone their own; Revoke signs that device out. */
+  function sessionsBlock() {
+    const box = el('div', { id: 'sess-list' }, el('p', { class: 'muted small' }, 'Loading…'));
+    const draw = async () => {
+      const r = await A.call('listSessions', {});
+      if (!r.ok) return fill(box, errBox(r.error));
+      const mine = (A.session() || {}).session_id || '', live = (r.data.sessions || []).filter(x => !x.revoked_at);
+      fill(box, live.length ? el('ul', { class: 'ak-list', id: 'sess-rows' }, live.map(x => el('li', { class: 'ak-row', 'data-session': x.session_id },
+        el('div', {}, el('strong', {}, x.email || x.employee_id), x.session_id === mine ? ' (this device)' : '',
+          el('div', { class: 'muted small' }, [x.device_label, 'since ' + fmtWhen(x.created_at), x.last_used_at ? 'last used ' + fmtWhen(x.last_used_at) : '', 'until ' + fmtWhen(x.expires_at)].filter(Boolean).join(' · '))),
+        btn('Revoke', async () => {
+          if (!confirm('Sign ' + (x.email || 'this device') + ' out on that device (' + (x.device_label || x.session_id) + ')?')) return;
+          const res = await A.call('revokeSession', { session_id: x.session_id });
+          if (!res.ok) return toast(errMsg(res.error));
+          toast('Signed out: ' + (x.device_label || x.session_id)); draw();
+        }, 'btn-ghost', { 'aria-label': 'Revoke the session of ' + (x.email || '') + ' on ' + (x.device_label || x.session_id) }))))
+        : el('p', { class: 'muted small', id: 'sess-none' }, 'No open sessions (this app still signs in with Google each hour).'));
+    };
+    const wrap = el('details', { id: 'sess-details', class: 'lazy', ontoggle: () => { if (wrap.open) draw(); } }, el('summary', { id: 'sess-summary' }, 'Signed-in devices'), box);
+    return [el('h2', {}, 'Sign-in sessions'), el('p', { class: 'muted small' }, 'Each phone or computer stays signed in for 30 days. Revoke one to sign it out.'), wrap];
   }
 
   function drawSettings(r) {
@@ -1727,6 +1921,7 @@
       textingBlock(r.data.texting),
       U.noticeSettingsBlock ? U.noticeSettingsBlock() : null,   // pass 14 (notices.js): reminders, message templates, pricing
       isOwner() ? agentBlock() : null,   // pass 13
+      sessionsBlock(),   // pass 16
       shopBlock(r.data.shop || {}), marketingBlock(),
       U.propIntel ? U.propIntel.settingsBlock(r.data.property_intel) : null,
       U.chemExportBlock ? U.chemExportBlock() : null,   // pass 10
