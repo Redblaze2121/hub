@@ -550,11 +550,12 @@
   }
 
   /* ---------- sign-in and boot ---------- */
-  function signInScreen(msg) {
+  function signInScreen(msg, note) {
     nav.hidden = true; topL.replaceChildren(); topR.replaceChildren(); drawSync(); document.body.className = '';
     const box = el('div', { class: 'gbtn' });
     const kids = [el('img', { src: 'assets/icon_192.png', alt: '', class: 'hero', width: '96', height: '96' }),
-      el('p', {}, 'Sign in with your Wright Way Google account.'), box, msg ? el('p', { class: 'error' }, msg) : null];
+      el('p', {}, 'Sign in with your Wright Way Google account.'), box, msg ? el('p', { class: 'error' }, msg) : null,
+      note ? el('p', { class: 'note', id: 'signout-local', role: 'status' }, note) : null];
     if (A.isMock) kids.push(el('p', { class: 'note' }, 'Mock mode (no API_URL). Pick a role:'),
       el('div', { class: 'grid2' }, window.WWHMock.roles.map(r => btn(r, () => { window.WWHMock.setRole(r); A.setToken('mock'); afterSignIn(); }, 'btn-primary'))));
     screen('Wright Way Hub', ...kids);
@@ -666,7 +667,26 @@
     signInScreen(notListed ? notListedMsg : errMsg(r.error));
   }
 
-  window.addEventListener('wwh:token', () => { if (!me) afterSignIn(); else { banner.hidden = true; Q.flush(); } });
+  /* Pass 18 (H8 / H9): another Google account signed in on this device (api.js dropped the old session and emptied the caches). The queue
+   * stops for the old person at once (their events stay on the phone, sent when they sign back in), the screens forget them, and the
+   * 'wwh:token' that follows starts over as the new person. Sign-out does its own clean-up (signOut below). */
+  async function forgetPerson() {
+    Q.setUser('');
+    for (const k of ['me', 'today', 'clock', 'local', 'job']) await Q.kvDel(k).catch(() => {});
+    store.set('crewView', ''); crewView = false; store.set('navCounts', ''); navCounts = null; navAt = 0; clearTimeout(navTimer);
+    hideNotice(); closeSheet();
+    me = null; clock = null; serverMins = null; lastFresh = 0; clockEvent();
+  }
+  let switching = null;
+  window.addEventListener('wwh:principal', e => {
+    if (!e.detail || e.detail.why !== 'account_changed' || !me) return;
+    switching = forgetPerson().then(() => { switching = null; });
+    toast('Another Google account signed in: starting over as that person');
+  });
+  window.addEventListener('wwh:token', async () => {
+    if (switching) await switching;
+    if (!me) afterSignIn(); else { banner.hidden = true; Q.flush(); }
+  });
   window.addEventListener('wwh:needsignin', () => {
     if (!me || A.isMock) return;
     const box = el('div', {});
@@ -679,13 +699,17 @@
     const s = Q.status();
     if (s.waiting + s.rejected && !confirm('You have unsent events. They stay on this phone and send when you sign back in. Sign out?')) return;
     closeSheet();
-    await A.signOut(); for (const k of ['me', 'today', 'clock', 'local', 'job']) await Q.kvDel(k); Q.setUser('');   // pass 16: revokes the session first
+    Q.setUser('');   // pass 18 (H9): nothing more goes out as this person once Sign out is tapped
+    const out = await A.signOut(); for (const k of ['me', 'today', 'clock', 'local', 'job']) await Q.kvDel(k);   // pass 16: revokes the session first
     store.set('crewView', ''); crewView = false; store.set('navCounts', ''); navCounts = null; navAt = 0; clearTimeout(navTimer);
     hideNotice();
-    if (A.isMock && window.WWHMock.reset) window.WWHMock.reset();
+    if (A.isMock && window.WWHMock.reset && !/[?&]mocksessions=1/.test(location.search)) window.WWHMock.reset();
     me = null; clock = null; serverMins = null; lastFresh = 0; clockEvent();
-    location.hash = ''; signInScreen();
+    location.hash = '';
+    // pass 18 (M16): say so when the server could not be told (offline): the session is ended here and revoked when this browser is next online
+    signInScreen('', out && out.local_only ? localOnlyMsg : '');
   }
+  const localOnlyMsg = 'Signed out on this device only: the server could not be reached, so that sign-in stays valid on the server until this browser is online again (it is ended then).';
 
   function loadScript(src) {
     if (loaded[src]) return loaded[src];
@@ -695,6 +719,7 @@
   async function boot() {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
     if (A.isMock) await loadScript('mock/mock-api.js');
+    A.revokePending();   // pass 18 (M16): a sign-out made offline ends that server session now
     const cached = await Q.kvGet('me').catch(() => null);
     if (A.hasValidToken()) {
       // Known person: draw the saved screen now and let one bootstrap call refresh it (perf pass). New person: wait for it.

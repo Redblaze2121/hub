@@ -1,23 +1,37 @@
 /* queue.js — IndexedDB event queue (spec 6). Every tap is written here first; a sender posts the queue
  * in order via postEvents, 25 per batch, and clears only ids the server accepted. A photo item goes alone
  * through uploadPhoto (server saves it to Drive and writes the photo event itself; dedupes on event_id).
- * A failed photo upload holds the queue behind it, so later taps still reach the server in order.
  * Pass 17 (contract 2): a video item (event type 'video') also travels alone, in parts: the clip stays in IndexedDB as one Blob and is
- * sent slice by slice (CHUNK_BYTES = exactly 4,194,304 bytes each, the last shorter) through uploadMediaChunk {upload_id, index, total, data}, in order,
- * then uploadMediaFinish {upload_id, event_id, kind:'Video', ...} files it. Progress ({upload_id, next, total}) is kept in the kv store,
- * so a dead signal or a closed app resumes at the next part, never from the start; a server that lost the parts (expired after 1 h)
- * makes it start again under a new upload_id; missing_chunks (error.missing[]) goes back to the first missing piece. Progress goes out as window event 'wwh:upload' {seq, event_id, visit_id, property_id,
- * sent, total, bytes, state: 'sending' | 'done' | 'retry' | 'rejected', error}.
- * Status goes out as window event 'wwh:sync' with {waiting, rejected, other, sending, online, lastError, lastOk, nextRetryAt}. */
+ * sent slice by slice (CHUNK_BYTES = exactly 4,194,304 bytes each, the last shorter).
+ * Pass 18 (BUILD_BRIEF_PASS18, Builder A):
+ *   H1   a video starts with beginMediaUpload {kind, mime, bytes, total, visit_id, property_id, event_id} -> {upload_id} (the server writes a
+ *        durable manifest and checks the target and the per-person limits NOW); the upload_id, the begin opId and how far it got live in the
+ *        kv store ('up:<event_id>'), so a closed app resumes. Every part carries sha256 (SubtleCrypto, hex) next to its data; Finish
+ *        carries total. upload_expired (or an upload the server no longer knows) -> begin again under a new upload_id (at most 3 times).
+ *   M20  each part's reply {received, missing} is the truth: the next part sent is the first one the server says is missing, so a part
+ *        that reached the server before a lost reply is never sent again, and one the server dropped is.
+ *   M18  media (photos, videos) is a second, lower-priority line: waiting events always go first, between every video part, and a paused
+ *        upload never holds an event back. An event that names media (payload.media_event_ids / media_event_id) waits for that media only.
+ *   M19  answers that will not change on a resend (FINAL_CODES) park the item as "couldn't send" (state rejected, shown on Sync) at once.
+ *   H9   a flush is pinned to the person and the identity generation it started under (WWHApi.principal / authGen): it stops at the first
+ *        mismatch (another account signed in, signed out) and never sends one person's queue as another; items stay with their owner.
+ *   L7   enqueue refuses a video whose type the server does not take (VIDEO_MIMES) and reports an IndexedDB failure to the caller (throws).
+ * Progress goes out as window event 'wwh:upload' {seq, event_id, visit_id, property_id, sent, total, bytes, state: 'sending' | 'done' |
+ * 'retry' | 'rejected', error}. Status goes out as window event 'wwh:sync' with {waiting, rejected, other, sending, online, lastError, lastOk,
+ * nextRetryAt}. */
 (function () {
   'use strict';
   const BATCH = 25, BACKOFF = [5e3, 30e3, 120e3, 600e3], PHOTO_MAX_BYTES = 2 * 1024 * 1024;   // server cap, after decode
   // pass 17 (Builder S): pieces of exactly 4,194,304 bytes (every piece but the last a multiple of 256 KiB), at most 15 = 60 MB a clip
   const CHUNK_BYTES = 4194304, VIDEO_MAX_BYTES = 60 * 1024 * 1024;
-  const RESTART_CODES = { upload_expired: 1 };
-  // Server answers that will not change on a resend: park the item as rejected instead of retrying forever.
-  const FINAL_CODES = { validation: 1, too_large: 1, forbidden: 1, not_found: 1, use_uploadPhoto: 1, unknown_fn: 1 };
-  let dbp = null, sending = false, attempt = 0, timer = null, user = '';
+  // pass 18 (L7): the server's video list (Media.gs VIDEO_MIMES_)
+  const VIDEO_MIMES = ['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp', 'video/x-m4v'];
+  // the server lost the upload (parts expired after 1 h, or no manifest under that id): begin again under a new upload_id
+  const RESTART_CODES = { upload_expired: 1, upload_unknown: 1 }, MAX_RESTARTS = 3;
+  // Server answers that will not change on a resend: park the item as "couldn't send" instead of retrying forever (pass 18, M19).
+  const FINAL_CODES = { validation: 1, too_large: 1, forbidden: 1, not_found: 1, use_uploadPhoto: 1, unknown_fn: 1,
+    bad_request: 1, inactive_employee: 1, unknown_employee: 1, not_media: 1 };
+  let dbp = null, sending = false, attempt = 0, mediaAttempt = 0, timer = null, mtimer = null, user = '';
   const st = { waiting: 0, rejected: 0, other: 0, sending: false, online: navigator.onLine, lastError: '', lastOk: '', nextRetryAt: 0 };
 
   function db() {
@@ -31,6 +45,7 @@
       r.onsuccess = () => ok(r.result);
       r.onerror = () => fail(r.error);
     });
+    dbp.catch(() => { dbp = null; });   // pass 18: a failed open is tried again next time (and the caller hears about it)
     return dbp;
   }
 
@@ -61,13 +76,32 @@
     window.dispatchEvent(new CustomEvent('wwh:sync', { detail: Object.assign({}, st) }));
   }
 
-  /** Writes the event (and optional photo blob) to IndexedDB, then nudges the sender. */
+  /** Writes the event (and optional photo / video blob) to IndexedDB, then nudges the sender. Throws when the phone could not keep it
+   * (IndexedDB blocked or full, pass 18 L7) or when the video's type is one the server refuses: the caller tells the person. */
   async function enqueue(event, blob) {
     const ev = Object.assign({ event_id: WWHApi.uuid(), device_at: new Date().toISOString() }, event);
-    await put({ event: ev, blob: blob || null, owner: user, state: 'waiting', tries: 0, error: '', added_at: Date.now() });
+    if (ev.type === 'video' && blob) {
+      const why = videoProblem(blob);
+      if (why) { const e = new Error(why); e.code = 'bad_video'; throw e; }
+    }
+    try {
+      await put({ event: ev, blob: blob || null, owner: user, state: 'waiting', tries: 0, error: '', added_at: Date.now() });
+    } catch (e) {
+      const x = new Error('This phone could not save it (storage full or blocked' + (e && e.name ? ': ' + e.name : '') + '). Free some space or leave private browsing, then try again.');
+      x.code = 'storage'; throw x;
+    }
     emit(); setTimeout(flush, 0);
     return ev;
   }
+  /** '' when the server will take this clip; else the reason in plain words (size, type). */
+  function videoProblem(blob) {
+    if (!blob || !blob.size) return 'The clip is empty.';
+    if (blob.size > VIDEO_MAX_BYTES) return 'video over 60 MB: trim the clip';
+    const t = String(blob.type || '').toLowerCase();
+    if (t && VIDEO_MIMES.indexOf(t) < 0) return 'This kind of video (' + t + ') cannot be sent. Record it with the phone camera (MP4 or MOV).';
+    return '';
+  }
+  const videoMime = blob => (VIDEO_MIMES.indexOf(String(blob.type || '').toLowerCase()) >= 0 ? String(blob.type).toLowerCase() : 'video/mp4');
 
   function b64(blob) {
     return new Promise((ok, fail) => {
@@ -76,6 +110,12 @@
       r.onerror = () => fail(r.error);
       r.readAsDataURL(blob);
     });
+  }
+  // pass 18 (M7): the part's SHA-256 as hex; '' where the browser has no SubtleCrypto (not a secure page): the server then checks length only
+  async function sha256(blob) {
+    if (!(self.crypto && crypto.subtle && blob.arrayBuffer)) return '';
+    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
+    return Array.from(h, x => x.toString(16).padStart(2, '0')).join('');
   }
 
   async function photoArgs(rec) {
@@ -86,9 +126,11 @@
       p.crew_visible !== undefined ? { crew_visible: p.crew_visible } : {});   // pass 17: the office's crew-visible toggle (uploadPhoto = uploadMedia alias)
   }
 
+  // "couldn't send" (pass 18, M19): the reason the server gave, kept on the item; Sync lists it with Delete / Send again
+  const couldnt = e => "Couldn't send: " + WWHApi.errText(e) + (e && e.code ? ' (' + e.code + ')' : '');
   const reject = async (r, msg) => { r.tries++; r.state = 'rejected'; r.error = msg; await put(r); if (r.event.type === 'video') upEmit(r, null, 'rejected', msg); };
 
-  /* ---------- pass 17: video in parts ---------- */
+  /* ---------- video in parts (pass 17; pass 18: begin, sha256, the server's received / missing) ---------- */
   const upKey = r => 'up:' + r.event.event_id;
   const parts = blob => Math.max(1, Math.ceil(blob.size / CHUNK_BYTES));
   function upEmit(r, up, state, error) {
@@ -105,55 +147,88 @@
         sent: up ? up.next : 0, total: up ? up.total : parts(r.blob || { size: 0 }), state: r.state === 'rejected' ? 'rejected' : 'waiting', error: r.error || '' }); }
     return out;
   }
-  /** One video item: the parts from where it stopped, then Finish. Success clears it; a final refusal parks it; anything else throws (backoff). */
-  async function sendVideo(r) {
-    if (!r.blob || r.blob.size > VIDEO_MAX_BYTES) { await reject(r, 'video over 60 MB: trim the clip'); return; }
+  // The server's word on which parts it holds: next = the first missing one (all there: total). A reply without the lists moves on by one.
+  function reconcile(up, data, justSent) {
+    if (data && Array.isArray(data.received)) up.received = data.received.map(Number).filter(n => n >= 0 && n < up.total);
+    if (data && Array.isArray(data.missing)) { const m = data.missing.map(Number).filter(n => n >= 0 && n < up.total); up.next = m.length ? Math.min.apply(null, m) : up.total; }
+    else if (justSent !== undefined) up.next = Math.max(up.next, justSent + 1);
+  }
+  const mediaArgs = (r, up) => { const ev = r.event; return { kind: 'Video', mime: videoMime(r.blob), bytes: r.blob.size, total: up.total, visit_id: ev.visit_id || '', property_id: ev.property_id || '', event_id: ev.event_id }; };
+  /**
+   * One step of a video: begin, or one part, or Finish. Resolves 'more' (call again), 'done' (cleared or parked) or 'stop' (the signed-in
+   * person changed: leave it for its owner). A failure worth trying again later throws (the media line backs off; events still go).
+   */
+  async function videoStep(r, pin) {
+    const bad = videoProblem(r.blob);
+    if (bad) { await reject(r, bad); return 'done'; }
     let up = await kvGet(upKey(r));
-    if (!up || up.total !== parts(r.blob)) { up = { upload_id: WWHApi.uuid(), next: 0, total: parts(r.blob) }; await kvSet(upKey(r), up); }
-    const restart = async why => { await kvDel(upKey(r)); upEmit(r, null, 'retry', why); throw new Error(why); };
-    for (let i = up.next; i < up.total; i++) {
+    if (!up || up.total !== parts(r.blob) || !up.begun) {   // a pass-17 record (no begin) starts again: the server now refuses parts before begin
+      up = { upload_id: '', begin_op: WWHApi.uuid(), begun: false, next: 0, total: parts(r.blob), received: [], restarts: up && up.restarts ? up.restarts : 0 };
+      await kvSet(upKey(r), up);
+    }
+    const restart = async why => {
+      if ((up.restarts || 0) + 1 > MAX_RESTARTS) { await kvDel(upKey(r)); await reject(r, couldnt({ code: 'upload_expired', message: 'the server kept losing the parts; record it again or send it from a computer' })); return 'done'; }
+      await kvSet(upKey(r), { upload_id: '', begin_op: WWHApi.uuid(), begun: false, next: 0, total: up.total, received: [], restarts: (up.restarts || 0) + 1 });
+      upEmit(r, null, 'retry', why);
+      return 'more';
+    };
+    const failed = async (e, step) => {
+      if (e.code === 'auth_changed') return 'stop';
+      if (step !== 'begin' && (RESTART_CODES[e.code] || e.code === 'not_found')) return restart('the server lost the earlier parts; starting the video again');
+      if (FINAL_CODES[e.code]) { await reject(r, couldnt(e)); await kvDel(upKey(r)); return 'done'; }
+      upEmit(r, up, 'retry', WWHApi.errText(e));
+      const x = new Error(WWHApi.errText(e)); x.code = e.code; throw x;
+    };
+    if (!up.begun) {
+      const b = await WWHApi.call('beginMediaUpload', mediaArgs(r, up), { opId: up.begin_op, authGen: pin.gen });
+      if (!b.ok) return failed(b.error, 'begin');
+      if (!b.data || !b.data.upload_id) return failed({ code: 'bad_response', message: 'no upload_id from beginMediaUpload' }, 'begin');
+      Object.assign(up, { upload_id: String(b.data.upload_id), begun: true, began_at: new Date().toISOString(), expires_at: b.data.expires_at || '' });
+      reconcile(up, b.data);   // a begin repeated for the same event may report parts the server already has
+      await kvSet(upKey(r), up);
+      return 'more';
+    }
+    if (up.next < up.total) {
+      const i = up.next, piece = r.blob.slice(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES);
       upEmit(r, up, 'sending');
-      const res = await WWHApi.call('uploadMediaChunk', { upload_id: up.upload_id, index: i, total: up.total, data: await b64(r.blob.slice(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES)) });
-      if (!res.ok) {
-        if (RESTART_CODES[res.error.code]) return restart('the server lost the earlier parts; starting the video again');
-        if (FINAL_CODES[res.error.code]) { await reject(r, WWHApi.errText(res.error)); await kvDel(upKey(r)); return; }
-        upEmit(r, up, 'retry', WWHApi.errText(res.error));
-        throw new Error(WWHApi.errText(res.error));
-      }
-      up.next = i + 1; await kvSet(upKey(r), up);
+      const args = { upload_id: up.upload_id, index: i, total: up.total, data: await b64(piece) }, sum = await sha256(piece);
+      if (sum) args.sha256 = sum;
+      const res = await WWHApi.call('uploadMediaChunk', args, { authGen: pin.gen });
+      if (!res.ok) return failed(res.error, 'chunk');
+      reconcile(up, res.data, i);
+      if (up.next === i) { up.same = (up.same || 0) + 1; if (up.same > 3) { up.same = 0; await kvSet(upKey(r), up); return failed({ code: 'chunk_refused', message: 'the server did not keep part ' + (i + 1) }, 'chunk'); } } else up.same = 0;
+      await kvSet(upKey(r), up);
+      return 'more';
     }
     upEmit(r, up, 'sending');
     const ev = r.event, p = ev.payload || {};
-    const fin = await WWHApi.call('uploadMediaFinish', Object.assign({ upload_id: up.upload_id, event_id: ev.event_id, kind: 'Video', visit_id: ev.visit_id || '', property_id: ev.property_id || '',
-      mime: r.blob.type || 'video/mp4', bytes: r.blob.size, text: p.caption || '', taken_at: ev.device_at, lat: ev.lat, lng: ev.lng, accuracy: ev.accuracy_m },
-      p.duration_s ? { duration_s: p.duration_s } : {}, p.crew_visible !== undefined ? { crew_visible: p.crew_visible } : {}));
-    if (fin.ok) { await del([r.seq]); await kvDel(upKey(r)); upEmit(r, up, 'done'); return; }
-    if (RESTART_CODES[fin.error.code]) return restart('the server lost the parts; starting the video again');
+    // pass 18 (H1): total goes with Finish, so a server that lost its cached copy of the upload still knows how many parts make the clip
+    const fin = await WWHApi.call('uploadMediaFinish', Object.assign({ upload_id: up.upload_id, event_id: ev.event_id, kind: 'Video', total: up.total, visit_id: ev.visit_id || '', property_id: ev.property_id || '',
+      mime: videoMime(r.blob), bytes: r.blob.size, text: p.caption || '', taken_at: ev.device_at, lat: ev.lat, lng: ev.lng, accuracy: ev.accuracy_m },
+      p.duration_s ? { duration_s: p.duration_s } : {}, p.crew_visible !== undefined ? { crew_visible: p.crew_visible } : {}), { authGen: pin.gen });
+    if (fin.ok) { await del([r.seq]); await kvDel(upKey(r)); upEmit(r, up, 'done'); return 'done'; }
     if (fin.error.code === 'missing_chunks' && Array.isArray(fin.error.missing) && fin.error.missing.length) {
-      up.next = Math.min.apply(null, fin.error.missing.map(Number)); await kvSet(upKey(r), up);
+      reconcile(up, { missing: fin.error.missing }); await kvSet(upKey(r), up);
       upEmit(r, up, 'retry', 'some parts did not arrive; sending them again'); throw new Error('missing parts ' + fin.error.missing.join(','));
     }
-    if (FINAL_CODES[fin.error.code]) { await reject(r, WWHApi.errText(fin.error)); await kvDel(upKey(r)); return; }
-    upEmit(r, up, 'retry', WWHApi.errText(fin.error));
-    throw new Error(WWHApi.errText(fin.error));
+    return failed(fin.error, 'finish');
   }
 
   /** One photo item. Success (new or already stored) clears it; a final refusal parks it; anything else throws to back off. */
-  async function sendPhoto(r) {
+  async function sendPhoto(r, pin) {
     let args;
-    try { args = await photoArgs(r); } catch (e) { await reject(r, e.message); return; }
-    const res = await WWHApi.call('uploadPhoto', args);
-    if (res.ok) { await del([r.seq]); return; }
-    if (FINAL_CODES[res.error.code]) { await reject(r, WWHApi.errText(res.error)); return; }
+    try { args = await photoArgs(r); } catch (e) { await reject(r, e.message); return 'done'; }
+    const res = await WWHApi.call('uploadPhoto', args, { authGen: pin.gen });
+    if (res.ok) { await del([r.seq]); return 'done'; }
+    if (res.error.code === 'auth_changed') return 'stop';
+    if (FINAL_CODES[res.error.code]) { await reject(r, couldnt(res.error)); return 'done'; }
     throw new Error(WWHApi.errText(res.error));
   }
 
-  // In order; stop a batch at 25 events or before a photo; a photo travels alone (uploadPhoto).
-  function pick(items) {
-    if (items[0].blob) return [items[0]];
-    const out = [];
-    for (const r of items) { if (r.blob || out.length === BATCH) break; out.push(r); }
-    return out;
+  // pass 18 (M18): an event waits for media only when it names it
+  function waitsFor(r, pendingMedia) {
+    const p = (r.event && r.event.payload) || {}, ids = [].concat(p.media_event_ids || [], p.media_event_id ? [p.media_event_id] : []);
+    return ids.some(id => pendingMedia.has(String(id).toLowerCase()));
   }
 
   function schedule() {
@@ -163,31 +238,60 @@
     st.nextRetryAt = Date.now() + ms;
     timer = setTimeout(flush, ms);
   }
+  function scheduleMedia() {
+    clearTimeout(mtimer);
+    const ms = BACKOFF[Math.min(mediaAttempt, BACKOFF.length - 1)];
+    mediaAttempt++;
+    st.nextRetryAt = st.nextRetryAt ? Math.min(st.nextRetryAt, Date.now() + ms) : Date.now() + ms;
+    mtimer = setTimeout(flush, ms);
+  }
 
   async function flush() {
     if (sending || !user) return;
     if (!navigator.onLine) { emit(); return; }
     sending = true; clearTimeout(timer); st.nextRetryAt = 0; emit();
-    let dupes = 0;
+    // pass 18 (H9): this flush belongs to one person and one identity generation; it stops the moment either changes
+    const pin = { user, gen: WWHApi.authGen(), who: WWHApi.principal() };
+    const still = () => user === pin.user && WWHApi.authGen() === pin.gen && WWHApi.principal() === pin.who;
+    let dupes = 0, mediaPaused = false;
     try {
       for (;;) {
-        const items = (await all()).filter(r => r.owner === user && r.state !== 'rejected').sort((a, b) => a.seq - b.seq);
-        if (!items.length) { attempt = 0; break; }
-        const batch = pick(items);
-        if (batch[0].blob) { await (batch[0].event.type === 'video' ? sendVideo(batch[0]) : sendPhoto(batch[0])); attempt = 0; st.lastOk = new Date().toISOString(); st.lastError = ''; continue; }
-        const res = await WWHApi.call('postEvents', { events: batch.map(r => r.event) });
-        if (!res.ok) throw new Error(WWHApi.errText(res.error));
-        // duplicate_op: the server saw this opId long ago and confirms nothing. Resend under a new opId
-        // (call() makes one); event_id dedupes on the server, so nothing is stored twice.
-        if (res.data && res.data.duplicate_op) { if (++dupes > 2) throw new Error('server keeps replaying an old op'); continue; }
-        const acc = new Set(((res.data && res.data.accepted) || []).map(x => String(x).toLowerCase())), rej = {};
-        ((res.data && res.data.rejected) || []).forEach(x => { rej[String(x.event_id).toLowerCase()] = x.error || x.code; });
-        await del(batch.filter(r => acc.has(r.event.event_id.toLowerCase())).map(r => r.seq));
-        for (const r of batch) {
-          const id = r.event.event_id.toLowerCase();
-          if (!acc.has(id)) await reject(r, rej[id] || 'not accepted by server');
+        if (!still()) break;
+        const items = (await all()).filter(r => r.owner === pin.user && r.state !== 'rejected').sort((a, b) => a.seq - b.seq);
+        const media = items.filter(r => r.blob), pendingMedia = new Set(media.map(r => String(r.event.event_id).toLowerCase()));
+        const events = items.filter(r => !r.blob && !waitsFor(r, pendingMedia));
+        if (events.length) {
+          const batch = events.slice(0, BATCH);
+          const res = await WWHApi.call('postEvents', { events: batch.map(r => r.event) }, { authGen: pin.gen });
+          if (!res.ok) {
+            if (res.error.code === 'auth_changed') break;
+            // pass 18 (M19): a refusal that will not change (bad request, person inactive or unknown): park the batch, visibly, no retry loop
+            if (FINAL_CODES[res.error.code]) { for (const r of batch) await reject(r, couldnt(res.error)); st.lastError = couldnt(res.error); continue; }
+            throw new Error(WWHApi.errText(res.error));
+          }
+          // duplicate_op: the server saw this opId long ago and confirms nothing. Resend under a new opId
+          // (call() makes one); event_id dedupes on the server, so nothing is stored twice.
+          if (res.data && res.data.duplicate_op) { if (++dupes > 2) throw new Error('server keeps replaying an old op'); continue; }
+          const acc = new Set(((res.data && res.data.accepted) || []).map(x => String(x).toLowerCase())), rej = {};
+          ((res.data && res.data.rejected) || []).forEach(x => { rej[String(x.event_id).toLowerCase()] = x.error || x.code; });
+          await del(batch.filter(r => acc.has(r.event.event_id.toLowerCase())).map(r => r.seq));
+          for (const r of batch) {
+            const id = r.event.event_id.toLowerCase();
+            if (!acc.has(id)) await reject(r, rej[id] || 'not accepted by server');
+          }
+          attempt = 0; st.lastOk = new Date().toISOString(); st.lastError = '';
+          continue;
         }
-        attempt = 0; st.lastOk = new Date().toISOString(); st.lastError = '';
+        // the media line: one step of the oldest photo / video, then back to the top (an event tapped meanwhile goes first)
+        const m = media[0];
+        if (!m || mediaPaused) { if (!m) attempt = 0; break; }
+        try {
+          const step = await (m.event.type === 'video' ? videoStep(m, pin) : sendPhoto(m, pin));
+          if (step === 'stop') break;
+          if (step === 'done') { mediaAttempt = 0; st.lastOk = new Date().toISOString(); st.lastError = ''; }
+        } catch (e) {
+          st.lastError = e.message; mediaPaused = true; scheduleMedia();   // this upload waits; events keep going
+        }
       }
     } catch (e) {
       st.lastError = e.message; schedule();
@@ -200,17 +304,17 @@
   async function retryAll() {
     const items = await all();
     for (const r of items) if (r.owner === user && r.state === 'rejected') { r.state = 'waiting'; await put(r); }
-    attempt = 0; return flush();
+    attempt = 0; mediaAttempt = 0; return flush();
   }
 
   async function drop(seq) { const r = (await all()).find(x => x.seq === seq); await del([seq]); if (r && r.event.type === 'video') await kvDel(upKey(r)).catch(() => {}); emit(); }
 
   function setUser(email) { user = String(email || '').toLowerCase(); emit(); if (user) flush(); }
 
-  window.addEventListener('online', () => { attempt = 0; flush(); });
+  window.addEventListener('online', () => { attempt = 0; mediaAttempt = 0; flush(); });
   window.addEventListener('offline', emit);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') flush(); });
 
   window.WWHQueue = { enqueue, flush, retryAll, drop, list: all, kvGet, kvSet, kvDel, setUser, status: () => Object.assign({}, st), emit, uploads,
-    CHUNK_BYTES, VIDEO_MAX_BYTES };
+    user: () => user, videoProblem, CHUNK_BYTES, VIDEO_MAX_BYTES, VIDEO_MIMES, FINAL_CODES };
 })();

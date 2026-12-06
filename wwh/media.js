@@ -16,6 +16,8 @@
   const fmtDay = iso => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
   const mb = b => (Number(b) / 1048576).toFixed(Number(b) >= 10485760 ? 0 : 1) + ' MB';
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  /** Pass 18 (L8): "m:ss" from seconds, rounded once (59.6 s is 1:00, never 0:60); '' when unknown. */
+  const fmtDur = s => { const t = Math.round(Number(s)); if (!(t >= 0) || s === '' || s === null || s === undefined) return ''; return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 
   /** "From site visit Dec 3 · Justin" for a site visit; "Dec 3 · Mow, edge, blow · Test Crew" for anything else. */
   function captionOf(m) {
@@ -39,7 +41,7 @@
       onerror: e => { e.currentTarget.replaceWith(ph()); } }) : ph();
     const pic = m.url ? el('a', { class: 'mtile-pic', href: m.url, target: '_blank', rel: 'noopener', 'aria-label': label }, img,
       m.kind === 'Video' ? el('span', { class: 'mplay', 'aria-hidden': 'true' }, '▶') : null,
-      m.kind === 'Video' && m.duration_s ? el('span', { class: 'mdur', 'aria-hidden': 'true' }, Math.floor(m.duration_s / 60) + ':' + String(Math.round(m.duration_s % 60)).padStart(2, '0')) : null)
+      m.kind === 'Video' && fmtDur(m.duration_s) ? el('span', { class: 'mdur', 'aria-hidden': 'true' }, fmtDur(m.duration_s)) : null)
       : el('span', { class: 'mtile-pic' }, img, el('span', { class: 'mtile-wait' }, 'Uploading…'));
     return el('li', { class: 'mtile' + (m.kind === 'Video' ? ' mtile-video' : ''), 'data-media': m.media_id || '', 'data-kind': m.kind },
       pic, m.text ? el('span', { class: 'mtile-t' }, m.text) : null, el('span', { class: 'mtile-c muted' }, cap),
@@ -62,7 +64,8 @@
       const pics = rows.filter(m => m.kind === 'Photo' || m.kind === 'Video'), notes = rows.filter(m => m.kind === 'Note');
       const more = total > rows.length && opts.propertyId ? btn('Show all ' + total, async e => {
         const b = e.currentTarget; b.disabled = true;
-        const r = await U.A.fetchFor('getPropertyMedia', { property_id: opts.propertyId });
+        // pass 18 (L6): the office galleries ask for every row (all:true keeps the office-only ones); the crew's never does
+        const r = await U.A.fetchFor('getPropertyMedia', Object.assign({ property_id: opts.propertyId }, opts.crew || (U.crewUi && U.crewUi()) ? {} : { all: true }));
         b.disabled = false;
         if (!r.ok) return toast(U.errMsg(r.error));
         const all = r.data.items || r.data.media || [];   // Builder S: {items, total}
@@ -112,7 +115,14 @@
       if (!file) return;
       save.disabled = true;
       const payload = Object.assign({ caption: cap.value.trim(), mime: file.type || 'video/mp4' }, dur ? { duration_s: dur } : {}, vis ? { crew_visible: vis.input.checked } : {});
-      await U.tap('video', Object.assign({}, refs, { payload }), { askGps: !!opts.crew, blob: file });
+      try {
+        await U.tap('video', Object.assign({}, refs, { payload }), { askGps: !!opts.crew, blob: file });
+      } catch (e) {
+        // pass 18 (L7): the phone could not keep the clip (IndexedDB blocked / full) or the server would refuse its type: say so, keep the sheet
+        save.disabled = false;
+        prev.replaceChildren(el('p', { class: 'error', role: 'alert', id: p + '-err' }, 'Video not saved: ' + e.message));
+        return;
+      }
       toast(navigator.onLine ? 'Video saved; it uploads in the background' : 'Video saved on this phone; it uploads when you have signal');
       done();
     }, 'btn-primary', { id: p + '-save', disabled: true });
@@ -124,11 +134,14 @@
         prev.replaceChildren(el('p', { class: 'error', role: 'alert', id: p + '-big' }, 'This clip is ' + mb(f.size) + '. The limit is ' + mb(max) + ': trim the clip (in the phone\'s Photos app: Edit, then drag the ends) and pick it again.'));
         return;
       }
+      // pass 18 (L7): only the video types the server files (MP4, MOV, WebM, 3GP, M4V); an empty file is refused here, not after the upload
+      const why = U.Q.videoProblem ? U.Q.videoProblem(f) : '';
+      if (why) { prev.replaceChildren(el('p', { class: 'error', role: 'alert', id: p + '-bad' }, why)); return; }
       file = f;
       prev.replaceChildren(el('p', { class: 'muted' }, 'Reading the clip…'));
       dur = await durationOf(f);
       if (file !== f) return;
-      prev.replaceChildren(el('p', { class: 'muted', id: p + '-info' }, '▶ ' + (f.name || 'Video') + ' · ' + mb(f.size) + (dur ? ' · ' + Math.floor(dur / 60) + ':' + String(dur % 60).padStart(2, '0') : '') +
+      prev.replaceChildren(el('p', { class: 'muted', id: p + '-info' }, '▶ ' + (f.name || 'Video') + ' · ' + mb(f.size) + (fmtDur(dur) ? ' · ' + fmtDur(dur) : '') +
         ' · ' + Math.max(1, Math.ceil(f.size / (U.Q.CHUNK_BYTES || 4194304))) + ' part(s) to send'));
       save.disabled = false;
     } }, opts.crew ? { capture: 'environment' } : {}));
@@ -174,5 +187,5 @@
     return box;
   }
 
-  Object.assign(U, { mediaGallery, mediaCount, mediaCaption: captionOf, videoPanel, uploadBar, crewVisibleBox });
+  Object.assign(U, { mediaGallery, mediaCount, mediaCaption: captionOf, videoPanel, uploadBar, crewVisibleBox, fmtDur });
 })();

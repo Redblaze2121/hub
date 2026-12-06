@@ -22,7 +22,13 @@
     // pass 16 (BUILD_BRIEF_PASS16 contracts 1-4, 6)
     moveVisits: 1, pushDay: 1, completeVisit: 1, clockOut: 1, setPropertyFlags: 1, revokeSession: 1,
     // pass 17 (BUILD_BRIEF_PASS17 contracts 2, 9): parts are idempotent per (upload_id, index); Finish and uploadMedia dedupe on event_id
-    uploadMedia: 1, uploadMediaChunk: 1, uploadMediaFinish: 1, addMediaNote: 1, openPropertyFolder: 1, setMediaCrewVisible: 1 };
+    uploadMedia: 1, uploadMediaChunk: 1, uploadMediaFinish: 1, addMediaNote: 1, openPropertyFolder: 1, setMediaCrewVisible: 1,
+    // pass 18 (BUILD_BRIEF_PASS18 H1, C1): the durable upload manifest (dedupes on event_id); the tap that emails the auto-approved invoices
+    beginMediaUpload: 1, sendApprovedInvoices: 1 };
+  // Pass 18 (M17): no call waits forever. A read gives up after 20 s, an upload (a photo, a video part, Finish) after 60 s; a mutation that
+  // timed out goes again with the same opId (the server's op memo answers the first one's result). Tests shorten these.
+  const TIMEOUTS = { read: 20000, upload: 60000 };
+  const UPLOADS = { uploadPhoto: 1, uploadMedia: 1, uploadMediaChunk: 1, uploadMediaFinish: 1, beginMediaUpload: 1 };
   const REFRESH_CODES = { unauthorized_token: 1, unauthorized_missing: 1 };
   const NET_RETRY_MS = [1000, 3000, 8000];
   const TOKEN_KEY = 'wwh.idToken', SESSION_KEY = 'wwh.session';
@@ -41,6 +47,25 @@
   }
   try { const s0 = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); if (s0 && s0.token) sess = s0; } catch (e) { /* ignore */ }
   const sessionValid = () => useSessions && !!sess && Date.parse(sess.expires_at) - 60e3 > Date.now();
+  /* Pass 18 (H8 / H9): ONE principal per page. principal() is the verified email the calls go out as: the Hub session's email while the
+   * session is good, else the Google token's email (the mock without either: 'mock:<role>'). authGen counts identity changes: sign-out, a
+   * Google token for another person than the session's or the last token's (that session is dropped and the new token traded for its own).
+   * Every call, the session exchange and every cache write remember the authGen they started under; a reply that comes back under another
+   * one is thrown away (error code auth_changed) and never cached, so an answer for the last person can't land on the next person's screen.
+   * The read cache is keyed by principal(); an identity change also empties it (the next person on this phone sees nothing of the last). */
+  let authGen = 0, ready = false;   // ready: the whole file has run (the start-up token restore changes no generation)
+  const lc = x => String(x || '').toLowerCase();
+  const tokenEmail = () => lc(claims(token).email);
+  function principal() {
+    if (sessionValid() && sess.email) return lc(sess.email);
+    return tokenEmail() || (isMock ? 'mock:' + (window.WWHMock ? window.WWHMock.getRole() : '') : '');
+  }
+  function bumpAuth(why) {
+    authGen++;
+    exchanging = null;
+    clearCache();
+    emit('wwh:principal', { email: principal(), gen: authGen, why });
+  }
   // Perf pass: every call's wall time (total) next to the server's own ms and reads; Settings shows the last 20.
   const CALL_LOG_MAX = 100, callLog = [];
   // Pass 15: + bytes (reply size) and screen (the hash's first part when the call was made), for the per-screen Performance summary.
@@ -92,11 +117,20 @@
   }
 
   function setToken(t) {
+    const before = tokenEmail();
     token = t || ''; exp = token ? (isMock ? Date.now() + 3600e3 : (claims(token).exp || 0) * 1000) : 0;
     try { token ? localStorage.setItem(TOKEN_KEY, token) : localStorage.removeItem(TOKEN_KEY); } catch (e) { /* private mode */ }
+    // pass 18 (H8): a Google token for someone else than the session (or the last token) is a new person: drop that session, empty the
+    // caches, start a new identity generation. The next good call trades the new token for the new person's own session.
+    const now = tokenEmail(), sessEmail = sess ? lc(sess.email) : '';
+    if (now && ((sessEmail && sessEmail !== now) || (before && before !== now))) { if (sessEmail && sessEmail !== now) setSession(null); if (ready) bumpAuth('account_changed'); }
     if (token) { const w = waiters; waiters = []; w.forEach(f => f.ok(token)); emit('wwh:token', { email: claims(token).email || '' }); }
   }
-  try { const saved = localStorage.getItem(TOKEN_KEY); if (saved) setToken(saved); } catch (e) { /* ignore */ }
+  try {
+    const saved = localStorage.getItem(TOKEN_KEY); if (saved) setToken(saved);
+    // a session kept for another person than the saved Google token is never used (pass 18, H8)
+    if (sess && sess.email && tokenEmail() && lc(sess.email) !== tokenEmail()) setSession(null);
+  } catch (e) { /* ignore */ }
 
   const hasValidToken = () => sessionValid() || (!!token && exp - 60e3 > Date.now());
 
@@ -138,14 +172,26 @@
 
   // Resolves to the parsed reply, or {__http: status} when the server answered with an error page or non-JSON.
   // Throws only when no answer came back at all (that is a network failure).
+  // pass 18 (L11): the reply's size in UTF-8 bytes (the Performance box), not its JSON character count
+  const enc = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+  const utf8 = t => (enc ? enc.encode(t).length : unescape(encodeURIComponent(t)).length);
   async function post(body) {
     const sized = (o, n) => { if (o && typeof o === 'object') Object.defineProperty(o, '__bytes', { value: n, enumerable: false }); return o; };
-    if (isMock) { const o = await window.WWHMock.handle(JSON.parse(JSON.stringify(body))); return sized(o, JSON.stringify(o || null).length); }
-    const r = await fetch(window.WWH.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(body), redirect: 'follow', credentials: 'omit', cache: 'no-store' });
-    const text = await r.text();
-    if (r.status >= 400) return { __http: r.status };
-    try { return sized(JSON.parse(text), text.length); } catch (e) { return { __http: r.status, __notJson: true }; }
+    // pass 18 (M17): a timer per request. The real fetch is aborted; the mock's late answer is ignored the same way.
+    const ms = UPLOADS[body.fn] ? TIMEOUTS.upload : TIMEOUTS.read, ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    const late = new Promise((ok, no) => { timer = setTimeout(() => { if (ctl) ctl.abort(); no(new Error('timed out after ' + Math.round(ms / 1000) + ' s')); }, ms); });
+    late.catch(() => {});
+    try {
+      if (isMock) { const o = await Promise.race([window.WWHMock.handle(JSON.parse(JSON.stringify(body))), late]); return sized(o, utf8(JSON.stringify(o || null))); }
+      const r = await Promise.race([fetch(window.WWH.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(body), redirect: 'follow', credentials: 'omit', cache: 'no-store', signal: ctl ? ctl.signal : undefined }), late]);
+      const text = await Promise.race([r.text(), late]);
+      if (r.status >= 400) return { __http: r.status };
+      try { return sized(JSON.parse(text), utf8(text)); } catch (e) { return { __http: r.status, __notJson: true }; }
+    } catch (e) {
+      throw new Error(e && e.name === 'AbortError' ? 'timed out after ' + Math.round(ms / 1000) + ' s' : (e && e.message) || 'fetch failed');
+    } finally { clearTimeout(timer); }
   }
 
   /** call(fn, args) -> {ok, data} | {ok:false, error:{code, message}, network?, auth?}. Mutating calls retry with the same opId. */
@@ -163,15 +209,22 @@
   /** Pass 16: trade the Google token for a Hub session once (after a good call made with it). Never throws. */
   function exchange() {
     if (exchanging || sessionValid() || !useSessions) return exchanging;
-    const email = String(claims(token).email || '').toLowerCase();
-    exchanging = call('createSession', { idToken: token }, { quiet: true }).then(r => {
-      if (r && r.ok && r.data && r.data.session_token) setSession({ token: r.data.session_token, expires_at: r.data.expires_at, session_id: r.data.session_id || '', email });
+    // pass 18 (H8): the session is kept only if nobody signed out or in meanwhile (same authGen, same Google token)
+    const tok = token, email = tokenEmail(), g0 = authGen;
+    const p = call('createSession', { idToken: tok }, { quiet: true, authGen: g0 }).then(r => {
+      if (r && r.ok && r.data && r.data.session_token && g0 === authGen && tok && token === tok) setSession({ token: r.data.session_token, expires_at: r.data.expires_at, session_id: r.data.session_id || '', email });
       return r;
-    }).catch(() => null).then(r => { exchanging = null; return r; });
-    return exchanging;
+    }).catch(() => null).then(r => { if (exchanging === p) exchanging = null; return r; });
+    exchanging = p;
+    return p;
   }
+  const changed = opId => fail('auth_changed', 'The signed-in account changed; this reply was for the one before.', { opId, auth: true });
+  // pass 18 (M22): an answer that says this person may no longer see what the cache holds empties that person's saved copies
+  const PURGE_CODES = { unauthorized_session: 1, inactive_employee: 1, unknown_employee: 1, session_revoked: 1, session_expired: 1 };
   async function call1(fn, args, opts) {
     const opId = (opts && opts.opId) || uuid();
+    const g0 = opts && typeof opts.authGen === 'number' ? opts.authGen : authGen;   // pass 18 (H9): the queue pins its flush's generation
+    if (g0 !== authGen) return changed(opId);
     let tries = 0, refreshed = false, sessDropped = false;
     for (;;) {
       let idToken = '', sessionToken = '';
@@ -184,11 +237,14 @@
           }
         }
       }
+      if (g0 !== authGen) return changed(opId);
       let res;
       try { res = await post(Object.assign({ fn, args: args || {}, idToken, opId }, sessionToken ? { sessionToken } : {})); } catch (e) {
+        if (g0 !== authGen) return changed(opId);
         if (MUTATING[fn] && tries < NET_RETRY_MS.length && navigator.onLine) { await sleep(NET_RETRY_MS[tries++]); continue; }
         return fail('network', 'network: ' + e.message, { opId, network: true });
       }
+      if (g0 !== authGen) return changed(opId);   // pass 18 (H8): asked as someone else: never shown, never cached
       if (!res || typeof res !== 'object') return fail('bad_response', 'empty reply', { opId });
       if (res.__http) {
         // A busy or failing server (429/5xx) may answer next time; the same opId keeps a retry from running twice.
@@ -198,8 +254,10 @@
       if (res.ok && !(opts && opts.quiet)) emit('wwh:apiok', { fn });
       if (!res.ok) {
         res.error = normErr(res.error);
-        if (sessionToken && SESSION_DEAD[res.error.code] && !sessDropped) { sessDropped = true; setSession(null); continue; }   // pass 16: back to Google
+        // pass 16: a dead session goes back to Google; pass 18 (M22): and what this person had saved goes (revoked remotely, role changed)
+        if (sessionToken && SESSION_DEAD[res.error.code] && !sessDropped) { sessDropped = true; setSession(null); await purge(); continue; }
         if (REFRESH_CODES[res.error.code] && !refreshed) { refreshed = true; setTokenExpired(); continue; }
+        if (PURGE_CODES[res.error.code] || (res.error.code === 'forbidden' && !MUTATING[fn])) await purge();
       }
       if (res.ok && idToken && fn !== 'createSession' && useSessions && !sessionValid()) exchange();   // pass 16
       return res;
@@ -223,6 +281,7 @@
     uploadMedia: ['getVisit', 'getProperty', 'getToday', 'getPropertyMedia'], uploadMediaFinish: ['getVisit', 'getProperty', 'getToday', 'getPropertyMedia'],
     addMediaNote: ['getVisit', 'getProperty', 'getToday', 'getPropertyMedia'], uploadMediaChunk: [], openPropertyFolder: ['getProperty', 'getClient'],
     setMediaCrewVisible: ['getVisit', 'getProperty', 'getToday', 'getPropertyMedia'],
+    beginMediaUpload: [], sendApprovedInvoices: INVOICES,   // pass 18
     rainDay: VISITS, moveVisit: VISITS, moveVisits: VISITS, pushDay: VISITS, clockOut: VISITS,   // pass 16
     completeVisit: VISITS.concat(['getBillingFlags', 'listApprovals', 'listTimesheets', 'myTimesheet', 'getNavCounts']),
     setPropertyFlags: ['getProperty', 'getVisit', 'getToday', 'bootstrap'], revokeSession: ['listSessions'], addVisit: VISITS, setRouteOrder: VISITS, claimVisit: VISITS, skipVisit: VISITS, addTask: VISITS, setVisitAgreement: VISITS.concat(['getAgreement']),
@@ -285,7 +344,7 @@
       t.oncomplete = () => ok(out); t.onerror = t.onabort = () => ok(undefined);
     });
   }
-  const who = () => (isMock ? 'mock:' + (window.WWHMock ? window.WWHMock.getRole() : '') : String(claims(token).email || (sess && sess.email) || '').toLowerCase());
+  const who = () => principal();   // pass 18 (H8): the same identity the calls go out as
   function sortKeys(o) { if (!o || typeof o !== 'object' || Array.isArray(o)) return o; const r = {}; Object.keys(o).sort().forEach(k => { r[k] = sortKeys(o[k]); }); return r; }
   const keyOf = (fn, args) => who() + '|' + fn + '|' + JSON.stringify(sortKeys(args || {}));
   async function cacheGet(key) {
@@ -308,6 +367,13 @@
       c.continue(); }; return null; });
   }
   const clearCache = () => { bumpGen(); mem.clear(); return ctx('readwrite', s => s.clear()); };
+  /** Pass 18 (M22): drop every saved reply of the current principal (memory and IndexedDB). */
+  async function purge() {
+    const me = who() + '|';
+    bumpGen();
+    [...mem.keys()].forEach(k => { if (k.indexOf(me) === 0) mem.delete(k); });
+    await ctx('readwrite', s => { const r = s.openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return; if (String(c.key).indexOf(me) === 0) c.delete(); c.continue(); }; return null; });
+  }
   /** Background-refresh even fresh entries for the next ms (Sync now, Refresh buttons). */
   const forceFresh = ms => { forceUntil = Date.now() + (ms || 3000); };
   const forced = () => Date.now() <= forceUntil;
@@ -321,8 +387,8 @@
     const key = keyOf(fn, args);
     if (pending[key]) { const r = await pending[key]; if (r) return r; }
     if (reading[key]) return reading[key];
-    const g0 = gen;
-    const p = call(fn, args, opts).then(async r => { if (r && r.ok && g0 === gen) await cachePut(key, r.data); return r; });
+    const g0 = gen, a0 = authGen;
+    const p = call(fn, args, opts).then(async r => { if (r && r.ok && g0 === gen && a0 === authGen) await cachePut(key, r.data); return r; });
     reading[key] = p;
     try { return await p; } finally { if (reading[key] === p) delete reading[key]; }
   }
@@ -335,12 +401,12 @@
   }
   /** parts: {key: [fn, args]} answered by one promise that resolves to a reply whose data has those parts by key. */
   function prime(parts, promise) {
-    const g0 = gen;
+    const g0 = gen, a0 = authGen;
     Object.keys(parts).forEach(name => {
       const [fn, args] = parts[name], key = keyOf(fn, args);
       const p = promise.then(r => (r && r.ok ? (r.data[name] === undefined ? null : { ok: true, data: r.data[name] }) : r || null), () => null);
       pending[key] = p;
-      p.then(x => { if (x && x.ok && g0 === gen) cachePut(key, x.data); if (pending[key] === p) delete pending[key]; });
+      p.then(x => { if (x && x.ok && g0 === gen && a0 === authGen) cachePut(key, x.data); if (pending[key] === p) delete pending[key]; });
     });
   }
   /** Rev of a reply for "did it change?": its JSON without the fields that differ on every call (when, cached, timings). */
@@ -349,20 +415,49 @@
 
   function setTokenExpired() { exp = 0; }
 
-  /** Pass 16: Sign out revokes this device's Hub session first (best effort, at most 4 s), then forgets every token. */
+  /* Pass 16: Sign out revokes this device's Hub session first (best effort, at most 4 s), then forgets every token.
+   * Pass 18 (M16): it says whether the server confirmed: {revoked: true} | {revoked: false, local_only: true} (the call failed or took too
+   * long, e.g. offline) and the app then says "Signed out on this device only". The dead session's token is kept aside (wwh.revokePending,
+   * never used for a call) and revoked the next time this browser is online, so the server session stops then (or at its 30-day expiry). */
+  const REVOKE_KEY = 'wwh.revokePending';
   async function signOut() {
     const s = sess;
+    let out = { revoked: true };
     if (s && sessionValid()) {
-      try { await Promise.race([call('revokeSession', { current: true }), sleep(4000)]); } catch (e) { /* offline: it expires */ }
+      const r = await Promise.race([call('revokeSession', { current: true }, { quiet: true }), sleep(4000).then(() => null)]).catch(() => null);
+      out = r && (r.ok || (r.error && SESSION_DEAD[r.error.code])) ? { revoked: true } : { revoked: false, local_only: true };
+      if (out.local_only) { try { localStorage.setItem(REVOKE_KEY, JSON.stringify({ token: s.token, session_id: s.session_id || '', at: new Date().toISOString() })); } catch (e) { /* private mode */ } }
     }
     setSession(null);
-    clearCache();
-    setToken('');
+    token = ''; exp = 0;
+    try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* private mode */ }
+    bumpAuth('signed_out');   // pass 18 (H8): calls and a session exchange still in flight are thrown away when they answer
     if (!isMock && window.google && google.accounts) google.accounts.id.disableAutoSelect();
+    return out;
   }
+  /** Pass 18 (M16): revoke a session that a sign-out could not reach. Quiet, never throws; resolves true when nothing is pending any more. */
+  let revoking = null;
+  function revokePending() {
+    if (revoking) return revoking;
+    let p0 = null;
+    try { p0 = JSON.parse(localStorage.getItem(REVOKE_KEY) || 'null'); } catch (e) { p0 = null; }
+    if (!p0 || !p0.token) return Promise.resolve(true);
+    if (!navigator.onLine) return Promise.resolve(false);
+    revoking = post({ fn: 'revokeSession', args: { current: true }, idToken: '', opId: uuid(), sessionToken: p0.token }).then(res => {
+      const code = res && !res.ok ? normErr(res.error).code : '';
+      const done = !!res && !res.__http && (res.ok || !!SESSION_DEAD[code] || code === 'not_found');   // gone either way
+      if (done) { try { localStorage.removeItem(REVOKE_KEY); } catch (e) { /* private mode */ } }
+      return done;
+    }, () => false).then(x => { revoking = null; return x; });
+    return revoking;
+  }
+  const revokeIsPending = () => { try { return !!localStorage.getItem(REVOKE_KEY); } catch (e) { return false; } };
+  window.addEventListener('online', () => { revokePending(); });
+  ready = true;
 
   window.WWHApi = { call, uuid, isMock, setToken, hasValidToken, renderButton, signOut, errText, normErr, calls: () => callLog.slice(), byScreen, inflight: () => inflight,
-    keyOf, cacheGet, cachePut, fetchFor, prime, peek, invalidate, clearCache, forceFresh, forced, isFresh, FRESH_MS, rev, gen: () => gen,
+    keyOf, cacheGet, cachePut, fetchFor, prime, peek, invalidate, clearCache, purge, forceFresh, forced, isFresh, FRESH_MS, rev, gen: () => gen,
+    principal, authGen: () => authGen, TIMEOUTS, revokePending, revokeIsPending, utf8,
     email: () => (isMock ? '' : String(claims(token).email || (sess && sess.email) || '').toLowerCase()),
     session: () => (sess ? { session_id: sess.session_id, expires_at: sess.expires_at, valid: sessionValid() } : null), useSessions };
 })();

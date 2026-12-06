@@ -1472,11 +1472,79 @@
     }, 'btn-primary', { id: 'approve-all', disabled: !clean.length });
     const section = (title, rows, note) => [el('h2', {}, title + ' (' + rows.length + ')'), note ? el('p', { class: 'muted small' }, note) : null,
       rows.length ? el('ul', { class: 'stops', id: 'grp-' + title.replace(/\s/g, '') }, rows.map(approvalRowEl)) : el('p', { class: 'muted' }, 'None.')];
+    // pass 18 (C1): invoices the autopilot approved are NOT emailed by themselves; they wait here until someone taps Send
+    const ready = d.ready_to_send || [];
+    const readyBlock = ready.length ? [el('h2', { id: 'rts-h' }, 'Ready to send (' + ready.length + ')'),
+      el('p', { class: 'muted small' }, 'Approved by the autopilot (AUTO_SEND). Nothing is emailed until you tap Send.'),
+      el('ul', { class: 'stops', id: 'grp-ReadyToSend', 'aria-labelledby': 'rts-h' }, ready.map(readyRowEl)),
+      btn('Send ' + ready.length + ' approved…', () => readySheet(ready, d.ready_total_cents, approvals), 'btn-primary', { id: 'rts-open' })] : null;
     screen('Approvals', all, d.role === 'Office' ? el('p', { class: 'muted small' }, 'Office approves clean drafts up to ' + money(d.office_max_cents) + '. Held ones wait for Justin.') : null,
+      readyBlock,
       section('Clean', clean), section('Held', g.Held, 'Over a limit, custom pricing, first invoice, or held by hand. Owner approves.'),
       section('Needs info', g.NeedsInfo, 'Missing billing email or address: fix the client, then open the invoice.'),
       el('h2', {}, 'Estimates to activate'), el('p', { class: 'muted small' }, 'Accepted and signed estimates wait under Estimates → Accepted / Signed.'),
       link('Estimates to activate', '#/estimates/Accepted', 'btn btn-ghost'));
+  }
+
+  /* Pass 18 (C1): the auto-approved invoices, and the tap-to-send sheet for them (the pass-14 Send batch pattern: every message listed,
+   * each can be left out, one tap with a confirm; the server refuses a second send of the same invoice). sendApprovedInvoices {invoice_ids}
+   * -> {sent, failed, skipped, results:[{invoice_id, delivery_state, error}]}. */
+  const WAITING_TEXT = 'Approved · waiting to send';
+  function readyRowEl(r) {
+    return el('li', { 'data-invoice': r.invoice_id }, el('a', { class: 'stop', href: '#/invoice/' + encodeURIComponent(r.invoice_id) },
+      el('span', { class: 'stop-main' }, el('strong', {}, r.client_name || r.client_id),
+        el('span', { class: 'muted' }, (r.invoice_num ? '#' + r.invoice_num + ' · ' : '') + money(r.total_cents) + (r.send_to_email ? ' · to ' + r.send_to_email : ' · no email address')),
+        r.delivery_state === 'Failed' ? el('span', { class: 'error small' }, 'Last send failed') : null),
+      el('span', { class: 'chip chip-planned waiting-send' }, WAITING_TEXT)));
+  }
+  function readySheet(rows, totalCents, done) {
+    const opener = document.activeElement, pick = {};
+    const close = () => { back.remove(); document.removeEventListener('keydown', esc); if (opener && opener.focus) opener.focus(); };
+    const esc = e => { if (e.key === 'Escape') close(); };
+    const msg = el('div', { 'aria-live': 'polite', id: 'rts-msg' });
+    const chosen = () => rows.filter(r => pick[r.invoice_id].checked);
+    const go = btn('', async () => {
+      const ids = chosen().map(r => r.invoice_id);
+      if (!ids.length) return fill(msg, el('p', { class: 'error', role: 'alert' }, 'Tick at least one invoice to send.'));
+      if (!confirm('Email ' + ids.length + ' invoice(s) now? Each client gets one email with the PDF.')) return;
+      go.disabled = true;
+      const res = await A.call('sendApprovedInvoices', { invoice_ids: ids });
+      go.disabled = false;
+      if (!res.ok) return fill(msg, errBox(res.error));
+      const x = res.data;
+      toast('Sent ' + (x.sent || 0) + (x.failed ? ', ' + x.failed + ' failed' : '') + (x.skipped ? ', ' + x.skipped + ' skipped' : ''));
+      close(); A.forceFresh(); done();
+    }, 'btn-primary', { id: 'rts-go' });
+    const label = () => { const n = chosen().length; go.textContent = 'Send ' + n + ' approved'; go.disabled = !n; };
+    const list = el('ul', { class: 'plain', id: 'rts-list' }, rows.map(r => {
+      const cb = pick[r.invoice_id] = el('input', { type: 'checkbox', id: 'rts-' + r.invoice_id, checked: !!r.send_to_email, disabled: !r.send_to_email, onchange: label });
+      return el('li', {}, el('label', { class: 'check-mini', for: 'rts-' + r.invoice_id }, cb,
+        el('span', {}, (r.client_name || r.client_id) + ' · ' + money(r.total_cents) + ' · ' + (r.send_to_email || 'no email address: fix the client first'))));
+    }));
+    const box = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'rts-title', id: 'rts-sheet' },
+      el('h2', { id: 'rts-title' }, 'Send approved invoices'),
+      el('p', { class: 'muted small' }, rows.length + ' waiting · ' + money(totalCents) + ' in all. Untick any to leave it waiting.'),
+      list, msg, el('div', { class: 'grid2' }, go, btn('Cancel', close, 'btn-ghost', { id: 'rts-cancel' })));
+    const back = el('div', { class: 'modal-back', onclick: e => { if (e.target === back) close(); } }, box);
+    label();
+    document.body.appendChild(back);
+    document.addEventListener('keydown', esc);
+    go.focus();
+  }
+
+  /* Pass 18 (H5): the invoice email's delivery state. Uncertain = a send started but never confirmed (the server never resends it by itself):
+   * check the Sent folder, then Resend or leave it; the reconcile job made a task for it. */
+  const DELIVERY_TEXT = { Pending: 'Not sent yet', Sending: 'Sending now…', Sent: 'Sent', Failed: 'Send failed', Uncertain: 'Uncertain: check the Sent folder before resending' };
+  function deliveryBlock(d) {
+    const i = d.invoice, dv = d.delivery || {}, state = dv.state || i.delivery_state || '';
+    if (!state) return null;
+    const task = dv.task_id || i.delivery_task_id || '';
+    const waiting = dv.waiting_tap || (i.status === 'Approved' && i.approved_by === 'auto' && state !== 'Sent');
+    return el('div', { class: 'card', id: 'inv-delivery', 'data-state': state },
+      kv('Email', (waiting && state !== 'Uncertain' ? WAITING_TEXT : DELIVERY_TEXT[state] || state) + (dv.claimed_at && state !== 'Pending' ? ' · ' + fmtWhen(dv.claimed_at) : '')),
+      waiting && state !== 'Uncertain' ? el('p', { class: 'muted small' }, 'The autopilot approved it; it goes out when someone taps Send in Approvals.') : null,
+      state === 'Uncertain' ? el('p', { class: 'note small', id: 'inv-uncertain' }, 'The Hub started this email but never heard back. It is not sent again by itself. Look in the business Gmail Sent folder: if it is not there, tap Resend.') : null,
+      state === 'Uncertain' && task ? el('a', { href: '#/tasks/all', class: 'btn btn-ghost', id: 'inv-delivery-task', 'data-task': task }, 'Task: verify the email went out (' + task + ') ›') : null);
   }
 
   function agingStrip(aging) {
@@ -1489,7 +1557,9 @@
       el('span', { class: 'stop-main' }, el('strong', {}, i.client_name || i.client_id),
         el('span', { class: 'muted' }, invLabel(i) + ' · ' + money(i.amount_due_cents !== '' && UNPAID.indexOf(i.status) >= 0 ? i.amount_due_cents : i.total_cents) +
           (i.source === 'yardbook_history' ? (i.yb_invoice_date ? ' · ' + i.yb_invoice_date : '') : (i.due_date ? ' · due ' + i.due_date : '')) + (i.days_past_due ? ' · ' + i.days_past_due + ' d late' : '')),
-        i.hold_reason ? el('span', { class: 'reasons' }, i.hold_reason) : null, i.last_error ? el('span', { class: 'error small' }, i.last_error) : null), chip(i.status)));
+        i.hold_reason ? el('span', { class: 'reasons' }, i.hold_reason) : null, i.last_error ? el('span', { class: 'error small' }, i.last_error) : null,
+        i.status === 'Approved' && i.approved_by === 'auto' && !i.sent_by_hub_at && i.delivery_state !== 'Sent' ? el('span', { class: 'muted small waiting-send' }, WAITING_TEXT) : null,   // pass 18 (C1)
+        i.delivery_state === 'Uncertain' ? el('span', { class: 'error small' }, 'Email uncertain: check before resending') : null), chip(i.status)));
   }
   const UNPAID = ['Open', 'Processing', 'Returned'];
 
@@ -1707,6 +1777,7 @@
           : (d.send && d.send.to && i.status === 'Approved' ? kv('Sends to', d.send.to + ' (when it goes to Stripe)') : null),
         d.send && d.send.texted_at ? kv('Texted to', d.send.phone + ' at ' + fmtWhen(d.send.texted_at) + (d.send.text_count > 1 ? ' · ' + d.send.text_count + ' texts' : '')) : (d.send && d.send.text && i.status === 'Approved' ? kv('Texts', d.send.phone + ' (when it goes to Stripe)') : null),
         i.collection === 'ChargeAutomatically' ? kv('Autopay', 'charged to the saved method') : null),
+      deliveryBlock(d),   // pass 18 (H5, C1)
       el('div', { class: 'card totals', id: 'inv-totals' }, kv('Subtotal', money(i.subtotal_cents)), Number(i.discount_cents) ? kv('Credits', '-' + money(i.discount_cents)) : null,
         kv(i.stripe_invoice_id ? 'Tax (Stripe)' : 'Tax (estimate)', money(i.tax_cents)), kv('Total', money(i.total_cents)), kv('Paid', money(i.amount_paid_cents || 0)), kv('Balance due', money(i.amount_due_cents))),
       d.links.hosted_url || d.links.pdf_url ? el('div', { class: 'grid2' }, d.links.hosted_url ? ext('Open Stripe invoice', d.links.hosted_url, 'btn btn-ghost') : null,

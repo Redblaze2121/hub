@@ -256,7 +256,7 @@
       otw,
       el('div', { class: 'card' }, el('h2', {}, 'Checklist'), checklist.length ? el('ul', {}, checklist.map(t => el('li', {}, t))) : el('p', { class: 'muted' }, 'Nothing listed.')),
       // pass 17: the office's photos, videos and notes for this property (site visits included); nothing drawn when there are none
-      task || !U.mediaGallery ? null : U.mediaGallery(s.property_media || [], { id: 'job-gallery', empty: null, total: s.property_media_total, propertyId: p.property_id || v.property_id }),
+      task || !U.mediaGallery ? null : U.mediaGallery(s.property_media || [], { id: 'job-gallery', empty: null, total: s.property_media_total, propertyId: p.property_id || v.property_id, crew: true }),
       task ? null : flagsBlock(s, again),   // pass 16: dry-out days, early start (crew can set them)
       el('div', { class: 'grid2 actions' },
         btn(st === 'Paused' ? 'Resume' : 'Start', () => act('visit_start', 'InProgress'), 'btn-sage', { id: 'job-start', disabled: ['Planned', 'Skipped', 'Moved', 'Paused'].indexOf(st) < 0 }),
