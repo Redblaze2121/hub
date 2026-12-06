@@ -557,3 +557,65 @@ details.lazy[open] > summary { margin-bottom: 8px; }
 /* Invoice preview fits the phone */
 .inv-frame-box { max-width: 100%; overflow: hidden; }
 .inv-frame { width: 100%; max-width: 100%; min-height: 240px; }
+
+/* ---------- pass 17 ---------- */
+/* Photos & notes for this property (media.js): a thumbnail grid (2 across on a phone, more on a laptop), notes as text under it */
+.gallery { margin: 8px 0 4px; }
+.mgrid { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (min-width: 600px) { .mgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1000px) { .mgrid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.mtile { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mtile-pic { position: relative; display: block; aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: var(--grey); border: 1px solid var(--line); }
+.mtile-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.mtile-pic:focus-visible { outline: 3px solid var(--sage); outline-offset: 2px; }
+.mtile-ph { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; color: var(--muted); font-weight: 700; }
+.mplay { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 46px; height: 46px; border-radius: 50%; background: rgba(30, 38, 29, .72);
+  color: var(--white); display: flex; align-items: center; justify-content: center; font-size: 1.2rem; padding-left: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+.mdur { position: absolute; right: 6px; bottom: 6px; background: rgba(30, 38, 29, .78); color: var(--white); font-size: .72rem; font-weight: 700; padding: 1px 6px; border-radius: 6px; }
+.mtile-wait { position: absolute; left: 6px; bottom: 6px; background: var(--amber); color: var(--white); font-size: .72rem; padding: 1px 6px; border-radius: 6px; }
+.mtile-t { font-size: .88rem; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.mtile-c { font-size: .76rem; line-height: 1.25; }
+.mnotes { margin-top: 8px; }
+.plain .mnote, .mnote { border-left: 4px solid var(--sage); background: #f3f6f2; padding: 8px 10px; margin: 0 0 8px; border-bottom: 0; border-radius: 0 8px 8px 0; }
+.mnote-t { margin: 0 0 2px; white-space: pre-wrap; }
+.mbadge { display: inline-block; margin-top: 2px; font-size: .78rem; font-weight: 700; color: var(--green); }
+.media-acts .btn { font-size: .9rem; }
+.crewvis { margin: 8px 0; font-weight: 600; }
+/* video upload progress (queue.js parts) */
+.upbars:empty { display: none; }
+.upbar { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: #f7faf6; }
+.upbar progress { width: 100%; height: 10px; accent-color: var(--green); }
+.upbar-bad { border-color: var(--red); background: #fcefec; }
+/* auto-arrive status line (crew Route + Me) */
+.aa-status { margin: 0 0 6px; color: var(--muted); font-weight: 600; }
+.aa-status.aa-on { color: var(--green); }
+.aa-status.aa-on::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #3c9a4a; margin-right: 6px; vertical-align: 1px; }
+/* Sessions: this device */
+.sess-here { background: #f3f6f2; }
+/* Inbox in the avatar menu */
+#menu-inbox { gap: 8px; }
+#menu-inbox .menu-badge { position: static; }
+
+/* Schedule toolbar: the view switch and one date row; the rest in "More" (always shown from 600 px) */
+.sched-bar .seg4 { margin: 0; }
+.sched-date { gap: 6px; margin: 4px 0 2px; }
+.sched-date .btn { margin: 0; }
+.sched-date .sched-title { flex: 1; text-align: center; }
+.sched-more-btn { display: none; }
+@media (max-width: 599px) {
+  main[data-hash^="#/schedule"] > h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); margin: 0; }   /* the date row is the heading on a phone */
+  main[data-hash^="#/schedule"] { padding-top: 8px; }
+  /* the billing / job badges: one row that scrolls sideways inside itself (the page never does) */
+  main[data-hash^="#/schedule"] .flags { flex-wrap: nowrap; overflow-x: auto; margin-bottom: 4px; gap: 6px; scrollbar-width: none; }
+  main[data-hash^="#/schedule"] .flags .badge { flex: none; min-height: 40px; padding: 0 12px; font-size: .85rem; white-space: nowrap; }
+  .sched-bar .seg4 .btn { min-height: 40px; padding: 4px 2px; font-size: .85rem; }
+  .sched-date .btn { min-height: 40px; padding: 4px 10px; }
+  .sched-date .sched-title { font-size: .98rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sched-more-btn { display: flex; flex: none; }
+  .sched-more:not(.open) { display: none; }
+  .sched-more.open { border: 1px solid var(--line); border-radius: 12px; padding: 4px 10px; margin: 4px 0 6px; background: #f7faf6; }
+  .sched-count { display: none; }
+  .sched-group > h2 { margin: 4px 0 0; }
+  .sched-date { margin: 2px 0 0; }
+}
+@media (min-width: 600px) { .sched-n { display: none; } }

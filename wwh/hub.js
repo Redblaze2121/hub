@@ -71,22 +71,41 @@
   }
 
   /* ---------- site visit sheet (Book it) ---------- */
+  /* Pass 17 (contract 7): also opened from the Schedule's Add buttons with {pick: true, date}: client (search) -> property -> date / time ->
+   * purpose -> who. Who goes is sent as assigned_ids (the server defaults it to the caller) and, as before, owner_employee_id. */
   async function siteVisitSheet(preset, done) {
     preset = preset || {};
+    if (preset.pick && !preset.client_id) {
+      const cancel = btn('Cancel', closeSheet, 'btn-ghost', { id: 'sv-cancel' });
+      openSheet('sitevisit', 'form-sheet', el('h2', {}, 'Add site visit'), el('p', { class: 'muted small' }, 'Who is it for?'),
+        ...picker(async c => {
+          const box = document.getElementById('sv-pick-out');
+          if (box) fill(box, el('p', { class: 'muted' }, 'Loading ' + c.display_name + '…'));
+          const r = await A.call('getClient', { client_id: c.client_id });
+          if (!r.ok) { if (box) fill(box, errBox(r.error)); return; }
+          siteVisitSheet(Object.assign({}, preset, { pick: false, client_id: c.client_id, client_name: c.display_name, properties: r.data.properties || [] }), done);
+        }, 'Client'), el('div', { id: 'sv-pick-out' }), cancel);
+      const q = document.getElementById('hub-pick-q'); if (q) q.focus();
+      return;
+    }
     const d = el('input', { id: 'sv-date', type: 'date', value: preset.date || U.ymdAdd(today(), 1) });
     const t = el('input', { id: 'sv-time', type: 'time', value: preset.time || '' });
     const p = el('input', { id: 'sv-purpose', type: 'text', maxlength: '300', value: preset.purpose || 'Estimate / look at the property' });
+    const props = preset.properties || [];
+    const prop = props.length ? sel('sv-prop', props.map(x => [x.property_id, (x.label ? x.label + ' · ' : '') + U.addr(x)]), preset.property_id || props[0].property_id) : null;
     const list = await employees(), who = empSel('sv-owner', list, preset.owner_employee_id || U.me().employee_id), out = el('div', {});
     const go = btn('Book site visit', async () => {
       go.disabled = true;
-      const r = await A.call('addSiteVisit', { client_id: preset.client_id, property_id: preset.property_id || '', date: d.value, time: t.value, purpose: p.value.trim(), owner_employee_id: who.value });
+      const pid = prop ? prop.value : preset.property_id || '';
+      const r = await A.call('addSiteVisit', Object.assign({ client_id: preset.client_id, property_id: pid, date: d.value, time: t.value, purpose: p.value.trim(), owner_employee_id: who.value },
+        who.value ? { assigned_ids: who.value } : {}));
       go.disabled = false;
       if (!r.ok) return fill(out, errBox(r.error));
       closeSheet();
       toast('Site visit booked' + (r.data.calendar === 'ok' ? ' (on the calendar)' : ''));
       if (done) done(r.data);
     }, 'btn-primary', { id: 'sv-go' });
-    openSheet('sitevisit', 'form-sheet', el('h2', {}, 'Site visit' + (preset.client_name ? ': ' + preset.client_name : '')), field('Date', d), field('Time (optional)', t),
+    openSheet('sitevisit', 'form-sheet', el('h2', {}, 'Site visit' + (preset.client_name ? ': ' + preset.client_name : '')), prop ? field('Property', prop) : null, field('Date', d), field('Time (optional)', t),
       field('What for', p), field('Who goes', who), el('p', { class: 'muted small' }, 'A sales visit: no charge, not billed. Nothing is sent to the client.'), out,
       el('div', { class: 'grid2' }, go, btn('Cancel', closeSheet, 'btn-ghost')));
   }

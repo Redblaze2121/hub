@@ -5,7 +5,10 @@
  * claimVisit then the normal Start) and Other routes (read-only, per crew). Every list: title bold, client + address under.
  * P4P pass (1.7.0): a small fourth tab, Me: this week's scorecard (own numbers only) and the equipment hours/miles quick log.
  * Pass 11 (geo.js): distance to each stop when the phone's position is known (clocked in only); U.crewStops / U.crewAct let the
- * auto-arrive proposal start or finish a stop through the same tap as the buttons; Me says what the app does with location. */
+ * auto-arrive proposal start or finish a stop through the same tap as the buttons; Me says what the app does with location.
+ * Pass 17 (media.js): the Job screen shows "Photos & notes for this property" (the stop's property_media: the owner's site-visit photos,
+ * videos and notes for the crew), a Video button (record -> sent in parts by the queue, with a progress bar), and the Route row a small
+ * "3 photos · 1 note" badge. Route and Me carry the auto-arrive status line; Me asks once (on a tap) to allow alerts in the background. */
 (function () {
   'use strict';
   const U = window.WWHApp, { Q, A, CFG, STATUS, SKIP_REASONS, el, btn, link, ext, chip, pill, toast, screen, fmtTime, addr, place, stopMaps, stopTitle, stopSub, errMsg } = U;
@@ -41,6 +44,9 @@
   // Pass 11: "350 m" / "1.2 mi" from the phone to the stop, or '' when either position is unknown.
   const distText = s => (U.geoDistTo && !isTask(s) && s.property ? U.fmtDist(U.geoDistTo(s.property)) : '');
   const distSpan = s => el('span', { class: 'dist muted small', 'data-vid': s.visit.visit_id }, distText(s));
+  // pass 17: "3 photos · 1 note" under the stop when the property has media for the crew (contract 1: getToday stop.property_media)
+  const mediaBadge = s => { const pm = s.property_media || [], t = U.mediaCount ? U.mediaCount(pm) : '';
+    return pm.length && t ? el('span', { class: 'mbadge', 'data-vid': s.visit.visit_id, 'aria-label': 'This property has ' + t + ' for the crew' }, t) : null; };
   window.addEventListener('wwh:pos', () => {
     if (!today) return;
     document.querySelectorAll('.dist[data-vid]').forEach(sp => { const st = findStop(sp.dataset.vid); if (st) sp.textContent = distText(st); });
@@ -94,6 +100,7 @@
     const today = r.snap;
     const stops = today.stops, done = stops.filter(s => shownStatus(s.visit) === 'Done').length, legs = routeLegs(stops);
     const head = [el('p', { class: 'muted' }, today.date + ' · ' + stops.length + ' stops · ' + done + ' done'),
+      U.autoArriveLine && U.isCrew() ? U.autoArriveLine() : null,   // pass 17
       !r.fresh ? el('p', { class: 'note' }, 'Offline copy from ' + fmtTime(today.fetched_at)) : null, upNext(today.up_next)];
     if (CFG.MAPS_KEY && stops.length) {
       head.push(el('div', { class: 'seg', role: 'group', 'aria-label': 'Show as' },
@@ -110,7 +117,7 @@
         num: i + 1, cls: isTask(s) ? 'stop-task' : '',
         title: isTask(s) ? s.visit.title || 'Task' : stopTitle(s),
         sub: isTask(s) ? 'Task' + (s.visit.est_minutes ? ' · ' + s.visit.est_minutes + ' min' : '') + (s.visit.notes ? ' · ' + s.visit.notes : '') : stopSub(s) || 'No address',
-        extra: isTask(s) ? null : distSpan(s), pill: stopPill(s.visit), acts: stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null, after: quickActs(s) })));
+        extra: isTask(s) ? null : [distSpan(s), mediaBadge(s)], pill: stopPill(s.visit), acts: stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null, after: quickActs(s) })));
     // pass 16: Route from here (the phone's position, the next 9 stops still to do, the shop); Open whole route stays for planning
     screen('Route', head, r.note || null, U.routeFromHere(stops, shownStatus), routeLinks, body, btn('Refresh', refresh, 'btn-ghost'));
     if (U.geoSample) U.geoSample();   // pass 11: one position read for the distances (clocked in, permission already given)
@@ -228,6 +235,8 @@
       ta.focus();
     };
     const showPhoto = () => { panel.hidden = false; photoPanel(panel, refs, again, closeBtn()); };
+    // pass 17: record a clip; the queue sends it in parts (offline: it waits on the phone), the bar under the buttons shows how far
+    const showVideo = () => { panel.hidden = false; U.videoPanel(panel, refs, again, closeBtn(), { crew: true, idp: 'jv' }); };
     const checklist = [v.notes, v.est_minutes ? 'About ' + v.est_minutes + ' min' : '', p.bed_notes, p.turf_sqft ? 'Turf: ' + p.turf_sqft + ' sq ft' : ''].filter(Boolean);
     const idx = today.stops.indexOf(s), next = today.stops.slice(idx + 1).find(openStop);
     // Pass 9: "On the way" texts the client once per visit (Quo; Settings ONTHEWAY_ENABLED). Needs a connection; never queued.
@@ -246,6 +255,8 @@
       p.access_notes ? el('div', { class: 'card' }, el('h2', {}, 'Access'), el('p', {}, p.access_notes)) : null,
       otw,
       el('div', { class: 'card' }, el('h2', {}, 'Checklist'), checklist.length ? el('ul', {}, checklist.map(t => el('li', {}, t))) : el('p', { class: 'muted' }, 'Nothing listed.')),
+      // pass 17: the office's photos, videos and notes for this property (site visits included); nothing drawn when there are none
+      task || !U.mediaGallery ? null : U.mediaGallery(s.property_media || [], { id: 'job-gallery', empty: null, total: s.property_media_total, propertyId: p.property_id || v.property_id }),
       task ? null : flagsBlock(s, again),   // pass 16: dry-out days, early start (crew can set them)
       el('div', { class: 'grid2 actions' },
         btn(st === 'Paused' ? 'Resume' : 'Start', () => act('visit_start', 'InProgress'), 'btn-sage', { id: 'job-start', disabled: ['Planned', 'Skipped', 'Moved', 'Paused'].indexOf(st) < 0 }),
@@ -254,12 +265,14 @@
         st === 'InProgress' ? btn('Clock out (not finished)', e => { e.stopPropagation(); clockOutSheet(s, act, again); }, 'btn-ghost', { id: 'job-clockout' }) : null,
         btn('Skip…', showSkip, 'btn-amber', { disabled: st === 'Done' }),
         btn('Photo', showPhoto, 'btn-ghost'),
+        U.videoPanel ? btn('Video', showVideo, 'btn-ghost', { id: 'job-video' }) : null,
         btn('Note…', showNote, 'btn-ghost'),
         task || !U.chemForm ? null : btn('Log application', () => U.chemForm(panel, { visit_id: v.visit_id }, again), s.treatment ? 'btn-sage' : 'btn-ghost', { id: 'job-chem' }),
         // pass 11: a robot mower or irrigation controller at this stop -> log an event for it (Robots.gs; needs a connection)
         task || !U.robotForm || !((s.robots || []).length || (s.irrigation || []).length) ? null
           : btn('Robot / irrigation…', () => U.robotForm(panel, { robots: s.robots || [], irrigation: s.irrigation || [], visit_id: v.visit_id }, again), 'btn-ghost', { id: 'job-robot' }),
         next ? link('Next stop ›', '#/job/' + encodeURIComponent(next.visit.visit_id), 'btn btn-ghost') : link('‹ Route', '#/route', 'btn btn-ghost')),
+      U.uploadBar ? U.uploadBar({ visit_id: v.visit_id, property_id: refs.property_id }) : null,
       panel);
     if (chemAsk[v.visit_id] && U.chemForm) {   // pass 10: Done on a treatment stop -> the log form opens once
       delete chemAsk[v.visit_id];
@@ -425,12 +438,35 @@
     const g = U.geoCfg ? U.geoCfg() : { auto_arrive: false, fence_m: 120 };
     const where = el('div', { class: 'card', id: 'me-location' }, el('h2', {}, 'Location'),
       el('p', { class: 'small' }, 'The app reads your phone\'s location only while you are clocked in. It is saved only with the taps you make (Start, Done, Skip, Photo, Note), so the office can see you were at the stop and photos land with the right property. It is never tracked or saved in between, and never after you clock out.'),
-      el('p', { class: 'small', id: 'me-auto' }, g.auto_arrive ? 'Auto-arrive is ON (the office set it): when you have been within ' + g.fence_m + ' m of your next stop for a minute, the app asks "Start …?", and when you leave a started stop it asks "Done …?". It only asks; nothing is saved until you tap.'
-        : 'Auto-arrive is off. The office can turn it on for you in Team; it would only suggest Start and Done, never tap them for you.'));
+      U.autoArriveLine ? U.autoArriveLine() : null,   // pass 17
+      el('p', { class: 'small', id: 'me-auto' }, g.auto_arrive ? 'Auto-arrive is ON (the office set it): when you have been within ' + g.fence_m + ' m of your next stop for a minute, the app asks "Start …?", and when you leave a started stop it asks "Done …?". The phone buzzes and beeps when it asks. It only asks; nothing is saved until you tap.'
+        : 'Auto-arrive is off. The office can turn it on for you in Team; it would only suggest Start and Done, never tap them for you.'),
+      g.auto_arrive ? notifyBlock() : null);
     screen('Me', card, where, el('h2', {}, 'Equipment'), units.length ? el('div', { class: 'card', id: 'eq-quick' },
       el('label', { for: 'eq-unit' }, 'Unit'), unit, seg, el('label', { for: 'eq-value' }, 'Reading'), val, msg, save,
       el('p', { class: 'muted small' }, 'Service jobs ("Service: …") show up on your Route when a unit is due.'))
       : el('p', { class: 'muted' }, q.ok ? 'No equipment set up yet.' : 'Could not load equipment: ' + errMsg(q.error)));
+  }
+
+  /* Pass 17: alerts while the app is in the background. Asked once, on a tap, in plain words; never on its own and never again after an
+   * answer. Android may pause a PWA that is not on screen, so the note says a suggestion can come late. */
+  function notifyBlock() {
+    const box = el('div', { id: 'me-notify-box' });
+    const has = 'Notification' in window, perm = has ? Notification.permission : 'unsupported', asked = U.store.get('notifyAsked') === '1';
+    const android = el('p', { class: 'muted small', id: 'me-android' }, 'Android can pause the app when it is not on screen, so a suggestion may only come when you open it again. Leaving the app open on Route works best.');
+    let body;
+    if (perm === 'unsupported') body = el('p', { class: 'small', id: 'me-notify-state' }, 'This phone\'s browser cannot show alerts from the app. Suggestions show when the app is open.');
+    else if (perm === 'granted') body = el('p', { class: 'small', id: 'me-notify-state' }, 'Alerts are on: when the app is in the background, a suggestion shows as a notification. Tap it to open the stop.');
+    else if (perm === 'denied') body = el('p', { class: 'small', id: 'me-notify-state' }, 'Alerts are off for this app (phone settings). Suggestions still show, buzz and beep while the app is open.');
+    else if (asked) body = el('p', { class: 'small', id: 'me-notify-state' }, 'Alerts were not turned on. You can turn them on later in the phone\'s settings for this app.');
+    else body = [el('p', { class: 'small', id: 'me-notify-state' }, 'Want a notification when the app is in your pocket? The phone will ask you once. The app only uses it for these Start / Done suggestions.'),
+      btn('Allow alerts', async e => {
+        e.currentTarget.disabled = true; U.store.set('notifyAsked', '1');
+        try { await Notification.requestPermission(); } catch (x) { /* an old browser: the callback form, or nothing */ }
+        box.replaceWith(notifyBlock());
+      }, 'btn-ghost', { id: 'me-notify' })];
+    box.append(el('h2', {}, 'Alerts'), ...[].concat(body), android);
+    return box;
   }
 
   /* ---------- Sync queue (every role) ---------- */
@@ -450,10 +486,11 @@
       s.other ? el('p', { class: 'note' }, s.other + ' event(s) from another account on this phone wait for that person to sign in.') : null,
       mine.length ? el('ul', { class: 'queue' }, mine.map(r => el('li', { class: r.state === 'rejected' ? 'rej' : '' },
         el('strong', {}, r.event.type.replace('_', ' ')), ' · ', fmtTime(r.event.device_at), r.event.visit_id ? ' · ' + r.event.visit_id : '',
-        r.blob ? ' · photo ' + Math.round(r.blob.size / 1024) + ' KB' : '',
+        r.blob ? (r.event.type === 'video' ? ' · video ' + (r.blob.size / 1048576).toFixed(1) + ' MB' : ' · photo ' + Math.round(r.blob.size / 1024) + ' KB') : '',
         r.error ? el('div', { class: 'error' }, r.error) : null,
         r.state === 'rejected' ? btn('Delete', () => { if (confirm('Delete this event? It will never reach the office.')) Q.drop(r.seq).then(syncScreen); }, 'btn-ghost btn-sm') : null)))
         : el('p', { class: 'muted' }, 'Nothing waiting.'),
+      U.uploadBar ? U.uploadBar(null) : null,   // pass 17: how far each video got
       link('‹ Back', U.homeRoute(), 'btn btn-ghost'));
   }
 

@@ -272,6 +272,9 @@
       el('p', { class: 'muted small', id: 'queue-count' }, 'Queue: ' + (s.waiting || 0) + ' waiting · ' + (s.rejected || 0) + ' need attention'),
       s.lastError && (s.waiting || s.rejected) ? el('p', { class: 'error small' }, 'Last error: ' + s.lastError) : null,
       s.lastOk ? el('p', { class: 'muted small' }, 'Last sent ' + fmtTime(s.lastOk)) : null,
+      // pass 17: Inbox is not on the phone's tab row (seven tabs fit); the menu reaches it from any screen, with the unread count
+      !crewUi() ? el('a', { href: '#/inbox', class: 'btn btn-ghost', id: 'menu-inbox', 'aria-label': 'Inbox' + (navCounts && Number(navCounts.inbox_unread) > 0 ? ', ' + Number(navCounts.inbox_unread) + ' unread' : '') },
+        'Inbox', navCounts && Number(navCounts.inbox_unread) > 0 ? el('span', { class: 'nbadge menu-badge', 'aria-hidden': 'true' }, String(Math.min(99, Number(navCounts.inbox_unread)))) : null) : null,
       // pass 16: Settings left the tab row; it lives here with the Crew view switch (owner run-through 2026-12-03)
       !isCrew() && me.role === 'Owner' ? el('a', { href: '#/settings', class: 'btn btn-ghost', id: 'menu-settings' }, 'Settings') : null,
       !isCrew() ? btn(crewView ? 'Back to office' : 'Crew view', () => setCrewView(!crewView), crewView ? 'btn-primary' : 'btn-ghost', { id: 'menu-crewview', 'aria-pressed': String(crewView) }) : null,

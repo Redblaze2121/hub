@@ -29,13 +29,16 @@
   // Pass 16 (owner: bare ids confuse): "Estimate #A-0001", "Invoice #9500" / "Invoice #INV-0002" wherever an id shows.
   const estLabel = id => 'Estimate #' + id;
   // Pass 16: a photo from the computer (file picker, no camera hint), shrunk like the crew's (crew.js U.downscale), sent through the queue.
-  function officePhotoPanel(panel, refs, done, cancel) {
+  // Pass 17: opts.crewVisible (true / false) adds the "Crew can see this" toggle with that default (on for site visits); it rides on the
+  // photo event's payload and goes to uploadPhoto as crew_visible (contract 2: uploadPhoto = the uploadMedia alias).
+  function officePhotoPanel(panel, refs, done, cancel, opts) {
     let blob = null;
     const prev = el('div', { class: 'preview' }), cap = el('input', { id: 'vp-cap', type: 'text', maxlength: '300', placeholder: 'Optional' });
+    const vis = opts && opts.crewVisible !== undefined && U.crewVisibleBox ? U.crewVisibleBox('vp-crew', opts.crewVisible) : null;
     const save = btn('Save photo', async () => {
       if (!blob) return;
       save.disabled = true;
-      await U.tap('photo', Object.assign({}, refs, { payload: { caption: cap.value.trim() } }), { blob });
+      await U.tap('photo', Object.assign({}, refs, { payload: Object.assign({ caption: cap.value.trim() }, vis ? { crew_visible: vis.input.checked } : {}) }), { blob });
       toast('Photo saved; it uploads now'); done();
     }, 'btn-primary', { id: 'vp-save', disabled: true });
     const input = el('input', { id: 'vp-file', type: 'file', accept: 'image/*', onchange: async e => {
@@ -46,8 +49,26 @@
       catch (err) { fill(prev, el('p', { class: 'error' }, err.message)); }
     } });
     fill(panel, el('h2', {}, 'Photo'), el('label', { for: 'vp-file' }, 'Pick a photo from this computer or phone'), input, prev, el('label', { for: 'vp-cap' }, 'Caption'), cap,
-      el('div', { class: 'grid2' }, save, cancel));
+      vis ? vis.node : null, el('div', { class: 'grid2' }, save, cancel));
     input.focus();
+  }
+  /* Pass 17 (contract 9): a note for the crew without a photo -> addMediaNote (Owner / Office; needs a connection). With the toggle off on a
+   * visit page, the note stays an office note on the visit's timeline (the queued note event, as before). refs: {visit_id?, property_id?}. */
+  function crewNotePanel(panel, refs, done, cancel, opts) {
+    const ip = opts.idp || 'mn', ta = el('textarea', { id: ip + '-text', rows: '3', maxlength: '1000', placeholder: 'e.g. Edge the back bed with steel; leave the iris by the gate' });
+    const vis = U.crewVisibleBox(ip + '-crew', !!opts.crewVisible), out = el('div', { 'aria-live': 'polite' });
+    const go = btn('Save note', async () => {
+      const text = ta.value.trim();
+      if (!text) return ta.focus();
+      if (!vis.input.checked && opts.queueNote) { go.disabled = true; await opts.queueNote(text); return; }
+      go.disabled = true;
+      const r = await A.call('addMediaNote', Object.assign({}, refs, { text, crew_visible: vis.input.checked }));
+      go.disabled = false;
+      if (!r.ok) return fill(out, errBox(r.error));
+      toast(vis.input.checked ? 'Note saved · the crew sees it on the Job screen' : 'Note saved (office only)'); done();
+    }, 'btn-primary', { id: ip + '-save' });
+    fill(panel, el('h2', {}, opts.title || 'Note'), field(opts.label || 'Note', ta), vis.node, out, el('div', { class: 'grid2' }, go, cancel));
+    ta.focus();
   }
   let quoteOpts = null;
   // Catalog, tiers and templates change rarely: a saved copy under 10 minutes old is used without a call (perf pass).
@@ -80,7 +101,9 @@
   function rowSub(s) {
     const v = s.visit;
     if (isTask(v)) return ['Task', v.crew, v.est_minutes ? v.est_minutes + ' min' : ''].filter(Boolean).join(' · ');
-    return [KIND_WORD[v.kind] || v.kind, v.est_minutes ? v.est_minutes + ' min' : '', isOwner() && v.price_cents !== '' && v.price_cents !== undefined ? money(v.price_cents) : '',
+    // pass 17 (contract 7): a site visit says what it is for (and when, if a time was set)
+    const pur = s.purpose || v.purpose || '', why = v.kind === 'SiteVisit' ? [String(v.title || '').indexOf(pur) < 0 ? pur : '', v.start_time || ''].filter(Boolean).join(' · ') : '';
+    return [KIND_WORD[v.kind] || v.kind, why, v.est_minutes ? v.est_minutes + ' min' : '', isOwner() && v.price_cents !== '' && v.price_cents !== undefined ? money(v.price_cents) : '',
       addr(s.property) || 'No address'].filter(Boolean).join(' · ');
   }
   function visitRow(s, n, opts) {
@@ -332,17 +355,29 @@
     const dayToggle = mode === 'day' ? el('div', { class: 'seg', role: 'group', 'aria-label': 'Day as', id: 'day-view' },
       btn('List', () => { store.set('dayView', 'list'); reload(); }, 'btn-toggle', { 'aria-pressed': String(dayView === 'list') }),
       btn('Columns', () => { store.set('dayView', 'columns'); reload(); }, 'btn-toggle', { 'aria-pressed': String(dayView === 'columns') })) : null;
-    const top = [flagsBar(),
-      viewSeg(mode, date, go), dayToggle,
-      el('div', { class: 'row between' }, el('a', { href: go(mode, prevD), class: 'btn btn-ghost btn-sm', 'aria-label': 'Previous ' + mode }, '‹'),
-        el('strong', { class: 'sched-title' }, mode === 'day' ? nice(date) : mode === 'week' ? 'Week of ' + nice(mondayOf(date)) : monthName(date)),
-        el('a', { href: go(mode, nextD), class: 'btn btn-ghost btn-sm', 'aria-label': 'Next ' + mode }, '›')),
+    /* Pass 17 (owner 12-03: ~600 px of controls before the first job on a phone): under 600 px the toolbar is the view switch and one date
+     * row (‹ date · N stops ›, More ▾); crew filter, List / Columns, Today, Rain / Push and the Add buttons live in the "More" sheet that
+     * opens under it. From 600 px the More part is always shown (the button hides) and the bar looks as before. */
+    const more = el('div', { class: 'sched-more', id: 'sched-more', role: 'group', 'aria-label': 'More schedule controls' },
+      dayToggle,
       el('div', { class: 'grid2 tight' }, el('div', {}, el('label', { for: 'crew-filter', class: 'visually-hidden' }, 'Crew'), crewSel),
         link('Today', go(mode, today()), 'btn btn-ghost')),
       // pass 16: a rain day's other answer on the Day view: push every unfinished stop to the next work day (a dry run first shows the load there)
-      el('div', { class: mode === 'day' ? 'grid2 day-acts' : 'grid3' }, btn('Rain day…', () => rainPanel(panel, date, reload), 'btn-amber'),
+      el('div', { class: mode === 'day' ? 'grid2 day-acts' : 'grid3 day-acts' }, btn('Rain day…', () => rainPanel(panel, date, reload), 'btn-amber', { id: 'rain-day' }),
         mode === 'day' ? btn('Push day → ' + dow(U.nextWorkDay(date)) + '…', () => pushPanel(panel, date, reload), 'btn-ghost', { id: 'push-day' }) : null,
-        btn('Add visit…', () => visitPanel(panel, date, reload), 'btn-primary'), btn('Add task…', () => taskPanel(panel, date, crew, reload), 'btn-sage')),
+        btn('Add visit…', () => visitPanel(panel, date, reload), 'btn-primary', { id: 'add-visit' }), btn('Add task…', () => taskPanel(panel, date, crew, reload), 'btn-sage', { id: 'add-task' }),
+        // pass 17 (contract 7): a site visit (client -> property -> date / time -> purpose -> who) from the same Add row
+        // (stopPropagation: the sheet opens inside this click; the page's click-outside handler must not close it straight away)
+        U.siteVisitSheet ? btn('Add site visit…', e => e.stopPropagation() || U.siteVisitSheet({ pick: true, date: date >= today() ? date : today(), purpose: 'Estimate / look at the property' }, () => { A.forceFresh(); reload(); }), 'btn-ghost', { id: 'add-sitevisit' }) : null));
+    const moreBtn = btn('More ▾', () => { const open = !more.classList.contains('open'); more.classList.toggle('open', open); moreBtn.setAttribute('aria-expanded', String(open));
+      moreBtn.firstChild.textContent = open ? 'Less ▴' : 'More ▾'; store.set('schedMore', open ? '1' : ''); }, 'btn-ghost btn-sm sched-more-btn', { id: 'sched-more-btn', 'aria-expanded': 'false', 'aria-controls': 'sched-more' });
+    if (store.get('schedMore') === '1') { more.classList.add('open'); moreBtn.setAttribute('aria-expanded', 'true'); moreBtn.firstChild.textContent = 'Less ▴'; }
+    const top = [flagsBar(),
+      el('div', { class: 'sched-bar', id: 'sched-bar' }, viewSeg(mode, date, go),
+        el('div', { class: 'row sched-date' }, el('a', { href: go(mode, prevD), class: 'btn btn-ghost btn-sm', 'aria-label': 'Previous ' + mode, id: 'sched-prev' }, '‹'),
+          el('strong', { class: 'sched-title' }, mode === 'day' ? nice(date) : mode === 'week' ? 'Week of ' + nice(mondayOf(date)) : monthName(date), el('span', { class: 'sched-n muted', id: 'sched-n' })),
+          el('a', { href: go(mode, nextD), class: 'btn btn-ghost btn-sm', 'aria-label': 'Next ' + mode, id: 'sched-next' }, '›'), moreBtn)),
+      more,
       panel];
     screen('Schedule', top, el('p', { class: 'muted' }, 'Loading…'));
     const { from, to } = scheduleWindow([mode, date]);
@@ -414,9 +449,10 @@
     if (mode === 'day') {
       const groups = {}, team = r.data.team || [], assign = { team, reload };
       stops.forEach(s => { const k = s.visit.crew || 'Unassigned'; (groups[k] = groups[k] || []).push(s); });
-      body = [el('p', { class: 'muted' }, stops.length + ' stops · ' + count('Done') + ' done · ' + count('Skipped') + ' skipped'),
+      const n = document.getElementById('sched-n'); if (n) n.textContent = ' · ' + stops.length + ' stops';   // pass 17: the count in the phone's date row
+      body = [el('p', { class: 'muted sched-count' }, stops.length + ' stops · ' + count('Done') + ' done · ' + count('Skipped') + ' skipped'),
         dayView === 'columns' ? [suggestBar(date, reload), dayColumns(stops, team, crew, reload, date)]
-          : Object.keys(groups).sort().map(k => el('section', {}, el('h2', {}, k + ' (' + groups[k].length + ')'),
+          : Object.keys(groups).sort().map(k => el('section', { class: 'sched-group' }, el('h2', {}, k + ' (' + groups[k].length + ')'),
             el('ul', { class: 'stops' }, groups[k].map((s, i) => visitRow(s, s.visit.route_order || i + 1, { assign, move: reload }))))),
         stops.length || dayView === 'columns' ? null : el('p', { class: 'muted' }, 'Nothing on this day.')];
     } else {
@@ -664,16 +700,15 @@
     // pass 16: Photo / Note from a PC (a file from the computer, not only the camera), through the same queue as a crew phone (uploadPhoto / note event)
     const refs = { visit_id: v.visit_id, property_id: v.property_id || (p && p.property_id) || '' };
     const afterQueue = () => { panel.hidden = true; A.forceFresh(); setTimeout(() => { if (location.hash.indexOf('#/visit/') === 0) reload(); }, 1500); };
-    const addPhoto = () => { panel.hidden = false; officePhotoPanel(panel, refs, afterQueue, closeBtn()); };
+    // pass 17: what the office adds here can be shared with the crew (property gallery on the crew Job): on by default for a site visit
+    const crewDef = v.kind === 'SiteVisit';
+    const addPhoto = () => { panel.hidden = false; officePhotoPanel(panel, refs, afterQueue, closeBtn(), { crewVisible: crewDef }); };
+    const addVideo = () => { panel.hidden = false; U.videoPanel(panel, refs, afterQueue, closeBtn(), { crewVisible: crewDef, idp: 'vv' }); };
     const addNote = () => {
-      const ta = el('textarea', { id: 'vn-text', rows: '3', maxlength: '1000' });
       panel.hidden = false;
-      fill(panel, el('h2', {}, 'Note'), field('Note on this visit', ta), el('div', { class: 'grid2' }, btn('Save note', async () => {
-        if (!ta.value.trim()) return ta.focus();
-        await U.tap('note', Object.assign({}, refs, { payload: { text: ta.value.trim() } }));
-        toast('Note saved'); afterQueue();
-      }, 'btn-primary', { id: 'vn-save' }), closeBtn()));
-      ta.focus();
+      // crew-visible -> addMediaNote (a Note in the property gallery); off -> the office note on this visit's timeline (queued note event)
+      crewNotePanel(panel, refs, () => { panel.hidden = true; A.forceFresh(); reload(); }, closeBtn(), { crewVisible: crewDef, label: 'Note on this visit', idp: 'vn',
+        queueNote: async text => { await U.tap('note', Object.assign({}, refs, { payload: { text } })); toast('Note saved'); afterQueue(); } });
     };
     const tl = d.timeline || [];
     const title = cleanTitle(v.title), ruleT = d.rule ? cleanTitle(d.rule.title) : '';
@@ -702,7 +737,9 @@
       el('div', { class: 'grid2', id: 'visit-acts' },
         finished ? null : btn('Mark done…', markDone, 'btn-primary', { id: 'visit-done' }),
         v.status === 'InProgress' && !paused ? btn('Clock out (not finished)', clockOutV, 'btn-ghost', { id: 'visit-clockout' }) : null,
-        btn('Add photo…', addPhoto, 'btn-ghost', { id: 'visit-photo' }), btn('Add note…', addNote, 'btn-ghost', { id: 'visit-note' })),
+        btn('Add photo…', addPhoto, 'btn-ghost', { id: 'visit-photo' }), U.videoPanel ? btn('Add video…', addVideo, 'btn-ghost', { id: 'visit-video' }) : null,
+        btn('Add note…', addNote, 'btn-ghost', { id: 'visit-note' })),
+      U.uploadBar ? U.uploadBar({ visit_id: v.visit_id }) : null,   // pass 17: a video on its way
       el('div', { class: 'grid2' },
         btn('Move…', move, 'btn-ghost', { disabled: !canMove }), btn('Skip…', skip, 'btn-amber', { disabled: !canSkip }),
         ASSIGNABLE.indexOf(v.status) >= 0 && d.team ? btn('Reassign…', reassign, 'btn-ghost', { id: 'visit-reassign' }) : null,
@@ -721,6 +758,9 @@
       el('h2', {}, 'Photos and notes'),
       d.media.length ? el('ul', { class: 'plain' }, d.media.map(m => el('li', {}, el('strong', {}, m.kind), ' · ', fmtWhen(m.taken_at), m.text ? ' · ' + m.text : '',
         m.drive_url ? [' · ', ext('Open photo', m.drive_url)] : null))) : el('p', { class: 'muted' }, 'None yet.'),
+      // pass 17 (contract 1): everything the crew sees for this property (this visit's and earlier site visits' photos, videos, notes)
+      !task && p && U.mediaGallery ? U.mediaGallery(d.property_media || [], { id: 'visit-gallery', total: d.property_media_total, propertyId: p.property_id,
+        empty: 'Nothing shared with the crew for this property yet.' }) : null,
       el('h2', {}, 'Timeline'),
       tl.length ? el('ul', { class: 'plain' }, tl.map(e => el('li', {}, el('strong', {}, EVENT_LABEL[e.type] || e.type), ' · ', fmtWhen(e.at), e.by ? ' · ' + e.by : '',
         e.reason ? ' · ' + e.reason : '', e.text ? ' · ' + e.text : ''))) : el('p', { class: 'muted' }, 'No crew activity yet.'),
@@ -831,13 +871,39 @@
     // property intelligence (1.9.0, property.js): measurement card, AI analysis, calculators
     const intelBox = el('div', { id: 'prop-intel' }), chemPanel = el('div', { class: 'panel', hidden: true });   // pass 10: Log application
     if (U.propIntel) U.propIntel.section(intelBox, p.property_id);
+    // pass 17: share with the crew from the office (contracts 1, 3, 9): the gallery the crew sees on their Job screen, a note for the crew,
+    // a photo or a video (crew-visible by default here: this page is about the property), and the property's own Drive folder (office only)
+    const mPanel = el('div', { class: 'panel', hidden: true, id: 'prop-media-panel' }), mClose = () => btn('Cancel', () => { mPanel.hidden = true; }, 'btn-ghost');
+    const refs = { property_id: p.property_id }, again = () => { mPanel.hidden = true; A.forceFresh(); propertyPage([p.property_id]); };
+    const queued = () => { mPanel.hidden = true; A.forceFresh(); setTimeout(() => { if (location.hash.indexOf('#/property/') === 0) propertyPage([p.property_id]); }, 1500); };
+    const mediaBlock = U.mediaGallery ? [U.mediaGallery(r.data.property_media || [], { id: 'prop-gallery', total: r.data.property_media_total, propertyId: p.property_id,
+      empty: 'Nothing shared with the crew yet. Add a photo, a video or a note: the crew sees it on the Job screen at this property.' }),
+      el('div', { class: 'grid3 media-acts', id: 'prop-media-acts' },
+        btn('Add note for crew…', () => { mPanel.hidden = false; crewNotePanel(mPanel, refs, again, mClose(), { crewVisible: true, title: 'Note for the crew', label: 'What the crew should know here', idp: 'pn' }); }, 'btn-ghost', { id: 'prop-note' }),
+        btn('Add photo…', () => { mPanel.hidden = false; officePhotoPanel(mPanel, refs, queued, mClose(), { crewVisible: true }); }, 'btn-ghost', { id: 'prop-photo' }),
+        U.videoPanel ? btn('Add video…', () => { mPanel.hidden = false; U.videoPanel(mPanel, refs, queued, mClose(), { crewVisible: true, idp: 'pv' }); }, 'btn-ghost', { id: 'prop-video' }) : null),
+      U.uploadBar ? U.uploadBar({ property_id: p.property_id }) : null, mPanel] : null;
     screen(addr(p) || id, c ? el('p', {}, 'Client: ', link(c.display_name, '#/client/' + encodeURIComponent(c.client_id))) : null,
       el('p', { class: 'muted' }, fullAddr(p)),
-      r.data.maps_url ? ext('Open in Maps', r.data.maps_url, 'btn btn-ghost') : null,
+      el('div', { class: 'grid2' }, r.data.maps_url ? ext('Open in Maps', r.data.maps_url, 'btn btn-ghost') : null,
+        // contract 3: the property's Drive folder (agreements, PDFs, every photo). Never shown to the crew; they get per-file links only.
+        // Builder S: drive_folder_url is '' until a folder exists; openPropertyFolder makes it on demand and answers {url, made}
+        r.data.drive_folder_url ? el('a', { href: r.data.drive_folder_url, class: 'btn btn-ghost', target: '_blank', rel: 'noopener', id: 'prop-folder', 'aria-label': 'Open client folder in Google Drive (new tab)' }, 'Open client folder')
+          : btn('Open client folder', async e => {
+            const b = e.currentTarget, w = window.open('about:blank', '_blank');   // opened inside the tap so no pop-up blocker stops it
+            b.disabled = true;
+            const res = await A.call('openPropertyFolder', { property_id: p.property_id });
+            b.disabled = false;
+            if (!res.ok || !res.data.url) { if (w) w.close(); return toast(res.ok ? 'No folder link came back' : errMsg(res.error)); }
+            if (w) w.location.href = res.data.url; else window.open(res.data.url, '_blank', 'noopener');
+            b.dataset.url = res.data.url;
+            if (res.data.made) toast('Made the client folder in Drive');
+          }, 'btn-ghost', { id: 'prop-folder', 'aria-label': 'Open client folder in Google Drive (new tab; made on first use)' })),
       el('div', { class: 'card' }, kv('Access notes', p.access_notes), kv('Bed notes', p.bed_notes || '—'),
         kv('Crew', p.crew), kv('Route day', p.route_day), kv('Status', p.status)),
       el('div', { class: 'grid2' }, link('Measure', '#/measure/' + encodeURIComponent(p.property_id), 'btn btn-ghost', ),
         link('New estimate', '#/estimate/new/' + encodeURIComponent(p.client_id) + '/' + encodeURIComponent(p.property_id), 'btn btn-primary')),
+      mediaBlock,
       intelBox,
       r.data.budget ? [el('h2', {}, 'Budget vs actual'), el('div', { class: 'card', id: 'prop-budget' }, el('p', { class: 'small' }, r.data.budget.text),   // pass 13 (Budget.gs)
         r.data.budget.visits.filter(x => x.text).map(x => el('div', { class: 'kv' + (x.over ? ' over-budget' : '') }, el('span', { class: 'muted' }, nice(x.date)), el('span', {}, x.text))))] : null,
@@ -845,8 +911,9 @@
         el('div', { class: 'muted' }, ruleLine(x) + ' · from ' + x.effective_from + (x.effective_to ? ' to ' + x.effective_to : ''))))) : el('p', { class: 'muted' }, 'No rules.'),
       el('h2', {}, 'Upcoming visits'), visitList(r.data.visits_upcoming),
       el('h2', {}, 'Estimates and agreements'), agList(r.data.agreements),
-      el('h2', {}, 'Recent photos'), r.data.photos.length ? el('ul', { class: 'plain' }, r.data.photos.map(m => el('li', {}, fmtWhen(m.taken_at) + (m.text ? ' · ' + m.text : '') + ' · ',
-        m.drive_url ? ext('Open photo', m.drive_url) : 'no file'))) : el('p', { class: 'muted' }, 'No photos yet.'),
+      // the older "Recent photos" list (every photo, crew-visible or not) stays under the gallery when the server still sends it
+      (r.data.photos || []).length ? [el('h2', {}, 'Recent photos (all)'), el('ul', { class: 'plain' }, r.data.photos.map(m => el('li', {}, fmtWhen(m.taken_at) + (m.text ? ' · ' + m.text : '') + ' · ',
+        m.drive_url ? ext('Open photo', m.drive_url) : 'no file')))] : U.mediaGallery ? null : el('p', { class: 'muted' }, 'No photos yet.'),
       U.chemList && r.data.chem_applications ? [el('h2', {}, 'Chemical applications'), U.chemList(r.data.chem_applications), chemPanel,
         btn('Log application', () => U.chemForm(chemPanel, { property_id: p.property_id }, () => { A.forceFresh(); propertyPage([p.property_id]); }), 'btn-ghost', { id: 'prop-chem' })] : null,   // pass 10
       c ? link('‹ ' + c.display_name, '#/client/' + encodeURIComponent(c.client_id), 'btn btn-ghost') : null);
@@ -916,6 +983,22 @@
     if (!(visit > 0)) return '';
     const h = x => (Math.round(x / 6) / 10).toString();
     return '≈ ' + h(visit) + ' budget h per visit' + (month > 0 ? ' · ' + h(month) + ' h / month' : '') + (com ? ' (commercial rate)' : '');
+  }
+  /* Pass 17 (contract 4, owner 12-03: the old line summed every line as one visit): the server's budgetSummary_ from getAgreement, per line
+   * (repeats, visits a year, budget minutes a visit) and "≈ X h / month · typical visit ≈ Y min" (typical = the most frequent cadence).
+   * It is the saved estimate's; after an edit the summary says "as last saved" until Save. */
+  const CAD_WORD = { weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly', once: 'Once', '': 'Once' };
+  function budgetSummaryText(bs) {
+    const h = m => (Math.round(Number(m || 0) / 6) / 10).toString(), rows = bs.per_line || [];
+    if (Number(bs.per_month_minutes) > 0) return '≈ ' + h(bs.per_month_minutes) + ' h / month · typical visit ≈ ' + Math.round(Number(bs.per_visit_minutes_typical) || 0) + ' min';
+    const job = rows.reduce((t, x) => t + (Number(x.budget_minutes_per_visit) || 0), 0);
+    return job > 0 ? '≈ ' + h(job) + ' h for the job' : '';
+  }
+  function budgetTable(bs) {
+    const rows = bs.per_line || [];
+    if (!rows.length) return null;
+    return [el('h2', {}, 'Budget per line'), table('ag-budget-table', [['Line', x => x.name + (x.add_on ? ' (add-on)' : '')], ['Repeats', x => CAD_WORD[String(x.cadence || '').toLowerCase()] || x.cadence],
+      ['Visits / yr', x => String(x.visits_per_year), 1], ['Budget min / visit', x => String(Math.round(Number(x.budget_minutes_per_visit) || 0)), 1]], rows)];
   }
   function totalsOf(lines, rateBp, exempt) {
     const amt = l => Math.round((Number(l.price_cents) || 0) * (Number(l.qty) || 0));
@@ -998,9 +1081,11 @@
     const lines = d.lines.map(l => ({ item_id: l.item_id, name: l.name, qty: l.qty === '' ? 1 : l.qty, price_cents: l.price_cents, taxable: l.taxable === true, cadence: l.cadence || '', inclusion: l.inclusion || 'Included' }));
     const totBox = el('div', { class: 'card totals' });
     const com = g.kind === 'Commercial' || (d.client && d.client.client_type === 'Commercial');
-    const drawTotals = () => { const t = totalsOf(lines, rate, exempt), bh = budgetHours(lines, o && o.budget, com);
+    // pass 17: budget from the server's summary (contract 4); an older server without it falls back to the per-visit estimate from the lines
+    const bs = d.budget_summary || null, bsText = bs ? budgetSummaryText(bs) : '';
+    const drawTotals = () => { const t = totalsOf(lines, rate, exempt), bh = bs ? bsText : budgetHours(lines, o && o.budget, com);
       fill(totBox, kv('Subtotal', money(t.sub)), kv(exempt ? 'Tax (exempt)' : 'Estimated tax (' + (rate / 100) + '%)', money(t.tax)), kv(g.kind === 'OneOff' || g.kind === 'Robot' ? 'Total' : 'Total per visit', money(t.total)),
-        bh ? kv('Budget hours', el('span', { id: 'ag-budget' }, bh)) : null); };
+        bh ? kv('Budget hours', el('span', {}, el('span', { id: 'ag-budget' }, bh), bs && dirty ? el('span', { class: 'muted small', id: 'ag-budget-stale' }, ' (as last saved; Save to update)') : null)) : null); };
     const mark = () => { dirty = true; drawTotals(); };
     const head = [el('div', { class: 'row between' }, chip(g.status), el('span', { class: 'muted' }, estLabel(g.agreement_id) + ' · ' + (KIND_LABEL[g.kind] || g.kind))),
       el('div', { class: 'card' }, kv('Client', d.client ? link(d.client.display_name, '#/client/' + encodeURIComponent(d.client.client_id)) : g.client_id),
@@ -1037,14 +1122,14 @@
       // 1.9.0: "Suggested from measurements" chips (property.js); a tap adds the line like a catalog pick
       const sugg = U.propIntel ? U.propIntel.chips(g.property_id, l => { lines.push(l); mark(); ed.draw(); }) : null;
       body = [el('h2', {}, 'Quote'), field('Kind', fields.kind), el('label', { for: 'ag-tier' }, 'Tier'), el('div', { class: 'row' }, fields.tier, loadTier),
-        el('h2', {}, 'Lines'), sugg, ed.nodes, totBox,
+        el('h2', {}, 'Lines'), sugg, ed.nodes, totBox, bs ? budgetTable(bs) : null,
         el('h2', {}, 'Terms'), field('Billing', fields.billing), field('Terms template', fields.template), field('Start date', fields.start),
         recurringKind(g.kind) ? recommendChips(g.property_id, freqOfLines(lines), d => { fields.start.value = d; dirty = true; }) : null, field('Valid until', fields.valid),
         field('Note to the client (shown on the quote)', fields.note)];
     } else {
       drawTotals();
       body = [el('h2', {}, 'Lines'), el('ul', { class: 'plain' }, lines.map(l => el('li', { class: 'row between' }, el('span', {}, l.name + (Number(l.qty) !== 1 ? ' × ' + l.qty : '') + (l.cadence ? ' · ' + l.cadence : '') + (l.taxable ? ' · tax' : '')),
-        el('span', {}, money(Math.round(l.price_cents * l.qty)))))), totBox,
+        el('span', {}, money(Math.round(l.price_cents * l.qty)))))), totBox, bs ? budgetTable(bs) : null,
         g.quote_note ? el('div', { class: 'note' }, g.quote_note) : null,
         el('div', { class: 'card' }, kv('Billing', g.billing_mode), kv('Terms', d.terms ? d.terms.title + ' (v' + d.terms.version + ')' : g.template_id), kv('Start', g.start_date), kv('Valid until', g.valid_until))];
     }
@@ -1878,9 +1963,12 @@
     const draw = async () => {
       const r = await A.call('listSessions', {});
       if (!r.ok) return fill(box, errBox(r.error));
+      // pass 17 (contract 6): the server marks the caller's own row current:true; the session id kept from createSession is the fallback
       const mine = (A.session() || {}).session_id || '', live = (r.data.sessions || []).filter(x => !x.revoked_at);
-      fill(box, live.length ? el('ul', { class: 'ak-list', id: 'sess-rows' }, live.map(x => el('li', { class: 'ak-row', 'data-session': x.session_id },
-        el('div', {}, el('strong', {}, x.email || x.employee_id), x.session_id === mine ? ' (this device)' : '',
+      const here = x => x.current === true || (!!mine && x.session_id === mine);
+      live.sort((a, b) => (here(b) ? 1 : 0) - (here(a) ? 1 : 0));   // this device first
+      fill(box, live.length ? el('ul', { class: 'ak-list', id: 'sess-rows' }, live.map(x => el('li', { class: 'ak-row' + (here(x) ? ' sess-here' : ''), 'data-session': x.session_id, 'data-current': here(x) ? 'true' : false },
+        el('div', {}, el('strong', {}, x.email || x.employee_id), here(x) ? [' ', el('span', { class: 'chip chip-started', id: 'sess-this' }, 'This device')] : '',
           el('div', { class: 'muted small' }, [x.device_label, 'since ' + fmtWhen(x.created_at), x.last_used_at ? 'last used ' + fmtWhen(x.last_used_at) : '', 'until ' + fmtWhen(x.expires_at)].filter(Boolean).join(' · '))),
         btn('Revoke', async () => {
           if (!confirm('Sign ' + (x.email || 'this device') + ' out on that device (' + (x.device_label || x.session_id) + ')?')) return;

@@ -20,7 +20,9 @@
     // pass 14 E / F (Quality.gs)
     addCallback: 1, confirmFirstVisit: 1,
     // pass 16 (BUILD_BRIEF_PASS16 contracts 1-4, 6)
-    moveVisits: 1, pushDay: 1, completeVisit: 1, clockOut: 1, setPropertyFlags: 1, revokeSession: 1 };
+    moveVisits: 1, pushDay: 1, completeVisit: 1, clockOut: 1, setPropertyFlags: 1, revokeSession: 1,
+    // pass 17 (BUILD_BRIEF_PASS17 contracts 2, 9): parts are idempotent per (upload_id, index); Finish and uploadMedia dedupe on event_id
+    uploadMedia: 1, uploadMediaChunk: 1, uploadMediaFinish: 1, addMediaNote: 1, openPropertyFolder: 1, setMediaCrewVisible: 1 };
   const REFRESH_CODES = { unauthorized_token: 1, unauthorized_missing: 1 };
   const NET_RETRY_MS = [1000, 3000, 8000];
   const TOKEN_KEY = 'wwh.idToken', SESSION_KEY = 'wwh.session';
@@ -75,7 +77,7 @@
     return code;
   }
   function normErr(e) {
-    if (e && typeof e === 'object') return { code: String(e.code || 'unknown_error'), message: String(e.message || e.code || 'unknown error') };
+    if (e && typeof e === 'object') return Object.assign({}, e, { code: String(e.code || 'unknown_error'), message: String(e.message || e.code || 'unknown error') });   // pass 17: keeps error.missing[]
     const s = String(e || 'unknown_error'), m = /^([a-z][A-Za-z_]*): ?([\s\S]*)$/.exec(s);
     if (m) return { code: legacyCode(m[1], m[2]), message: m[2] || m[1] };
     return { code: /^[a-z][A-Za-z_]*$/.test(s) ? s : 'unknown_error', message: s };
@@ -154,7 +156,8 @@
     let res;
     try { res = await call1(fn, args, opts); } finally { inflight--; }
     noteCall(fn, t0, res);
-    if (res && res.ok && MUTATING[fn] && !(fn === 'pushDay' && args && args.dry === true)) await invalidate(fn);
+    // a pushDay dry run, and a mutation that changes no read (a video part, pass 17), keep the cache as it is
+    if (res && res.ok && MUTATING[fn] && !(fn === 'pushDay' && args && args.dry === true) && !(INVALIDATES[fn] && !INVALIDATES[fn].length)) await invalidate(fn);
     return res;
   }
   /** Pass 16: trade the Google token for a Hub session once (after a good call made with it). Never throws. */
@@ -215,7 +218,11 @@
   const AGREEMENTS = ['listAgreements', 'getAgreement', 'getClient', 'getProperty', 'getVisit', 'listRules', 'getSchedule', 'getToday', 'bootstrap', 'getDashboard', 'getCapacity', 'recommendDay'];
   const HUB = ['getNavCounts', 'listInbox', 'listPipeline', 'listTasks', 'listMyTasks', 'getDoNext', 'getDashboard', 'getClient', 'listSuggestions', 'listActivity', 'getToday', 'bootstrap'];
   const INVALIDATES = {
-    postEvents: VISITS.concat(['getBillingFlags', 'listApprovals']), uploadPhoto: ['getVisit', 'getProperty'],
+    postEvents: VISITS.concat(['getBillingFlags', 'listApprovals']), uploadPhoto: ['getVisit', 'getProperty', 'getToday', 'getPropertyMedia'],
+    // pass 17: a new photo / video / note shows in the property gallery (property page, visit page, crew Job via getToday); a part changes nothing yet
+    uploadMedia: ['getVisit', 'getProperty', 'getToday', 'getPropertyMedia'], uploadMediaFinish: ['getVisit', 'getProperty', 'getToday', 'getPropertyMedia'],
+    addMediaNote: ['getVisit', 'getProperty', 'getToday', 'getPropertyMedia'], uploadMediaChunk: [], openPropertyFolder: ['getProperty', 'getClient'],
+    setMediaCrewVisible: ['getVisit', 'getProperty', 'getToday', 'getPropertyMedia'],
     rainDay: VISITS, moveVisit: VISITS, moveVisits: VISITS, pushDay: VISITS, clockOut: VISITS,   // pass 16
     completeVisit: VISITS.concat(['getBillingFlags', 'listApprovals', 'listTimesheets', 'myTimesheet', 'getNavCounts']),
     setPropertyFlags: ['getProperty', 'getVisit', 'getToday', 'bootstrap'], revokeSession: ['listSessions'], addVisit: VISITS, setRouteOrder: VISITS, claimVisit: VISITS, skipVisit: VISITS, addTask: VISITS, setVisitAgreement: VISITS.concat(['getAgreement']),

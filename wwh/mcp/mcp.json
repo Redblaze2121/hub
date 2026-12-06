@@ -1,7 +1,7 @@
 {
  "name": "Wright Way Hub",
  "description": "Wright Way Landscaping CRM (schedule, clients, visits, estimates, invoices, team). Calls run with an agent key: the key's role (ReadOnly, Office or Owner) and scopes decide which of these tools work. No tool approves, sends, bills, pays, voids or texts anything.",
- "schema_version": "2.7.0",
+ "schema_version": "2.8.0",
  "generated_by": "tools/gen_mcp.js from apps-script/Api.gs API_FNS (do not edit by hand)",
  "transport": "stdio (tools/mcp-bridge/index.js or docs/mcp/wwh-mcp.js), env WWH_API_URL + WWH_AGENT_KEY",
  "tools": [
@@ -496,6 +496,20 @@
   {
    "name": "getPropertyIntel",
    "description": "Property measurements, parcel estimate, calculators. {property_id} [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "getPropertyMedia",
+   "description": "A property's photos, videos and notes the crew can see, newest first: kind, taken_at, by_name, text, visit_title, Drive view / thumbnail links (all:true = hidden ones too, Owner/Office). {property_id, all?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -1051,6 +1065,20 @@
   {
    "name": "orderByDistance",
    "description": "Propose a nearest-neighbour route for a crew's day (nothing saved). {date, crew, start?} [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "previewBudget",
+   "description": "Budget minutes for unsaved estimate lines: per line, per month and a typical visit (no money). {lines, client_id?, kind?, billing_mode?, flat_monthly_cents?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",

@@ -7,8 +7,8 @@
  * first (falling back to the cached copy), never to the app's index.html.
  * Bump VERSION on every deploy that changes a shell file: install re-downloads every shell file past the browser's
  * HTTP cache (cache: 'reload') and activate deletes the old version's cache. */
-const VERSION = 'wwh-shell-v32';   // pass 16
-const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'crew.js', 'geo.js', 'owner.js', 'propcalc.js', 'property.js', 'team.js', 'hub.js', 'voice.js', 'chem.js', 'robots.js', 'notices.js', 'quality.js', 'manifest.webmanifest',
+const VERSION = 'wwh-shell-v33';   // pass 17
+const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'crew.js', 'geo.js', 'media.js', 'owner.js', 'propcalc.js', 'property.js', 'team.js', 'hub.js', 'voice.js', 'chem.js', 'robots.js', 'notices.js', 'quality.js', 'manifest.webmanifest',
   'accept/index.html', 'accept/accept.js', 'accept/accept.css',
   'assets/wrightway_logo_sage_transparent.png', 'assets/icon_192.png', 'assets/icon_512.png', 'assets/icon_512_maskable.png',
   'assets/icon_180_apple.png', 'assets/favicon.ico'];
@@ -63,4 +63,17 @@ self.addEventListener('fetch', e => {
     return;
   }
   e.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req).then(r => save(req, r))));
+});
+
+// Pass 17: an auto-arrive suggestion while the app is in the background shows as a system notification (geo.js, only when the person
+// allowed notifications from the Me screen). A tap brings the app to the front on the stop's Job screen; it never starts or finishes
+// anything by itself (the sheet in the app still asks).
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const hash = (e.notification.data && e.notification.data.hash) || '#/route';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    const c = list.find(x => x.url.indexOf(self.registration.scope) === 0) || list[0];
+    if (c) { c.postMessage({ type: 'wwh-open', hash }); return c.focus(); }
+    return self.clients.openWindow(new URL('index.html' + hash, self.registration.scope).href);
+  }));
 });
