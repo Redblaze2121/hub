@@ -257,8 +257,9 @@
         // pass 16: a dead session goes back to Google; pass 18 (M22): and what this person had saved goes (revoked remotely, role changed)
         if (sessionToken && SESSION_DEAD[res.error.code] && !sessDropped) { sessDropped = true; setSession(null); await purge(); continue; }
         if (REFRESH_CODES[res.error.code] && !refreshed) { refreshed = true; setTokenExpired(); continue; }
-        if (PURGE_CODES[res.error.code] || (res.error.code === 'forbidden' && !MUTATING[fn])) await purge();
+        if (PURGE_CODES[res.error.code] || (res.error.code === 'forbidden' && !MUTATING[fn])) { markDenied(); await purge(); }
       }
+      if (res.ok && fn === 'bootstrap') clearDenied();   // pass 19 (M22): the server confirmed who this is again
       if (res.ok && idToken && fn !== 'createSession' && useSessions && !sessionValid()) exchange();   // pass 16
       return res;
     }
@@ -321,7 +322,7 @@
   let gen = 0;
   const clone = v => (v === undefined || v === null ? v : typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
   function bumpGen() {
-    gen++;
+    gen++; primed.clear();
     Object.keys(reading).forEach(k => { delete reading[k]; });
     Object.keys(pending).forEach(k => { delete pending[k]; });
   }
@@ -367,6 +368,14 @@
       c.continue(); }; return null; });
   }
   const clearCache = () => { bumpGen(); mem.clear(); return ctx('readwrite', s => s.clear()); };
+  /* Pass 19 (M22): after a denial (forbidden on a read, a revoked / inactive / unknown person) the saved copies of THAT principal are never
+   * drawn again in this browser (swr goes to the network first) until a bootstrap call succeeds for them. Kept in sessionStorage so a reload
+   * of the tab does not bring the copies back either (the purge already deleted them; this also covers a copy written by a read in flight). */
+  const DENIED_KEY = 'wwh.denied';
+  const deniedList = () => { try { return JSON.parse(sessionStorage.getItem(DENIED_KEY) || '[]') || []; } catch (e) { return []; } };
+  function markDenied() { const p = principal(), l = deniedList(); if (p && l.indexOf(p) < 0) { l.push(p); try { sessionStorage.setItem(DENIED_KEY, JSON.stringify(l)); } catch (e) { /* private mode */ } } }
+  function clearDenied() { const p = principal(), l = deniedList().filter(x => x !== p); try { sessionStorage.setItem(DENIED_KEY, JSON.stringify(l)); } catch (e) { /* private mode */ } }
+  const denied = () => deniedList().indexOf(principal()) >= 0;
   /** Pass 18 (M22): drop every saved reply of the current principal (memory and IndexedDB). */
   async function purge() {
     const me = who() + '|';
@@ -399,14 +408,19 @@
     const hit = await cacheGet(key);
     return hit ? hit.data : null;
   }
-  /** parts: {key: [fn, args]} answered by one promise that resolves to a reply whose data has those parts by key. */
+  /* Pass 19 (M22): keys this page load's bootstrap just answered. A screen that always revalidates on open (admin screens) takes such a copy
+   * as already revalidated once (it IS the server's answer from seconds ago), so opening the app on Approvals stays one call. */
+  const primed = new Set();
+  const takePrimed = key => primed.delete(key);
+  /** parts: {key: [fn, args, fits?]} answered by one promise that resolves to a reply whose data has those parts by key. fits(data) (pass 19)
+   * says whether the part has the shape the screen's own call answers; a part that does not fit is not used (the screen asks for itself). */
   function prime(parts, promise) {
     const g0 = gen, a0 = authGen;
     Object.keys(parts).forEach(name => {
-      const [fn, args] = parts[name], key = keyOf(fn, args);
-      const p = promise.then(r => (r && r.ok ? (r.data[name] === undefined ? null : { ok: true, data: r.data[name] }) : r || null), () => null);
+      const [fn, args, fits] = parts[name], key = keyOf(fn, args);
+      const p = promise.then(r => (r && r.ok ? (r.data[name] === undefined || r.data[name] === null || (fits && !fits(r.data[name])) ? null : { ok: true, data: r.data[name] }) : r || null), () => null);
       pending[key] = p;
-      p.then(x => { if (x && x.ok && g0 === gen && a0 === authGen) cachePut(key, x.data); if (pending[key] === p) delete pending[key]; });
+      p.then(x => { if (x && x.ok && g0 === gen && a0 === authGen) { cachePut(key, x.data); primed.add(key); } if (pending[key] === p) delete pending[key]; });
     });
   }
   /** Rev of a reply for "did it change?": its JSON without the fields that differ on every call (when, cached, timings). */
@@ -426,7 +440,7 @@
     if (s && sessionValid()) {
       const r = await Promise.race([call('revokeSession', { current: true }, { quiet: true }), sleep(4000).then(() => null)]).catch(() => null);
       out = r && (r.ok || (r.error && SESSION_DEAD[r.error.code])) ? { revoked: true } : { revoked: false, local_only: true };
-      if (out.local_only) { try { localStorage.setItem(REVOKE_KEY, JSON.stringify({ token: s.token, session_id: s.session_id || '', at: new Date().toISOString() })); } catch (e) { /* private mode */ } }
+      if (out.local_only) addPendingRevoke({ token: s.token, session_id: s.session_id || '', at: new Date().toISOString() });
     }
     setSession(null);
     token = ''; exp = 0;
@@ -435,29 +449,39 @@
     if (!isMock && window.google && google.accounts) google.accounts.id.disableAutoSelect();
     return out;
   }
-  /** Pass 18 (M16): revoke a session that a sign-out could not reach. Quiet, never throws; resolves true when nothing is pending any more. */
+  /* Pass 19 (M16): a LIST of sessions to revoke (before: one slot, so a second offline sign-out overwrote the first and that session was
+   * never ended). An entry leaves the list only when the server says it is gone; the old single-object value is read as a list of one. */
+  function pendingRevokes() {
+    let v = null;
+    try { v = JSON.parse(localStorage.getItem(REVOKE_KEY) || 'null'); } catch (e) { v = null; }
+    return (Array.isArray(v) ? v : v ? [v] : []).filter(x => x && x.token);
+  }
+  function savePendingRevokes(l) { try { l.length ? localStorage.setItem(REVOKE_KEY, JSON.stringify(l)) : localStorage.removeItem(REVOKE_KEY); } catch (e) { /* private mode */ } }
+  function addPendingRevoke(x) { const l = pendingRevokes().filter(y => y.token !== x.token); l.push(x); savePendingRevokes(l.slice(-20)); }
+  /** Pass 18 (M16): revoke the sessions a sign-out could not reach. Quiet, never throws; resolves true when nothing is pending any more. */
   let revoking = null;
   function revokePending() {
     if (revoking) return revoking;
-    let p0 = null;
-    try { p0 = JSON.parse(localStorage.getItem(REVOKE_KEY) || 'null'); } catch (e) { p0 = null; }
-    if (!p0 || !p0.token) return Promise.resolve(true);
+    if (!pendingRevokes().length) return Promise.resolve(true);
     if (!navigator.onLine) return Promise.resolve(false);
-    revoking = post({ fn: 'revokeSession', args: { current: true }, idToken: '', opId: uuid(), sessionToken: p0.token }).then(res => {
-      const code = res && !res.ok ? normErr(res.error).code : '';
-      const done = !!res && !res.__http && (res.ok || !!SESSION_DEAD[code] || code === 'not_found');   // gone either way
-      if (done) { try { localStorage.removeItem(REVOKE_KEY); } catch (e) { /* private mode */ } }
-      return done;
-    }, () => false).then(x => { revoking = null; return x; });
+    revoking = (async () => {
+      for (const p0 of pendingRevokes()) {
+        const res = await post({ fn: 'revokeSession', args: { current: true }, idToken: '', opId: uuid(), sessionToken: p0.token }).catch(() => null);
+        const code = res && !res.ok ? normErr(res.error).code : '';
+        const done = !!res && !res.__http && (res.ok || !!SESSION_DEAD[code] || code === 'not_found');   // gone either way
+        if (done) savePendingRevokes(pendingRevokes().filter(y => y.token !== p0.token));
+      }
+      return !pendingRevokes().length;
+    })().catch(() => false).then(x => { revoking = null; return x; });
     return revoking;
   }
-  const revokeIsPending = () => { try { return !!localStorage.getItem(REVOKE_KEY); } catch (e) { return false; } };
+  const revokeIsPending = () => pendingRevokes().length > 0;
   window.addEventListener('online', () => { revokePending(); });
   ready = true;
 
   window.WWHApi = { call, uuid, isMock, setToken, hasValidToken, renderButton, signOut, errText, normErr, calls: () => callLog.slice(), byScreen, inflight: () => inflight,
     keyOf, cacheGet, cachePut, fetchFor, prime, peek, invalidate, clearCache, purge, forceFresh, forced, isFresh, FRESH_MS, rev, gen: () => gen,
-    principal, authGen: () => authGen, TIMEOUTS, revokePending, revokeIsPending, utf8,
+    principal, takePrimed, authGen: () => authGen, TIMEOUTS, revokePending, revokeIsPending, pendingRevokes, utf8, denied,
     email: () => (isMock ? '' : String(claims(token).email || (sess && sess.email) || '').toLowerCase()),
     session: () => (sess ? { session_id: sess.session_id, expires_at: sess.expires_at, valid: sessionValid() } : null), useSessions };
 })();

@@ -51,7 +51,7 @@
   }
   async function people(args) {
     screen('Team', tabs('people'), el('p', { class: 'muted' }, 'Loading…'));
-    return U.swr([['listEmployees', {}]], ([r]) => drawPeople(r, args[0] || ''));
+    return U.swr([['listEmployees', {}]], ([r]) => drawPeople(r, args[0] || ''), { revalidate: true });   // pass 19 (M22): admin screens ask on open
   }
   function drawPeople(r, open) {
     if (!r.ok) return screen('Team', tabs('people'), errBox(r.error));
@@ -134,7 +134,7 @@
   async function timesheets(args) {
     const mon = isYmd(args[0]) ? monday(args[0]) : monday(today()), emp = args[1] || '';
     screen('Team', tabs('timesheets'), el('p', { class: 'muted' }, 'Loading…'));
-    return U.swr([['listTimesheets', { from: mon, to: ymdAdd(mon, 6) }]], ([r]) => drawTimesheets(r, mon, emp));
+    return U.swr([['listTimesheets', { from: mon, to: ymdAdd(mon, 6) }]], ([r]) => drawTimesheets(r, mon, emp), { revalidate: true });
   }
   function drawTimesheets(r, mon, emp) {
     if (!r.ok) return screen('Team', tabs('timesheets'), errBox(r.error));

@@ -14,7 +14,8 @@
   'use strict';
   const U = window.WWHApp, { A, CFG, CREWS, SKIP_REASONS, el, btn, link, ext, chip, pill, toast, screen, fmtWhen, addr, fullAddr, mapsUrl, stopMaps, cleanTitle, stopTitle, stopSub, routeLegs, staticMapUrl, errMsg, money, ymdAdd, dow, kv, store } = U;
   const isOwner = () => U.me().role === 'Owner';
-  const KINDS = ['Recurring', 'OneOff', 'Robot', 'Commercial'];
+  const ADMIN = { revalidate: true };   // pass 19 (M22): admin screens (money, settings, people) always ask the server on open
+  const KINDS =['Recurring', 'OneOff', 'Robot', 'Commercial'];
   const KIND_LABEL = { Recurring: 'Recurring service', OneOff: 'One-off job', Robot: 'Robot rental', Commercial: 'Commercial' };
   const AG_STATUSES = ['Draft', 'Sent', 'Viewed', 'Accepted', 'Signed', 'Active', 'Declined', 'Expired'];
   const CADENCES = ['', 'weekly', 'biweekly', 'monthly', 'once'];
@@ -38,7 +39,7 @@
     const save = btn('Save photo', async () => {
       if (!blob) return;
       save.disabled = true;
-      await U.tap('photo', Object.assign({}, refs, { payload: Object.assign({ caption: cap.value.trim() }, vis ? { crew_visible: vis.input.checked } : {}) }), { blob });
+      if (!(await U.tap('photo', Object.assign({}, refs, { payload: Object.assign({ caption: cap.value.trim() }, vis ? { crew_visible: vis.input.checked } : {}) }), { blob }))) { save.disabled = false; return; }   // pass 19 (H9)
       toast('Photo saved; it uploads now'); done();
     }, 'btn-primary', { id: 'vp-save', disabled: true });
     const input = el('input', { id: 'vp-file', type: 'file', accept: 'image/*', onchange: async e => {
@@ -412,21 +413,15 @@
 
   // Pass 16 month cell colours (proposal in the backlog): mowing green, treatments orange, projects purple, urgent red.
   const CATS = [['mow', 'Mowing'], ['treatment', 'Treatment'], ['project', 'Project'], ['urgent', 'Urgent'], ['other', 'Other']];   // other: grey (server category it could not place)
-  const catOfStop = v => (v.kind === 'Callback' || v.callback_of || (v.date < today() && ['Done', 'Skipped', 'Cancelled', 'Hold'].indexOf(v.status) < 0) ? 'urgent'
-    : /treat|chem|fert|weed|spray/i.test(v.title || '') ? 'treatment' : /bed|leaf|install|project|landscape|mulch|cleanup/i.test(v.title || '') ? 'project' : 'mow');
-  function monthDays(r, crew) {
-    if (r.data.mode === 'month' || !r.data.stops) return r.data.days || {};
-    // an older server (no month mode): the counts from the visit rows, by the same categories
-    const days = {};
-    r.data.stops.filter(s => !crew || s.visit.crew === crew).forEach(s => { const v = s.visit, d = days[v.date] = days[v.date] || { total: 0, done: 0, skipped: 0, by_cat: { mow: 0, treatment: 0, project: 0, urgent: 0 } };
-      d.total++; if (v.status === 'Done') d.done++; if (v.status === 'Skipped') d.skipped++; d.by_cat[catOfStop(v)]++; });
-    return days;
-  }
+  // Pass 19: ONE classification path, the server's (getSchedule {mode:'month'} -> days[date].by_cat, also what bootstrap primes). The local
+  // classification from visit rows is gone: a reply that is not the month shape is an error here, never a silently empty month.
+  const monthDays = r => (r.data && r.data.mode === 'month' && r.data.days && typeof r.data.days === 'object' ? r.data.days : null);
 
   function drawSchedule(r, { mode, date, from, to, crew, top, reload, go, dayView }) {
     if (!r.ok) return screen('Schedule', top, errBox(r.error), btn('Try again', reload, 'btn-primary'));
     if (mode === 'month') {
-      const days = monthDays(r, crew), month = date.slice(0, 7), cells = [];
+      const days = monthDays(r), month = date.slice(0, 7), cells = [];
+      if (!days) return screen('Schedule', top, errBox({ code: 'bad_response', message: 'The month counts did not come back in the month shape. Tap Try again.' }), btn('Try again', () => { A.forceFresh(); reload(); }, 'btn-primary', { id: 'month-retry' }));
       for (let d = from; d <= to; d = ymdAdd(d, 1)) {
         const c = days[d] || { total: 0, done: 0, skipped: 0, by_cat: {} }, bc = c.by_cat || {}, sk = c.skipped || 0, dn = c.done || 0;
         const parts = CATS.filter(([k]) => bc[k] > 0);
@@ -438,7 +433,7 @@
       }
       return screen('Schedule', top,
         el('p', { class: 'legend small', id: 'month-legend' }, CATS.map(([k, w]) => el('span', { class: 'mleg' }, el('span', { class: 'mc mc-' + k }, '■'), ' ' + w))),
-        crew && r.data.mode === 'month' ? el('p', { class: 'muted small' }, 'Month counts cover every crew.') : null,
+        crew ? el('p', { class: 'muted small' }, 'Month counts cover every crew.') : null,
         el('div', { class: 'month-head' }, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => el('span', {}, x))), el('div', { class: 'month', role: 'list', id: 'month-grid' }, cells));
     }
     const stops = (r.data.stops || []).filter(s => !crew || s.visit.crew === crew);
@@ -1359,7 +1354,7 @@
       el('div', { class: 'grid3' }, link('This year', go(y0, t), 'btn btn-ghost'), link('12 months', go(ymdAdd(t, -364), t), 'btn btn-ghost'), link('90 days', go(ymdAdd(t, -89), t), 'btn btn-ghost')),
       btn('Show', () => { if (isYmd(fi.value) && isYmd(ti.value)) location.hash = go(fi.value, ti.value); }, 'btn-primary', { id: 'an-go' })];
     screen('Dashboard', top, el('p', { class: 'muted' }, 'Loading…'));
-    return U.swr([['getAnalysis', { from, to }]], ([r]) => drawAnalysis(r, top));
+    return U.swr([['getAnalysis', { from, to }]], ([r]) => drawAnalysis(r, top), ADMIN);
   }
 
   function drawAnalysis(r, top) {
@@ -1457,12 +1452,15 @@
 
   async function approvals() {
     screen('Approvals', el('p', { class: 'muted' }, 'Loading…'));
-    return U.swr([['listApprovals', {}]], ([r]) => drawApprovals(r));
+    return U.swr([['listApprovals', {}]], ([r]) => drawApprovals(r), ADMIN);
   }
   function drawApprovals(r) {
     if (!r.ok) return screen('Approvals', errBox(r.error));
     const d = r.data, g = d.groups, clean = g.Clean;
-    if (U.setNavCounts) U.setNavCounts({ approvals: (g.Clean || []).length + (g.Held || []).length + (g.NeedsInfo || []).length });   // pass 16: badge follows the list
+    // pass 19: the collections drafts (listApprovals.collections {batch_id, count}; null = none waiting) count on the Approvals badge too
+    const coll = d.collections && Number(d.collections.count) > 0 ? d.collections : null;
+    if (U.setNavCounts) U.setNavCounts(Object.assign({ approvals: (g.Clean || []).length + (g.Held || []).length + (g.NeedsInfo || []).length },   // pass 16: badge follows the list
+      d.collections !== undefined ? { collections_waiting: coll ? Number(coll.count) : 0 } : {}));
     const all = btn('Approve all clean (' + clean.length + ')', async () => {
       if (!confirm('Approve ' + clean.length + ' clean invoice(s), ' + money(d.clean_total_cents) + ' in all?\n\nThey go to Stripe on the next send run (every 10 minutes) if billing is on.')) return;
       all.disabled = true;
@@ -1478,8 +1476,13 @@
       el('p', { class: 'muted small' }, 'Approved by the autopilot (AUTO_SEND). Nothing is emailed until you tap Send.'),
       el('ul', { class: 'stops', id: 'grp-ReadyToSend', 'aria-labelledby': 'rts-h' }, ready.map(readyRowEl)),
       btn('Send ' + ready.length + ' approved…', () => readySheet(ready, d.ready_total_cents, approvals), 'btn-primary', { id: 'rts-open' })] : null;
+    /* Pass 19 (Codex Critical): overdue-payment reminders and service-paused notices are drafts now; they wait in a Collections batch
+     * (Reminders) until someone ticks and taps Send there. */
+    const collBlock = coll ? [el('h2', { id: 'coll-h' }, 'Collections to send (' + coll.count + ')'),
+      el('p', { class: 'muted small' }, 'Overdue-payment reminders and service-paused notices the collections run drafted. Nothing goes out until you review them and tap Send.'),
+      el('a', { href: '#/reminders/' + encodeURIComponent(coll.batch_id), class: 'btn btn-primary', id: 'coll-open', 'aria-describedby': 'coll-h' }, 'Review and send ' + coll.count + '…')] : null;
     screen('Approvals', all, d.role === 'Office' ? el('p', { class: 'muted small' }, 'Office approves clean drafts up to ' + money(d.office_max_cents) + '. Held ones wait for Justin.') : null,
-      readyBlock,
+      collBlock, readyBlock,
       section('Clean', clean), section('Held', g.Held, 'Over a limit, custom pricing, first invoice, or held by hand. Owner approves.'),
       section('Needs info', g.NeedsInfo, 'Missing billing email or address: fix the client, then open the invoice.'),
       el('h2', {}, 'Estimates to activate'), el('p', { class: 'muted small' }, 'Accepted and signed estimates wait under Estimates → Accepted / Signed.'),
@@ -1494,7 +1497,8 @@
     return el('li', { 'data-invoice': r.invoice_id }, el('a', { class: 'stop', href: '#/invoice/' + encodeURIComponent(r.invoice_id) },
       el('span', { class: 'stop-main' }, el('strong', {}, r.client_name || r.client_id),
         el('span', { class: 'muted' }, (r.invoice_num ? '#' + r.invoice_num + ' · ' : '') + money(r.total_cents) + (r.send_to_email ? ' · to ' + r.send_to_email : ' · no email address')),
-        r.delivery_state === 'Failed' ? el('span', { class: 'error small' }, 'Last send failed') : null),
+        r.delivery_state === 'Failed' ? el('span', { class: 'error small' }, 'Last send failed') : null,
+        r.delivery_state === 'Blocked' ? el('span', { class: 'error small rts-blocked' }, 'Blocked: ' + (r.delivery_reason || BLOCKED_WHY)) : null),
       el('span', { class: 'chip chip-planned waiting-send' }, WAITING_TEXT)));
   }
   function readySheet(rows, totalCents, done) {
@@ -1512,7 +1516,7 @@
       go.disabled = false;
       if (!res.ok) return fill(msg, errBox(res.error));
       const x = res.data;
-      toast('Sent ' + (x.sent || 0) + (x.failed ? ', ' + x.failed + ' failed' : '') + (x.skipped ? ', ' + x.skipped + ' skipped' : ''));
+      toast('Sent ' + (x.sent || 0) + (x.blocked ? ', ' + x.blocked + ' blocked (test mode)' : '') + (x.failed ? ', ' + x.failed + ' failed' : '') + (x.skipped ? ', ' + x.skipped + ' skipped' : ''));
       close(); A.forceFresh(); done();
     }, 'btn-primary', { id: 'rts-go' });
     const label = () => { const n = chosen().length; go.textContent = 'Send ' + n + ' approved'; go.disabled = !n; };
@@ -1534,15 +1538,18 @@
 
   /* Pass 18 (H5): the invoice email's delivery state. Uncertain = a send started but never confirmed (the server never resends it by itself):
    * check the Sent folder, then Resend or leave it; the reconcile job made a task for it. */
-  const DELIVERY_TEXT = { Pending: 'Not sent yet', Sending: 'Sending now…', Sent: 'Sent', Failed: 'Send failed', Uncertain: 'Uncertain: check the Sent folder before resending' };
+  const DELIVERY_TEXT = { Pending: 'Not sent yet', Sending: 'Sending now…', Sent: 'Sent', Failed: 'Send failed', Uncertain: 'Uncertain: check the Sent folder before resending',
+    Blocked: 'Blocked' };   // pass 19: the outbound guard (test mode) held it back
+  const BLOCKED_WHY = 'test mode — recipient not on the test list';
   function deliveryBlock(d) {
     const i = d.invoice, dv = d.delivery || {}, state = dv.state || i.delivery_state || '';
     if (!state) return null;
     const task = dv.task_id || i.delivery_task_id || '';
-    const waiting = dv.waiting_tap || (i.status === 'Approved' && i.approved_by === 'auto' && state !== 'Sent');
+    const waiting = state !== 'Blocked' && (dv.waiting_tap || (i.status === 'Approved' && i.approved_by === 'auto' && state !== 'Sent'));
     return el('div', { class: 'card', id: 'inv-delivery', 'data-state': state },
       kv('Email', (waiting && state !== 'Uncertain' ? WAITING_TEXT : DELIVERY_TEXT[state] || state) + (dv.claimed_at && state !== 'Pending' ? ' · ' + fmtWhen(dv.claimed_at) : '')),
       waiting && state !== 'Uncertain' ? el('p', { class: 'muted small' }, 'The autopilot approved it; it goes out when someone taps Send in Approvals.') : null,
+      state === 'Blocked' ? el('p', { class: 'note small', id: 'inv-blocked' }, 'Not emailed: ' + (dv.reason || i.delivery_reason || BLOCKED_WHY) + '. It can be sent once the owner switches the Hub to live.') : null,
       state === 'Uncertain' ? el('p', { class: 'note small', id: 'inv-uncertain' }, 'The Hub started this email but never heard back. It is not sent again by itself. Look in the business Gmail Sent folder: if it is not there, tap Resend.') : null,
       state === 'Uncertain' && task ? el('a', { href: '#/tasks/all', class: 'btn btn-ghost', id: 'inv-delivery-task', 'data-task': task }, 'Task: verify the email went out (' + task + ') ›') : null);
   }
@@ -1559,7 +1566,8 @@
           (i.source === 'yardbook_history' ? (i.yb_invoice_date ? ' · ' + i.yb_invoice_date : '') : (i.due_date ? ' · due ' + i.due_date : '')) + (i.days_past_due ? ' · ' + i.days_past_due + ' d late' : '')),
         i.hold_reason ? el('span', { class: 'reasons' }, i.hold_reason) : null, i.last_error ? el('span', { class: 'error small' }, i.last_error) : null,
         i.status === 'Approved' && i.approved_by === 'auto' && !i.sent_by_hub_at && i.delivery_state !== 'Sent' ? el('span', { class: 'muted small waiting-send' }, WAITING_TEXT) : null,   // pass 18 (C1)
-        i.delivery_state === 'Uncertain' ? el('span', { class: 'error small' }, 'Email uncertain: check before resending') : null), chip(i.status)));
+        i.delivery_state === 'Uncertain' ? el('span', { class: 'error small' }, 'Email uncertain: check before resending') : null,
+        i.delivery_state === 'Blocked' ? el('span', { class: 'error small inv-blocked' }, 'Blocked: ' + (i.delivery_reason || BLOCKED_WHY)) : null), chip(i.status)));
   }
   const UNPAID = ['Open', 'Processing', 'Returned'];
 
@@ -1579,7 +1587,7 @@
       fill(out, r.data.invoices.length ? el('ul', { class: 'stops', id: 'inv-list' }, r.data.invoices.map(invoiceRow)) : el('p', { class: 'muted' }, 'No invoices here.'));
       screen('Invoices', head(r.data), out);
       if (typing) q.focus({ preventScroll: true });
-    });
+    }, ADMIN);
     q.addEventListener('input', () => { store.set('invQ', q.value); clearTimeout(t); t = setTimeout(run, 300); });
     screen('Invoices', head(null), el('p', { class: 'muted' }, 'Loading…'));
     run();
@@ -1738,7 +1746,7 @@
     const id = args[0] || '';
     if (id === 'new') return newInvoice(args.slice(1));
     screen('Invoice', el('p', { class: 'muted' }, 'Loading…'));
-    return U.swr([['getInvoice', { invoice_id: id }]], ([r]) => drawInvoice(r, id));
+    return U.swr([['getInvoice', { invoice_id: id }]], ([r]) => drawInvoice(r, id), ADMIN);
   }
   function drawInvoice(r, id) {
     if (!r.ok) return screen('Invoice', errBox(r.error), link('‹ Invoices', '#/invoices', 'btn btn-ghost'));
@@ -1883,7 +1891,7 @@
   async function settings() {
     if (!isOwner()) return screen('Settings', el('p', { class: 'muted' }, 'Owner only.'));
     screen('Settings', el('p', { class: 'muted' }, 'Loading…'));
-    return U.swr([['getSettings', {}]], ([r]) => drawSettings(r));
+    return U.swr([['getSettings', {}]], ([r]) => drawSettings(r), ADMIN);
   }
   /* Pass 9: Compare with Yardbook (parallel run; Reconcile.gs). Owner only. The owner drops the Yardbook invoice export into the WWH
    * Migration folder as yardbook_compare.csv (backup Invoice table + yardbook_compare_lines.csv, or the emailed invoice report), picks a
@@ -1891,7 +1899,7 @@
   async function recon(args) {
     if (!isOwner()) return screen('Compare with Yardbook', el('p', { class: 'muted' }, 'Owner only.'), link('‹ Invoices', '#/invoices', 'btn btn-ghost'));
     screen('Compare with Yardbook', el('p', { class: 'muted' }, 'Loading…'));
-    return U.swr([['getReconReport', args[0] ? { run_id: args[0] } : {}]], ([r]) => drawRecon(r));
+    return U.swr([['getReconReport', args[0] ? { run_id: args[0] } : {}]], ([r]) => drawRecon(r), ADMIN);
   }
   function lastMonth() {
     const t = U.me().today, first = t.slice(0, 8) + '01', to = ymdAdd(first, -1);
@@ -2063,7 +2071,15 @@
       toast(key + ' ' + (res.data[key === 'AUTO_SEND' ? 'auto_send' : 'billing_enabled'] ? 'on' : 'off')); settings();
     }, on ? 'btn-amber' : 'btn-ghost', { id: 'sw-' + key, 'aria-pressed': String(!!on) });
     const caps = b.caps || {}, poll = b.poll_stripe || {};
-    screen('Settings', el('p', { class: 'muted' }, 'Schema ' + r.data.schema_version + '.'),
+    if (U.setOutbound) U.setOutbound(r.data);   // pass 19
+    // pass 19 (owner addition): the outbound guard, read-only here: only the owner flips it to live, on the server (no switch in the app)
+    const om = r.data.outbound_mode, orc = Array.isArray(r.data.outbound_test_recipients) ? r.data.outbound_test_recipients : [];
+    const outboundBlock = om === undefined ? null : [el('h2', { id: 'outbound-h' }, 'Client messages: test or live'),
+      el('div', { class: 'card', id: 'outbound-mode', 'data-mode': String(om), 'aria-labelledby': 'outbound-h' },
+        kv('Mode', om === 'test' ? 'Test: client emails and texts are blocked' : om === 'live' ? 'Live: client emails and texts go out' : String(om)),
+        om === 'test' ? kv('Still delivered to', orc.length ? orc.join(', ') : 'nobody') : null,
+        el('p', { class: 'muted small', id: 'outbound-note' }, 'Only the owner switches this to live, in the server settings. There is no switch in the app.'))];
+    screen('Settings', el('p', { class: 'muted' }, 'Schema ' + r.data.schema_version + '.'), outboundBlock,
       // P4P pass: the Team section (team.js) lives here for the Owner (Office has a Team tab).
       el('h2', {}, 'Team'), el('div', { class: 'card', id: 'team-links' }, el('div', { class: 'grid2' },
         link('People', '#/team/people', 'btn btn-ghost'), link('Timesheets', '#/team/timesheets', 'btn btn-ghost'),

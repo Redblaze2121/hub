@@ -1,7 +1,7 @@
 {
  "name": "Wright Way Hub",
  "description": "Wright Way Landscaping CRM (schedule, clients, visits, estimates, invoices, team). Calls run with an agent key: the key's role (ReadOnly, Office or Owner) and scopes decide which of these tools work. No tool approves, sends, bills, pays, voids or texts anything.",
- "schema_version": "2.9.0",
+ "schema_version": "2.10.0",
  "generated_by": "tools/gen_mcp.js from apps-script/Api.gs API_FNS (do not edit by hand)",
  "transport": "stdio (tools/mcp-bridge/index.js or docs/mcp/wwh-mcp.js), env WWH_API_URL + WWH_AGENT_KEY",
  "tools": [

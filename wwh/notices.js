@@ -12,8 +12,8 @@
   const fill = (node, ...kids) => node.replaceChildren(...kids.flat(3).filter(k => k !== null && k !== undefined && k !== false && k !== ''));
   const errBox = e => el('p', { class: 'error', role: 'alert' }, errMsg(e));
   const CHANNELS = [['None', 'No reminders'], ['Email', 'Email'], ['Text', 'Text'], ['Both', 'Email and text']];
-  const KIND = { Reminder: 'Reminder', Moved: 'Visit moved', PriceNotice: 'Price notice' };
-  const BATCH_KIND = { Reminders: 'Reminders + moved visits', PriceNotice: 'Price notice' };
+  const KIND = { Reminder: 'Reminder', Moved: 'Visit moved', PriceNotice: 'Price notice', Collection: 'Payment reminder', HoldNotice: 'Service paused notice' };
+  const BATCH_KIND = { Reminders: 'Reminders + moved visits', PriceNotice: 'Price notice', Collections: 'Collections (overdue invoices)' };
   const phone = p => { const d = String(p || '').replace(/\D/g, ''); return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : String(p || ''); };
 
   async function reminders(args) {
@@ -57,19 +57,45 @@
         it.text ? [el('p', { class: 'muted small' }, 'Text message'), el('pre', { class: 'msg-preview' }, it.text)] : null));
   }
 
+  /* Pass 19 (Codex Critical, collections): the collections ladder no longer sends by itself. Each step (a payment reminder for an overdue
+   * invoice; the service-paused notice) is a draft in a 'Collections' batch: every message is listed with its email and its text as separate
+   * rows (where to, Preview), a tick to leave one out (skipReminderItem), and one Send tap with a confirm. The step counts as done on the
+   * server only when its message is sent. */
+  function collRow(it, batch, reload) {
+    const draft = batch.status === 'Draft', on = it.status === 'Draft', can = draft && (it.status === 'Draft' || it.status === 'Skipped');
+    const cid = 'coll-pick-' + it.item_id;
+    const cb = el('input', { type: 'checkbox', id: cid, checked: on, disabled: !can, onchange: async e => {
+      e.target.disabled = true;
+      const r = await A.call('skipReminderItem', { item_id: it.item_id, skip: !e.target.checked });
+      if (!r.ok) { e.target.checked = !e.target.checked; e.target.disabled = false; return toast(errMsg(r.error)); }
+      reload();
+    } });
+    const what = (KIND[it.kind] || it.kind) + (it.invoice_num ? ' · invoice #' + it.invoice_num : '') + (it.days ? ' · ' + it.days + ' days past due' : '') +
+      (it.amount_due_cents !== undefined && it.amount_due_cents !== '' ? ' · ' + U.money(it.amount_due_cents) : '');
+    const email = it.channel !== 'Text' && (it.email_subject || it.email_text) ? el('li', { class: 'coll-ch', 'data-ch': 'email' }, el('span', {}, 'Email to ' + (it.to_email || 'no address')),
+      el('details', {}, el('summary', { id: 'coll-prev-e-' + it.item_id }, 'Preview email'), el('p', {}, el('strong', {}, it.email_subject)), el('pre', { class: 'msg-preview' }, it.email_text))) : null;
+    const text = it.channel !== 'Email' && it.text ? el('li', { class: 'coll-ch', 'data-ch': 'text' }, el('span', {}, 'Text to ' + (phone(it.to_phone) || 'no number')),
+      el('details', {}, el('summary', { id: 'coll-prev-t-' + it.item_id }, 'Preview text'), el('pre', { class: 'msg-preview' }, it.text))) : null;
+    return el('li', { class: 'rem-item coll-item', 'data-item': it.item_id },
+      el('div', { class: 'row between' }, el('label', { class: 'check-mini', for: cid }, cb, el('strong', {}, it.client_name)), chip(it.status)),
+      el('div', { class: 'muted small' }, what + (it.result ? ' · ' + it.result : '')),
+      el('ul', { class: 'plain coll-chs', 'aria-label': 'Messages for ' + it.client_name }, email, text));
+  }
+
   async function batchPage(id) {
     screen('Reminders', el('p', { class: 'muted' }, 'Loading…'));
     const r = await A.call('getReminderBatch', { batch_id: id });
     if (!r.ok) return screen('Reminders', errBox(r.error), link('‹ Reminders', '#/reminders', 'btn btn-ghost'));
     const b = r.data.batch, items = r.data.items, ready = items.filter(i => i.status === 'Draft'), msg = el('div', { 'aria-live': 'polite' });
     const reload = () => batchPage(id);
-    const needText = ready.some(i => i.channel !== 'Email');
-    const send = b.status === 'Draft' ? btn('Send batch (' + ready.length + ')', async () => {
-      if (!confirm('Send ' + ready.length + ' message(s) now? Each client gets one message' + (needText ? ' (texts only if texting is on)' : '') + '.')) return;
+    const needText = ready.some(i => i.channel !== 'Email'), coll = b.kind === 'Collections';
+    const send = b.status === 'Draft' ? btn((coll ? 'Send ' + ready.length + ' collections message' + (ready.length === 1 ? '' : 's') : 'Send batch (' + ready.length + ')'), async () => {
+      if (!confirm(coll ? 'Send ' + ready.length + ' overdue-payment message(s) now? Each ticked client gets the email and / or text shown' + (needText ? ' (texts only if texting is on)' : '') + '. A reminder step counts as done only once it is sent.'
+        : 'Send ' + ready.length + ' message(s) now? Each client gets one message' + (needText ? ' (texts only if texting is on)' : '') + '.')) return;
       send.disabled = true;
       const res = await A.call('sendReminderBatch', { batch_id: id });
       if (!res.ok) { send.disabled = false; return fill(msg, errBox(res.error)); }
-      toast(res.data.already ? 'Already sent' : 'Sent ' + res.data.sent + (res.data.failed ? ', ' + res.data.failed + ' failed' : '') + (res.data.skipped ? ', ' + res.data.skipped + ' skipped' : ''));
+      toast(res.data.already ? 'Already sent' : 'Sent ' + res.data.sent + (res.data.blocked ? ', ' + res.data.blocked + ' blocked (test mode)' : '') + (res.data.failed ? ', ' + res.data.failed + ' failed' : '') + (res.data.skipped ? ', ' + res.data.skipped + ' skipped' : ''));
       A.forceFresh(); reload();
     }, 'btn-primary', { id: 'rem-send', disabled: !ready.length }) : null;
     const cancel = b.status === 'Draft' ? btn('Cancel batch', async () => {
@@ -82,7 +108,8 @@
       el('div', { class: 'row between' }, el('strong', {}, b.batch_id + ' · ' + (BATCH_KIND[b.kind] || b.kind)), chip(b.status)),
       el('p', { class: 'muted small' }, 'Built ' + b.date + (b.sent_at ? ' · sent ' + fmtWhen(b.sent_at) + ' by ' + (b.sent_by || '') : '') + ' · ' + ready.length + ' ready of ' + items.length)),
       needText && !r.data.texting_ready ? el('p', { class: 'note', id: 'rem-text-off' }, 'Texts will not go out: ' + (r.data.texting_why || 'texting is off') + '. Email messages still send.') : null,
-      items.length ? el('ul', { class: 'plain', id: 'rem-items' }, items.map(it => itemRow(it, b, reload))) : el('p', { class: 'muted' }, 'No messages.'),
+      coll ? el('p', { class: 'muted small', id: 'coll-help' }, 'The collections run drafted these; nothing has gone out. Untick a client to leave them out, then tap Send. A reminder step is recorded only when its message is sent.') : null,
+      items.length ? el('ul', { class: 'plain', id: 'rem-items' }, items.map(it => (coll ? collRow : itemRow)(it, b, reload))) : el('p', { class: 'muted' }, 'No messages.'),
       msg, el('div', { class: 'grid2' }, send, cancel), link('‹ Reminders', '#/reminders', 'btn btn-ghost'));
   }
 

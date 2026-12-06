@@ -31,7 +31,7 @@
   // Server answers that will not change on a resend: park the item as "couldn't send" instead of retrying forever (pass 18, M19).
   const FINAL_CODES = { validation: 1, too_large: 1, forbidden: 1, not_found: 1, use_uploadPhoto: 1, unknown_fn: 1,
     bad_request: 1, inactive_employee: 1, unknown_employee: 1, not_media: 1 };
-  let dbp = null, sending = false, attempt = 0, mediaAttempt = 0, timer = null, mtimer = null, user = '';
+  let dbp = null, attempt = 0, mediaAttempt = 0, timer = null, mtimer = null, user = '';
   const st = { waiting: 0, rejected: 0, other: 0, sending: false, online: navigator.onLine, lastError: '', lastOk: '', nextRetryAt: 0 };
 
   function db() {
@@ -72,17 +72,23 @@
     const items = await all().catch(() => []);
     const mine = items.filter(r => r.owner === user);
     Object.assign(st, { waiting: mine.filter(r => r.state !== 'rejected').length, rejected: mine.filter(r => r.state === 'rejected').length,
-      other: items.length - mine.length, sending, online: navigator.onLine });
+      other: items.length - mine.length, sending: !!(evRun || mdRun), online: navigator.onLine });
     window.dispatchEvent(new CustomEvent('wwh:sync', { detail: Object.assign({}, st) }));
   }
 
   /** Writes the event (and optional photo / video blob) to IndexedDB, then nudges the sender. Throws when the phone could not keep it
    * (IndexedDB blocked or full, pass 18 L7) or when the video's type is one the server refuses: the caller tells the person. */
-  async function enqueue(event, blob) {
+  async function enqueue(event, blob, pin) {
+    // pass 19 (H9): pin = {user, gen, who} captured when the person tapped (before any GPS wait). Another person / identity now: refuse.
+    if (pin && (pin.user !== user || pin.gen !== WWHApi.authGen() || pin.who !== WWHApi.principal())) {
+      const e = new Error('signed-in account changed — tap again'); e.code = 'account_changed'; throw e;
+    }
     const ev = Object.assign({ event_id: WWHApi.uuid(), device_at: new Date().toISOString() }, event);
     if (ev.type === 'video' && blob) {
       const why = videoProblem(blob);
       if (why) { const e = new Error(why); e.code = 'bad_video'; throw e; }
+      // pass 19 (L7): the type the server will be told is settled now (the file's own, or sniffed from its name), never guessed later
+      ev.payload = Object.assign({}, ev.payload, { mime: videoMimeOf(blob) });
     }
     try {
       await put({ event: ev, blob: blob || null, owner: user, state: 'waiting', tries: 0, error: '', added_at: Date.now() });
@@ -99,9 +105,20 @@
     if (blob.size > VIDEO_MAX_BYTES) return 'video over 60 MB: trim the clip';
     const t = String(blob.type || '').toLowerCase();
     if (t && VIDEO_MIMES.indexOf(t) < 0) return 'This kind of video (' + t + ') cannot be sent. Record it with the phone camera (MP4 or MOV).';
+    if (!videoMimeOf(blob)) return 'This file does not say what kind of video it is' + (blob.name ? ' (' + blob.name + ')' : '') + '. Pick an MP4 or MOV clip (record it with the phone camera).';
     return '';
   }
-  const videoMime = blob => (VIDEO_MIMES.indexOf(String(blob.type || '').toLowerCase()) >= 0 ? String(blob.type).toLowerCase() : 'video/mp4');
+  /* Pass 19 (L7): the video's type. The file's own when it is on the server's list; an EMPTY type (some Android pickers, files from a
+   * computer) is sniffed from the name's extension; nothing to go on -> '' and the clip is refused (before: it was sent as video/mp4). */
+  const EXT_MIME = { mp4: 'video/mp4', mov: 'video/quicktime', qt: 'video/quicktime', webm: 'video/webm', '3gp': 'video/3gpp', '3gpp': 'video/3gpp', m4v: 'video/x-m4v' };
+  function videoMimeOf(blob) {
+    const t = String((blob && blob.type) || '').toLowerCase();
+    if (t) return VIDEO_MIMES.indexOf(t) >= 0 ? t : '';
+    const m = /\.([a-z0-9]+)$/i.exec(String((blob && blob.name) || ''));
+    return m ? EXT_MIME[m[1].toLowerCase()] || '' : '';
+  }
+  // the record's type: settled at enqueue (payload.mime); a pass-18 record without it is sniffed now
+  const videoMime = r => { const p = (r.event && r.event.payload) || {}; return VIDEO_MIMES.indexOf(p.mime) >= 0 ? p.mime : videoMimeOf(r.blob); };
 
   function b64(blob) {
     return new Promise((ok, fail) => {
@@ -153,7 +170,7 @@
     if (data && Array.isArray(data.missing)) { const m = data.missing.map(Number).filter(n => n >= 0 && n < up.total); up.next = m.length ? Math.min.apply(null, m) : up.total; }
     else if (justSent !== undefined) up.next = Math.max(up.next, justSent + 1);
   }
-  const mediaArgs = (r, up) => { const ev = r.event; return { kind: 'Video', mime: videoMime(r.blob), bytes: r.blob.size, total: up.total, visit_id: ev.visit_id || '', property_id: ev.property_id || '', event_id: ev.event_id }; };
+  const mediaArgs = (r, up) => { const ev = r.event; return { kind: 'Video', mime: videoMime(r), bytes: r.blob.size, total: up.total, visit_id: ev.visit_id || '', property_id: ev.property_id || '', event_id: ev.event_id }; };
   /**
    * One step of a video: begin, or one part, or Finish. Resolves 'more' (call again), 'done' (cleared or parked) or 'stop' (the signed-in
    * person changed: leave it for its owner). A failure worth trying again later throws (the media line backs off; events still go).
@@ -182,6 +199,9 @@
     if (!up.begun) {
       const b = await WWHApi.call('beginMediaUpload', mediaArgs(r, up), { opId: up.begin_op, authGen: pin.gen });
       if (!b.ok) return failed(b.error, 'begin');
+      // pass 19 (M20): a begin for a clip the server already filed (the Finish reply was lost, the app reopened) answers the finished media
+      // ({media_id, url, already}) and no upload_id: that clip is done, not a bad answer
+      if (b.data && !b.data.upload_id && b.data.media_id) { await del([r.seq]); await kvDel(upKey(r)); upEmit(r, up, 'done'); return 'done'; }
       if (!b.data || !b.data.upload_id) return failed({ code: 'bad_response', message: 'no upload_id from beginMediaUpload' }, 'begin');
       Object.assign(up, { upload_id: String(b.data.upload_id), begun: true, began_at: new Date().toISOString(), expires_at: b.data.expires_at || '' });
       reconcile(up, b.data);   // a begin repeated for the same event may report parts the server already has
@@ -204,7 +224,7 @@
     const ev = r.event, p = ev.payload || {};
     // pass 18 (H1): total goes with Finish, so a server that lost its cached copy of the upload still knows how many parts make the clip
     const fin = await WWHApi.call('uploadMediaFinish', Object.assign({ upload_id: up.upload_id, event_id: ev.event_id, kind: 'Video', total: up.total, visit_id: ev.visit_id || '', property_id: ev.property_id || '',
-      mime: videoMime(r.blob), bytes: r.blob.size, text: p.caption || '', taken_at: ev.device_at, lat: ev.lat, lng: ev.lng, accuracy: ev.accuracy_m },
+      mime: videoMime(r), bytes: r.blob.size, text: p.caption || '', taken_at: ev.device_at, lat: ev.lat, lng: ev.lng, accuracy: ev.accuracy_m },
       p.duration_s ? { duration_s: p.duration_s } : {}, p.crew_visible !== undefined ? { crew_visible: p.crew_visible } : {}), { authGen: pin.gen });
     if (fin.ok) { await del([r.seq]); await kvDel(upKey(r)); upEmit(r, up, 'done'); return 'done'; }
     if (fin.error.code === 'missing_chunks' && Array.isArray(fin.error.missing) && fin.error.missing.length) {
@@ -246,21 +266,37 @@
     mtimer = setTimeout(flush, ms);
   }
 
-  async function flush() {
-    if (sending || !user) return;
-    if (!navigator.onLine) { emit(); return; }
-    sending = true; clearTimeout(timer); st.nextRetryAt = 0; emit();
-    // pass 18 (H9): this flush belongs to one person and one identity generation; it stops the moment either changes
-    const pin = { user, gen: WWHApi.authGen(), who: WWHApi.principal() };
-    const still = () => user === pin.user && WWHApi.authGen() === pin.gen && WWHApi.principal() === pin.who;
-    let dupes = 0, mediaPaused = false;
-    try {
-      for (;;) {
-        if (!still()) break;
-        const items = (await all()).filter(r => r.owner === pin.user && r.state !== 'rejected').sort((a, b) => a.seq - b.seq);
-        const media = items.filter(r => r.blob), pendingMedia = new Set(media.map(r => String(r.event.event_id).toLowerCase()));
-        const events = items.filter(r => !r.blob && !waitsFor(r, pendingMedia));
-        if (events.length) {
+  /* Pass 19 (M18): two lines that run side by side. The events line posts every waiting event at once, even while a video part or a
+   * photo is in flight (before: one loop, so an event tapped during a 60 s part waited behind it). The media line sends one step at a time
+   * and, between steps, lets the events go first (it waits for the events line when events are waiting). Each line is pinned to the person
+   * and identity generation it started under (H9) and stops at the first change. A flush asked for while a line runs makes it go round once
+   * more when it ends, so nothing enqueued in between is left until the next trigger. */
+  let evRun = null, mdRun = null, evAgain = false, mdAgain = false, evFailed = false;
+  const pinNow = () => ({ user, gen: WWHApi.authGen(), who: WWHApi.principal() });
+  const stillFor = pin => user === pin.user && WWHApi.authGen() === pin.gen && WWHApi.principal() === pin.who;
+  async function split(owner) {
+    const items = (await all()).filter(r => r.owner === owner && r.state !== 'rejected').sort((a, b) => a.seq - b.seq);
+    const media = items.filter(r => r.blob), pendingMedia = new Set(media.map(r => String(r.event.event_id).toLowerCase()));
+    return { media, events: items.filter(r => !r.blob && !waitsFor(r, pendingMedia)) };
+  }
+  function flush() {
+    if (!user) return Promise.resolve();
+    if (!navigator.onLine) { emit(); return Promise.resolve(); }
+    return Promise.all([flushEvents(), flushMedia()]).then(() => {});
+  }
+  function flushEvents() {
+    if (evRun) { evAgain = true; return evRun; }
+    if (!user || !navigator.onLine) return Promise.resolve();
+    clearTimeout(timer); st.nextRetryAt = 0; evFailed = false;
+    const pin = pinNow();
+    evRun = (async () => {
+      emit();
+      let dupes = 0;
+      try {
+        for (;;) {
+          if (!stillFor(pin)) break;
+          const { events } = await split(pin.user);
+          if (!events.length) { attempt = 0; break; }
           const batch = events.slice(0, BATCH);
           const res = await WWHApi.call('postEvents', { events: batch.map(r => r.event) }, { authGen: pin.gen });
           if (!res.ok) {
@@ -280,24 +316,47 @@
             if (!acc.has(id)) await reject(r, rej[id] || 'not accepted by server');
           }
           attempt = 0; st.lastOk = new Date().toISOString(); st.lastError = '';
-          continue;
         }
-        // the media line: one step of the oldest photo / video, then back to the top (an event tapped meanwhile goes first)
-        const m = media[0];
-        if (!m || mediaPaused) { if (!m) attempt = 0; break; }
-        try {
-          const step = await (m.event.type === 'video' ? videoStep(m, pin) : sendPhoto(m, pin));
-          if (step === 'stop') break;
-          if (step === 'done') { mediaAttempt = 0; st.lastOk = new Date().toISOString(); st.lastError = ''; }
-        } catch (e) {
-          st.lastError = e.message; mediaPaused = true; scheduleMedia();   // this upload waits; events keep going
-        }
+      } catch (e) {
+        st.lastError = e.message; evFailed = true; schedule();
       }
-    } catch (e) {
-      st.lastError = e.message; schedule();
-    } finally {
-      sending = false; emit();
-    }
+    })().finally(() => {
+      evRun = null; emit();
+      if (evAgain) { evAgain = false; if (!evFailed) flushEvents(); }
+      else if (!evFailed && !mdRun) flushMedia();   // media that waited for these events (or that the events named) goes now
+    });
+    return evRun;
+  }
+  function flushMedia() {
+    if (mdRun) { mdAgain = true; return mdRun; }
+    if (!user || !navigator.onLine) return Promise.resolve();
+    const pin = pinNow();
+    mdRun = (async () => {
+      emit();
+      try {
+        for (;;) {
+          if (!stillFor(pin)) break;
+          const { events, media } = await split(pin.user);
+          if (events.length) {   // events go first, between every media step
+            await flushEvents();
+            if (evFailed) break;   // the events line backs off; media waits for the same retry (as before)
+            continue;
+          }
+          const m = media[0];
+          if (!m) break;
+          try {
+            const step = await (m.event.type === 'video' ? videoStep(m, pin) : sendPhoto(m, pin));
+            if (step === 'stop') break;
+            if (step === 'done') { mediaAttempt = 0; st.lastOk = new Date().toISOString(); st.lastError = ''; }
+          } catch (e) {
+            st.lastError = e.message; scheduleMedia(); break;   // this upload waits; events keep going
+          }
+        }
+      } catch (e) {
+        st.lastError = e.message; scheduleMedia();
+      }
+    })().finally(() => { mdRun = null; emit(); if (mdAgain) { mdAgain = false; flushMedia(); } });
+    return mdRun;
   }
 
   /** Rejected events stay until someone taps Retry (they are not resent automatically). */

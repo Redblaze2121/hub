@@ -114,9 +114,11 @@
     const save = btn('Save video', async () => {
       if (!file) return;
       save.disabled = true;
-      const payload = Object.assign({ caption: cap.value.trim(), mime: file.type || 'video/mp4' }, dur ? { duration_s: dur } : {}, vis ? { crew_visible: vis.input.checked } : {});
+      // pass 19 (L7): no guessed type here; the queue settles it from the file (its type, else its name's extension) or refuses the clip
+      const payload = Object.assign({ caption: cap.value.trim() }, dur ? { duration_s: dur } : {}, vis ? { crew_visible: vis.input.checked } : {});
       try {
-        await U.tap('video', Object.assign({}, refs, { payload }), { askGps: !!opts.crew, blob: file });
+        // pass 19 (H9): null = the signed-in account changed while the GPS was read; the clip is not queued (the toast says tap again)
+        if (!(await U.tap('video', Object.assign({}, refs, { payload }), { askGps: !!opts.crew, blob: file }))) { save.disabled = false; return; }
       } catch (e) {
         // pass 18 (L7): the phone could not keep the clip (IndexedDB blocked / full) or the server would refuse its type: say so, keep the sheet
         save.disabled = false;

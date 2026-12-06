@@ -306,7 +306,7 @@
     const save = btn('Save photo', async () => {
       if (!blob) return;
       save.disabled = true;
-      await U.tap('photo', Object.assign({}, refs, { payload: { caption: cap.value.trim() } }), { askGps: true, blob });
+      if (!(await U.tap('photo', Object.assign({}, refs, { payload: { caption: cap.value.trim() } }), { askGps: true, blob }))) { save.disabled = false; return; }   // pass 19 (H9)
       toast('Photo saved; it uploads when online'); done();
     }, 'btn-primary', { disabled: true });
     const input = el('input', { id: 'cam', type: 'file', accept: 'image/*', capture: 'environment', class: 'visually-hidden', onchange: async e => {

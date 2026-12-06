@@ -54,6 +54,12 @@ h1[tabindex]:focus { outline: none; }   /* headings take focus for screen reader
 /* perf pass: "showing a saved copy" line above the screen (app.js notice) */
 .notice { margin: 0 auto; max-width: 720px; padding: 8px 16px; background: #fff4dc; border-bottom: 1px solid var(--amber); font-size: .95rem; box-sizing: border-box; }
 .notice[hidden] { display: none; }
+/* pass 19: outbound guard banner (Owner / Office, test mode) */
+.testmode { display: flex; align-items: center; gap: 8px; margin: 0 auto; max-width: 720px; padding: 4px 8px 4px 16px; background: #fde2e1; color: #7a1c14;
+  border-bottom: 1px solid #b3261e; font-size: .85rem; font-weight: 600; box-sizing: border-box; }
+.testmode[hidden] { display: none; }
+.testmode-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.testmode .testmode-x { min-height: 36px; min-width: 36px; padding: 0 8px; }
 .notice .btn { min-height: 40px; }
 .banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: #fff4dc; color: var(--ink); padding: 8px 16px; border-bottom: 1px solid var(--amber); }
 main { padding: 16px; max-width: 720px; margin: 0 auto; outline: none; }

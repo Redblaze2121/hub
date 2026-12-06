@@ -19,7 +19,8 @@
     Lead: ['Lead', 'started'], Prospect: ['Prospect', 'started'], Paused: ['Paused', 'skipped'], Inactive: ['Inactive', 'planned'],
     Hold: ['On hold', 'skipped'], Held: ['Held', 'skipped'], Approved: ['Approved', 'started'], Pushing: ['Sending', 'started'], Open: ['Open', 'started'],
     Processing: ['Processing', 'started'], Paid: ['Paid', 'done'], PaidOutOfBand: ['Paid', 'done'], Returned: ['Returned', 'skipped'], Void: ['Void', 'planned'],
-    Uncollectible: ['Uncollectible', 'skipped'], Down: ['Down', 'skipped'], Retired: ['Retired', 'planned'], OK: ['OK', 'done'], Reminded: ['Reminded', 'started'], CallNeeded: ['Call needed', 'skipped'], OnHold: ['On hold', 'skipped'] };
+    Uncollectible: ['Uncollectible', 'skipped'], Down: ['Down', 'skipped'], Retired: ['Retired', 'planned'], OK: ['OK', 'done'], Reminded: ['Reminded', 'started'], CallNeeded: ['Call needed', 'skipped'], OnHold: ['On hold', 'skipped'],
+    Blocked: ['Blocked (test mode)', 'skipped'] };   // pass 19: the outbound guard held a client message back
   // Home for Owner/Office (the logo button): the Dashboard (dashboard pass, 2026-11-30).
   const HOME_ROUTE = '#/dashboard', CREW_HOME = '#/route';
   const SKIP_REASONS = [['Rain', 'Rain'], ['ClientRequest', 'Client asked'], ['NoAccess', 'No access'], ['Other', 'Other']];
@@ -32,6 +33,29 @@
   const notice = document.createElement('p');
   notice.id = 'notice'; notice.className = 'notice'; notice.setAttribute('role', 'status'); notice.hidden = true;
   view.parentNode.insertBefore(notice, view);
+  /* Pass 19 (owner addition): the server's outbound guard. While OUTBOUND_MODE is 'test', client emails / texts go only to the test list;
+   * Owner / Office see a compact banner on every screen: "TEST MODE — client emails/texts are blocked except: …". Dismissed, it stays
+   * away for this page session (in memory) and comes back on reload. The mode comes from bootstrap (and getSettings), kept on this device for the next open. */
+  const testBar = document.createElement('div');
+  testBar.id = 'testmode'; testBar.className = 'testmode'; testBar.setAttribute('role', 'status'); testBar.hidden = true;
+  view.parentNode.insertBefore(testBar, notice);
+  let outbound = null, testDismissed = false;
+  try { outbound = JSON.parse(localStorage.getItem('wwh.outbound') || 'null'); } catch (e) { outbound = null; }
+  function setOutbound(src) {
+    if (!src || typeof src !== 'object' || src.outbound_mode === undefined) return;
+    outbound = { mode: String(src.outbound_mode || ''), recipients: Array.isArray(src.outbound_test_recipients) ? src.outbound_test_recipients.map(String) : [] };
+    try { localStorage.setItem('wwh.outbound', JSON.stringify(outbound)); } catch (e) { /* private mode */ }
+    drawTestBar();
+  }
+  function drawTestBar() {
+    const show = !!me && me.role !== 'Crew' && !!outbound && outbound.mode === 'test' && !testDismissed;
+    testBar.hidden = !show;
+    if (!show) { testBar.replaceChildren(); return; }
+    const list = outbound.recipients.length ? outbound.recipients.join(', ') : 'nobody';
+    testBar.replaceChildren(el('span', { class: 'testmode-t', id: 'testmode-text' }, 'TEST MODE — client emails/texts are blocked except: ' + list),
+      btn('✕', () => { testDismissed = true; drawTestBar(); }, 'btn-ghost btn-sm testmode-x',
+        { id: 'testmode-dismiss', 'aria-label': 'Hide the test mode notice until the app is reopened' }));
+  }
 
   /* ---------- tiny DOM helpers (textContent only, never innerHTML with data) ---------- */
   function el(tag, attrs, ...kids) {
@@ -328,7 +352,8 @@
       el('button', { type: 'button', class: 'clock-more', id: 'clockmore', 'aria-label': 'Lunch or drive', onclick: toggleClockSheet, disabled: !on }, '▾'));
   }
   async function clockTap(type, logItem, payload) {
-    await tap(type, payload ? { payload } : {});
+    if (!(await tap(type, payload ? { payload } : {}))) return;   // pass 19 (H9): not queued (the account changed): no local clock change either
+    if (!clock) return;
     clock.log.push(Object.assign({ at: Date.now() }, logItem));
     await Q.kvSet('clock', clock);
     if (type === 'clock_in') loadToday(undefined, { force: true });   // spec 6: route snapshot on clock-in
@@ -379,9 +404,20 @@
     if (ask || !navigator.permissions) return ask ? get() : Promise.resolve(null);
     return navigator.permissions.query({ name: 'geolocation' }).then(p => (p.state === 'granted' ? get() : null), () => null);
   }
+  /* Pass 19 (H9): the tap belongs to whoever was signed in WHEN it was tapped. The person (queue owner), the verified principal and the
+   * identity generation are captured before the GPS wait (up to 8 s); the queue refuses the enqueue if any of them changed meanwhile (another
+   * account signed in, signed out), so the tap is never filed under the next person. Then: a toast "signed-in account changed — tap again"
+   * and null (callers that keep a sheet open check for null). */
+  const ACCOUNT_CHANGED = 'Signed-in account changed — tap again';
   async function tap(type, fields, opts) {
+    const pin = { user: Q.user(), gen: A.authGen(), who: A.principal() };
     const gps = await position(opts && opts.askGps);
-    return Q.enqueue(Object.assign({ type }, fields, gps || {}), opts && opts.blob);
+    try {
+      return await Q.enqueue(Object.assign({ type }, fields, gps || {}), opts && opts.blob, pin);
+    } catch (e) {
+      if (e && e.code === 'account_changed') { toast(ACCOUNT_CHANGED); return null; }
+      throw e;
+    }
   }
 
   /**
@@ -410,7 +446,9 @@
   // A screen the person is working in (an open panel, focus in a form field) is not redrawn under them.
   function busy() {
     const a = document.activeElement;
-    return !!view.querySelector('.panel:not([hidden])') || !!(a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'search');
+    // pass 19: a section the person opened (details[open], e.g. Settings > Agent access) counts as working in it: an admin screen's
+    // revalidation then offers "Newer data is ready" instead of closing it under them
+    return !!view.querySelector('.panel:not([hidden]), details[open]') || !!(a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'search');
   }
   /**
    * swr([[fn, args], ...], draw, opts): draw(replies) at once from the saved copies, then refresh in the background
@@ -422,19 +460,26 @@
    * when it was made does not redraw the screen.
    */
   const LOADING = { ok: false, loading: true, error: { code: 'loading', message: 'Loading…' } };
+  /* Pass 19 (M22): answers that say this person may not see the screen. A saved copy is never kept on screen after one of these (before,
+   * swr showed "Showing the copy from …" under it), and after one, swr draws nothing saved for that person until bootstrap succeeds again
+   * (A.denied()). opts.revalidate: admin screens (Settings, Team, Approvals, invoices, Analysis) always ask the server on open, even when
+   * the saved copy is under a minute old; the copy still draws first. */
+  const DENIAL = { forbidden: 1, unauthorized_session: 1, inactive_employee: 1, unknown_employee: 1, session_revoked: 1, session_expired: 1 };
+  const isDenial = r => !!r && !r.ok && !!r.error && !!DENIAL[r.error.code];
   async function swr(reqs, draw, opts) {
     const seq = navSeq, keys = reqs.map(([f, a]) => A.keyOf(f, a));
-    const hits = await Promise.all(keys.map(k => A.cacheGet(k).catch(() => null)));
+    const hits = A.denied() ? keys.map(() => null) : await Promise.all(keys.map(k => A.cacheGet(k).catch(() => null)));
     const all = hits.every(Boolean), some = hits.some(Boolean), here = () => seq === navSeq;
     const oldest = () => Math.min(...hits.filter(Boolean).map(h => h.at));
     if (some && here()) {
       const at = oldest();
       lastFresh = at; drawSync();
       await draw(hits.map(h => (h ? { ok: true, data: h.data } : LOADING)), { cached: true, at, partial: !all });
-      if (all && hits.every(A.isFresh)) return;
+      if (all && hits.every(A.isFresh) && (!(opts && opts.revalidate) || keys.map(A.takePrimed).every(Boolean))) return;   // revalidate: unless bootstrap just answered it
     }
     const res = await Promise.all(reqs.map(([f, a]) => A.fetchFor(f, a, opts && opts.callOpts)));
     if (!here()) return;
+    if (res.some(isDenial)) { hideNotice(); return draw(res, { cached: false, denied: true }); }   // M22: the saved copy goes off the screen
     const bad = res.find((r, i) => !r.ok && hits[i]);
     if (some) {
       if (bad) showNotice('Showing the copy from ' + ago(oldest()) + '. ' + errMsg(bad.error));
@@ -481,7 +526,7 @@
     window.dispatchEvent(new CustomEvent('wwh:navcounts', { detail: navCounts }));
   }
   function badgeOf(key) {
-    const c = navCounts || {}, n = key === 'inbox' ? Number(c.inbox_unread) || 0 : key === 'approvals' ? Number(c.approvals) || 0 : key === 'dash' ? lateN(c) : 0;
+    const c = navCounts || {}, n = key === 'inbox' ? Number(c.inbox_unread) || 0 : key === 'approvals' ? (Number(c.approvals) || 0) + (Number(c.collections_waiting) || 0) : key === 'dash' ? lateN(c) : 0;
     return n > 0 ? el('span', { class: 'nbadge' + (key === 'dash' ? ' nbadge-bad' : ''), 'data-badge': key, 'aria-hidden': 'true' }, n > 99 ? '99+' : String(n)) : null;
   }
   const BADGE_WORDS = { inbox: ' unread', approvals: ' waiting', dash: ' late or failed job(s)' };
@@ -574,7 +619,7 @@
     await Promise.all(enterHooks.map(f => Promise.resolve().then(() => f(me))).concat(crewUi() ? [loadClock()] : []));
     Q.setUser(me.email);
     clockEvent();
-    drawAvatar(); drawClock();
+    drawAvatar(); drawClock(); drawTestBar();
     if (!booting) refreshServerHours();   // on open the bootstrap reply carries the hours
     const home = homeRoute();
     if (!location.hash || location.hash === '#/') location.hash = home; else render();
@@ -611,8 +656,13 @@
   }
   function bootParts(args, today) {
     const range = Object.assign({ from: args.from || today, to: args.to || today }, args.mode === 'month' ? { mode: 'month' } : {});
-    if (args.screen === 'schedule') return { schedule: ['getSchedule', range], flags: ['getBillingFlags', {}] };
-    if (args.screen === 'routing') return { schedule: ['getSchedule', range] };
+    /* Pass 19 (Codex M, "PC month shows nothing"): the bootstrap's schedule part is used for the Month only when it is the Month reply's
+     * own shape ({mode:'month', days: {date: {total, done, skipped, by_cat}}}); a part with visit rows (an older server that dropped the
+     * mode) is not primed, so the Month asks getSchedule {mode:'month'} itself. There is one classification path: the server's by_cat. */
+    const fits = args.mode === 'month' ? d => !!d && d.mode === 'month' && !!d.days && typeof d.days === 'object' && !Array.isArray(d.days)
+      : d => !!d && Array.isArray(d.stops);
+    if (args.screen === 'schedule') return { schedule: ['getSchedule', range, fits], flags: ['getBillingFlags', {}] };
+    if (args.screen === 'routing') return { schedule: ['getSchedule', range, fits] };
     if (args.screen === 'dashboard') return { flags: ['getBillingFlags', {}] };
     if (args.screen === 'clients') return { clients: ['listClients', { q: '', limit: 50 }] };
     if (args.screen === 'billing') return { approvals: ['listApprovals', {}] };
@@ -639,7 +689,8 @@
     const d = r.data;
     if (d.nav_counts) setNavCounts(d.nav_counts);   // pass 16: the badges ride on bootstrap
     if (d.settings) setBootSettings(d.settings);   // pass 16: WORK_DAYS (Move ▾, Push day), SHOP_* (Route from here)
-    await Q.kvSet('me', d.me);
+    setOutbound(d.outbound_mode !== undefined ? d : d.settings);   // pass 19: the outbound guard (test / live)
+    await Q.kvSet('me', Object.assign({}, d.me, { principal: A.principal() }));   // pass 19 (H8): the snapshot says whose it is
     if (d.today && d.me.role === 'Crew') {
       await Q.kvSet('today', { date: d.today.date, stops: scrub(d.today.stops || []), by_crew: null, up_next: d.today.up_next || [], on_the_way: d.today.on_the_way === true, fetched_at: new Date().toISOString() });
     }
@@ -650,6 +701,18 @@
     if (me && !crewUi() && bootScreen !== 'dashboard') idlePrefetch('listClients', { q: '', limit: 50 });   // likely next screen
   }
   const notListedMsg = 'This Google account is not on the Wright Way team list. Ask Justin to add it.';
+  /* Pass 19 (H8): the offline 'me' snapshot is used only for the principal it was saved under (the verified email the calls go out as; the
+   * mock: 'mock:<role>'). No principal (no Google token, no session) or another one (the snapshot is the last person's): it is deleted and
+   * never drawn; the person signs in (or waits for signal). A pass-18 snapshot without the principal field counts by its email. */
+  async function mySnapshot() {
+    const snap = await Q.kvGet('me').catch(() => null), p = String(A.principal() || '').toLowerCase();
+    if (!snap) return null;
+    const owner = String(snap.principal || snap.email || '').toLowerCase();
+    if (p && owner && owner === p) return snap;
+    await Q.kvDel('me').catch(() => {});
+    for (const k of ['today', 'clock', 'local', 'job']) await Q.kvDel(k).catch(() => {});
+    return null;
+  }
 
   async function afterSignIn() {
     const r = await startBootstrap(null);
@@ -660,7 +723,7 @@
       if (!crewUi() && bootScreen !== 'dashboard') idlePrefetch('listClients', { q: '', limit: 50 });   // likely next screen
       return;
     }
-    const cached = await Q.kvGet('me');
+    const cached = await mySnapshot();
     if (r.network && cached) return enter(cached);
     const code = r.error && r.error.code, notListed = code === 'unknown_employee' || code === 'inactive_employee' ||
       /no Employees row|employee inactive/.test(A.errText(r.error));   // message match: fallback for an older backend
@@ -675,7 +738,7 @@
     for (const k of ['me', 'today', 'clock', 'local', 'job']) await Q.kvDel(k).catch(() => {});
     store.set('crewView', ''); crewView = false; store.set('navCounts', ''); navCounts = null; navAt = 0; clearTimeout(navTimer);
     hideNotice(); closeSheet();
-    me = null; clock = null; serverMins = null; lastFresh = 0; clockEvent();
+    me = null; clock = null; serverMins = null; lastFresh = 0; clockEvent(); drawTestBar();
   }
   let switching = null;
   window.addEventListener('wwh:principal', e => {
@@ -704,7 +767,7 @@
     store.set('crewView', ''); crewView = false; store.set('navCounts', ''); navCounts = null; navAt = 0; clearTimeout(navTimer);
     hideNotice();
     if (A.isMock && window.WWHMock.reset && !/[?&]mocksessions=1/.test(location.search)) window.WWHMock.reset();
-    me = null; clock = null; serverMins = null; lastFresh = 0; clockEvent();
+    me = null; clock = null; serverMins = null; lastFresh = 0; clockEvent(); drawTestBar();
     location.hash = '';
     // pass 18 (M16): say so when the server could not be told (offline): the session is ended here and revoked when this browser is next online
     signInScreen('', out && out.local_only ? localOnlyMsg : '');
@@ -720,7 +783,7 @@
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
     if (A.isMock) await loadScript('mock/mock-api.js');
     A.revokePending();   // pass 18 (M16): a sign-out made offline ends that server session now
-    const cached = await Q.kvGet('me').catch(() => null);
+    const cached = await mySnapshot();   // pass 19 (H8): only this principal's
     if (A.hasValidToken()) {
       // Known person: draw the saved screen now and let one bootstrap call refresh it (perf pass). New person: wait for it.
       if (cached) { startBootstrap(cached); return enter(cached, true); }
@@ -730,7 +793,7 @@
     signInScreen();
   }
 
-  Object.assign(U, { crewUi, crewView: () => crewView, setNavCounts, navCounts: () => navCounts, vrow, routeFromHere, moveMenu, MOVABLE, nextWorkDay, workDays, bootSettings,
+  Object.assign(U, { setOutbound, outbound: () => outbound, crewUi, crewView: () => crewView, setNavCounts, navCounts: () => navCounts, vrow, routeFromHere, moveMenu, MOVABLE, nextWorkDay, workDays, bootSettings,
     Q, A, CFG, STATUS, SKIP_REASONS, CREWS, HOME_ROUTE, homeRoute, cleanTitle, stopTitle, stopSub, routeLegs, staticMapUrl, el, btn, link, ext, chip, pill, timeRange, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
     mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, clockDo, loadToday, position, clockedIn: () => !!clockOn(clock), openSheet, closeSheet, render, swr, prefetch, showNotice, hideNotice,
     navSeq: () => navSeq,
