@@ -60,12 +60,43 @@
     if (sessionValid() && sess.email) return lc(sess.email);
     return tokenEmail() || (isMock ? 'mock:' + (window.WWHMock ? window.WWHMock.getRole() : '') : '');
   }
-  function bumpAuth(why) {
+  function bumpAuth(why, remote) {
     authGen++;
     exchanging = null;
     clearCache();
-    emit('wwh:principal', { email: principal(), gen: authGen, why });
+    if (!remote) publishGen(why);   // pass 20 (H8): every other open tab of this browser follows
+    emit('wwh:principal', Object.assign({ email: principal(), gen: authGen, why }, remote ? { remote: true } : {}));
   }
+  /* Pass 20 (H8, Codex 2026-12-06b: "generations page-local; another open tab keeps credentials"): the identity generation is shared by every
+   * tab of this browser. bumpAuth writes wwh.authGen = {g, why, at} to localStorage; the other tabs get a 'storage' event, and a tab that sees
+   * a generation it did not make drops the Google token and the Hub session it holds IN MEMORY, reads them again from localStorage (after a
+   * sign-out: none; after another account signed in: that person's token) and starts a generation of its own (caches emptied, replies still
+   * in flight thrown away, the queue stops: the same clean-up as a change made in this tab). wwh:principal says why: 'signed_out_elsewhere'
+   * or 'account_changed', with remote: true. localStorage.clear() (key null) counts as a sign-out. */
+  const AUTHGEN_KEY = 'wwh.authGen';
+  const readShared = () => { try { const v = JSON.parse(localStorage.getItem(AUTHGEN_KEY) || 'null'); return v && v.g ? v : null; } catch (e) { return null; } };
+  let sharedGen = (readShared() || {}).g || '';
+  function publishGen(why) {
+    sharedGen = uuid();
+    try { localStorage.setItem(AUTHGEN_KEY, JSON.stringify({ g: sharedGen, why: String(why || ''), at: Date.now() })); } catch (e) { /* private mode: this tab only */ }
+  }
+  function adoptStored(why) {
+    token = ''; exp = 0; sess = null; exchanging = null;   // nothing this tab held in memory survives
+    try { const s0 = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); if (s0 && s0.token) sess = s0; } catch (e) { /* ignore */ }
+    let t = ''; try { t = localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { /* ignore */ }
+    if (t) { token = t; exp = isMock ? Date.now() + 3600e3 : (claims(t).exp || 0) * 1000; }
+    if (sess && (!sess.email || (tokenEmail() && lc(sess.email) !== tokenEmail()))) sess = null;
+    const out = why === 'signed_out' || (!token && !sess);
+    bumpAuth(out ? 'signed_out_elsewhere' : 'account_changed', true);
+    if (!out && hasValidToken()) emit('wwh:token', { email: tokenEmail() || (sess ? lc(sess.email) : ''), remote: true });
+  }
+  window.addEventListener('storage', e => {
+    if (!ready || (e.storageArea && e.storageArea !== localStorage) || (e.key !== AUTHGEN_KEY && e.key !== null)) return;
+    const v = readShared(), g = v ? v.g : '';
+    if (g === sharedGen) return;
+    sharedGen = g;
+    adoptStored(v ? v.why : 'signed_out');
+  });
   // Perf pass: every call's wall time (total) next to the server's own ms and reads; Settings shows the last 20.
   const CALL_LOG_MAX = 100, callLog = [];
   // Pass 15: + bytes (reply size) and screen (the hash's first part when the call was made), for the per-screen Performance summary.
@@ -481,7 +512,7 @@
 
   window.WWHApi = { call, uuid, isMock, setToken, hasValidToken, renderButton, signOut, errText, normErr, calls: () => callLog.slice(), byScreen, inflight: () => inflight,
     keyOf, cacheGet, cachePut, fetchFor, prime, peek, invalidate, clearCache, purge, forceFresh, forced, isFresh, FRESH_MS, rev, gen: () => gen,
-    principal, takePrimed, authGen: () => authGen, TIMEOUTS, revokePending, revokeIsPending, pendingRevokes, utf8, denied,
+    principal, takePrimed, authGen: () => authGen, sharedGen: () => sharedGen, TIMEOUTS, revokePending, revokeIsPending, pendingRevokes, utf8, denied,
     email: () => (isMock ? '' : String(claims(token).email || (sess && sess.email) || '').toLowerCase()),
     session: () => (sess ? { session_id: sess.session_id, expires_at: sess.expires_at, valid: sessionValid() } : null), useSessions };
 })();

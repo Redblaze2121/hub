@@ -119,9 +119,42 @@
         sub: isTask(s) ? 'Task' + (s.visit.est_minutes ? ' · ' + s.visit.est_minutes + ' min' : '') + (s.visit.notes ? ' · ' + s.visit.notes : '') : stopSub(s) || 'No address',
         extra: isTask(s) ? null : [distSpan(s), mediaBadge(s)], pill: stopPill(s.visit), acts: stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null, after: quickActs(s) })));
     // pass 16: Route from here (the phone's position, the next 9 stops still to do, the shop); Open whole route stays for planning
-    screen('Route', head, r.note || null, U.routeFromHere(stops, shownStatus), routeLinks, body, btn('Refresh', refresh, 'btn-ghost'));
+    screen('Route', head, r.note || null, U.routeFromHere(stops, shownStatus), routeLinks, body, moreBlock(today), btn('Refresh', refresh, 'btn-ghost'));
     if (U.geoSample) U.geoSample();   // pass 11: one position read for the distances (clocked in, permission already given)
   }
+
+  /* ---------- pass 20 (L4): a route cut at the server's reply cap ----------
+   * getToday answered truncated: true + next_from: Route says "Showing first N stops — pull to load more"; pulling up at the end of the list
+   * (or the Load more button) asks getToday {date, from: next_from} and adds those stops to the saved route (they stay through a refresh). */
+  function moreBlock(t) {
+    if (!t || !t.truncated || U.crewView()) return null;
+    const n = (t.stops || []).length;
+    return el('div', { class: 'card', id: 'route-more-box' }, el('p', { class: 'note', id: 'route-more-note', role: 'status' }, 'Showing first ' + n + ' stops — pull to load more'),
+      btn('Load more stops', loadMoreStops, 'btn-ghost', { id: 'route-more', 'aria-describedby': 'route-more-note' }));
+  }
+  let loadingMore = null;
+  function loadMoreStops() {
+    if (loadingMore) return loadingMore;
+    loadingMore = (async () => {
+      const t0 = await Q.kvGet('today');
+      if (!t0 || !t0.truncated || t0.date !== U.me().today) return;
+      const b = document.getElementById('route-more'); if (b) { b.disabled = true; b.textContent = 'Loading…'; }
+      const res = await A.call('getToday', { date: t0.date, from: t0.next_from });
+      if (!res.ok) { if (b) { b.disabled = false; b.textContent = 'Load more stops'; } return toast('Could not load more stops: ' + errMsg(res.error)); }
+      const have = {}; t0.stops.forEach(st => { if (st.visit) have[st.visit.visit_id] = 1; });
+      const add = U.scrub(res.data.stops || []).filter(st => st.visit && !have[st.visit.visit_id]), cut = res.data.truncated === true;
+      const snap = Object.assign({}, t0, { stops: t0.stops.concat(add), truncated: cut, next_from: cut ? res.data.next_from : null, more_loaded: true });
+      await Q.kvSet('today', snap);
+      today = snap;
+      if (/^#\/(route|today)/.test(location.hash) || !location.hash) drawRoute({ snap, fresh: true });
+    })().finally(() => { loadingMore = null; });
+    return loadingMore;
+  }
+  // the pull: a finger dragged up at least 60 px while the page is already at its end, with the Load more box on screen
+  let pullY = null;
+  const atEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
+  window.addEventListener('touchstart', e => { pullY = document.getElementById('route-more') && atEnd() && e.touches[0] ? e.touches[0].clientY : null; }, { passive: true });
+  window.addEventListener('touchend', e => { const t = e.changedTouches && e.changedTouches[0]; if (pullY !== null && t && pullY - t.clientY >= 60 && atEnd()) loadMoreStops(); pullY = null; }, { passive: true });
 
   /* ---------- pass 12: Start / Done / Skip right on the Route row (the same events and skip reasons as the Job screen) ---------- */
   function quickActs(s) {

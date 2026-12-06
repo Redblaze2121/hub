@@ -1494,12 +1494,30 @@
    * -> {sent, failed, skipped, results:[{invoice_id, delivery_state, error}]}. */
   const WAITING_TEXT = 'Approved · waiting to send';
   function readyRowEl(r) {
-    return el('li', { 'data-invoice': r.invoice_id }, el('a', { class: 'stop', href: '#/invoice/' + encodeURIComponent(r.invoice_id) },
+    const ch = chStates(r), blocked = ch.email === 'Blocked' || ch.text === 'Blocked';
+    return el('li', { 'data-invoice': r.invoice_id, 'data-email-state': ch.email, 'data-text-state': ch.text }, el('a', { class: 'stop', href: '#/invoice/' + encodeURIComponent(r.invoice_id) },
       el('span', { class: 'stop-main' }, el('strong', {}, r.client_name || r.client_id),
         el('span', { class: 'muted' }, (r.invoice_num ? '#' + r.invoice_num + ' · ' : '') + money(r.total_cents) + (r.send_to_email ? ' · to ' + r.send_to_email : ' · no email address')),
-        r.delivery_state === 'Failed' ? el('span', { class: 'error small' }, 'Last send failed') : null,
-        r.delivery_state === 'Blocked' ? el('span', { class: 'error small rts-blocked' }, 'Blocked: ' + (r.delivery_reason || BLOCKED_WHY)) : null),
-      el('span', { class: 'chip chip-planned waiting-send' }, WAITING_TEXT)));
+        chLines(ch, 'rts')),
+      blocked ? el('span', { class: 'chip chip-skipped blocked-tap' }, BLOCKED_TAP) : el('span', { class: 'chip chip-planned waiting-send' }, WAITING_TEXT)));
+  }
+  /* Pass 20 (Codex Medium, invoice delivery): the email and the pay-link text are recorded apart on the invoice: email_state / text_state
+   * ('' | Pending | Sending | Sent | Failed | Blocked | Uncertain) with email_reason / text_reason; sent_by_hub_at / texted_at only on success.
+   * A Blocked one is never picked up by the scheduled sweeps: a person's tap (Send in Ready to send, Send again on the invoice, Resend) sends it
+   * once the recipient is allowed. An older reply without them: the email follows delivery_state, the text follows texted_at. */
+  const BLOCKED_TAP = 'Blocked — tap again when allowed';
+  function chStates(i, dv) {
+    dv = dv || {};
+    const email = i.email_state ? i.email_state : (dv.state || i.delivery_state || (i.sent_by_hub_at ? 'Sent' : ''));
+    const text = i.text_state ? i.text_state : (i.texted_at ? 'Sent' : '');
+    return { email, text, email_reason: i.email_reason || dv.reason || i.delivery_reason || '', text_reason: i.text_reason || dv.text_reason || '' };
+  }
+  // the problem lines of a row (list, Ready to send): one per channel, only when it needs a person
+  function chLines(ch, pre) {
+    const line = (c, st, why) => st === 'Blocked' ? el('span', { class: 'error small ' + pre + '-blocked' + (c === 'text' ? '-text' : ''), 'data-ch': c }, (c === 'email' ? 'Email' : 'Text') + ' blocked: ' + (why || BLOCKED_WHY))
+      : st === 'Failed' ? el('span', { class: 'error small ' + pre + '-failed', 'data-ch': c }, (c === 'email' ? 'Email' : 'Text') + ' failed' + (why ? ': ' + why : ''))
+        : st === 'Uncertain' && c === 'email' ? el('span', { class: 'error small' }, 'Email uncertain: check before resending') : null;
+    return [line('email', ch.email, ch.email_reason), line('text', ch.text, ch.text_reason)];
   }
   function readySheet(rows, totalCents, done) {
     const opener = document.activeElement, pick = {};
@@ -1541,15 +1559,30 @@
   const DELIVERY_TEXT = { Pending: 'Not sent yet', Sending: 'Sending now…', Sent: 'Sent', Failed: 'Send failed', Uncertain: 'Uncertain: check the Sent folder before resending',
     Blocked: 'Blocked' };   // pass 19: the outbound guard (test mode) held it back
   const BLOCKED_WHY = 'test mode — recipient not on the test list';
-  function deliveryBlock(d) {
-    const i = d.invoice, dv = d.delivery || {}, state = dv.state || i.delivery_state || '';
-    if (!state) return null;
+  function deliveryBlock(d, reload) {
+    const i = d.invoice, dv = d.delivery || {}, ch = chStates(i, dv), state = ch.email, tstate = ch.text;
+    if (!state && !tstate) return null;
     const task = dv.task_id || i.delivery_task_id || '';
     const waiting = state !== 'Blocked' && (dv.waiting_tap || (i.status === 'Approved' && i.approved_by === 'auto' && state !== 'Sent'));
-    return el('div', { class: 'card', id: 'inv-delivery', 'data-state': state },
-      kv('Email', (waiting && state !== 'Uncertain' ? WAITING_TEXT : DELIVERY_TEXT[state] || state) + (dv.claimed_at && state !== 'Pending' ? ' · ' + fmtWhen(dv.claimed_at) : '')),
+    // pass 20: an auto-approved invoice that was blocked is sent again by a person's tap here (the server re-checks the test list)
+    const again = state === 'Blocked' && i.status === 'Approved' && !i.sent_by_hub_at ? btn('Send again', async () => {
+      if (!confirm('Email this invoice now? If the recipient is still not allowed it stays Blocked.')) return;
+      again.disabled = true;
+      const res = await A.call('sendApprovedInvoices', { invoice_ids: [i.invoice_id] });
+      again.disabled = false;
+      if (!res.ok) return toast(errMsg(res.error));
+      toast(res.data.blocked ? 'Still blocked (test mode)' : res.data.sent ? 'Sent' : 'Not sent' + (res.data.results && res.data.results[0] && res.data.results[0].error ? ': ' + res.data.results[0].error : ''));
+      A.forceFresh(); if (reload) reload();
+    }, 'btn-primary', { id: 'inv-send-again', 'aria-describedby': 'inv-blocked' }) : null;
+    return el('div', { class: 'card', id: 'inv-delivery', 'data-state': state, 'data-text-state': tstate },
+      state ? el('div', { id: 'inv-email-state', 'data-state': state }, kv('Email', (waiting && state !== 'Uncertain' ? WAITING_TEXT : DELIVERY_TEXT[state] || state) +
+        (state === 'Sent' && i.sent_by_hub_at ? ' · ' + fmtWhen(i.sent_by_hub_at) : dv.claimed_at && state !== 'Pending' ? ' · ' + fmtWhen(dv.claimed_at) : ''))) : null,
+      tstate ? el('div', { id: 'inv-text-state', 'data-state': tstate }, kv('Text', (DELIVERY_TEXT[tstate] || tstate) + (tstate === 'Sent' && i.texted_at ? ' · ' + fmtWhen(i.texted_at) : ''))) : null,
       waiting && state !== 'Uncertain' ? el('p', { class: 'muted small' }, 'The autopilot approved it; it goes out when someone taps Send in Approvals.') : null,
-      state === 'Blocked' ? el('p', { class: 'note small', id: 'inv-blocked' }, 'Not emailed: ' + (dv.reason || i.delivery_reason || BLOCKED_WHY) + '. It can be sent once the owner switches the Hub to live.') : null,
+      state === 'Blocked' ? el('p', { class: 'note small', id: 'inv-blocked' }, 'Not emailed: ' + (ch.email_reason || BLOCKED_WHY) + '. ' + BLOCKED_TAP + '.') : null,
+      tstate === 'Blocked' ? el('p', { class: 'note small', id: 'inv-blocked-text' }, 'Not texted: ' + (ch.text_reason || BLOCKED_WHY) + '. ' + BLOCKED_TAP + (i.status === 'Approved' ? '.' : ' (Resend).')) : null,
+      tstate === 'Failed' ? el('p', { class: 'note small', id: 'inv-text-failed' }, 'The text did not go: ' + (ch.text_reason || 'see the timeline') + '.') : null,
+      again,
       state === 'Uncertain' ? el('p', { class: 'note small', id: 'inv-uncertain' }, 'The Hub started this email but never heard back. It is not sent again by itself. Look in the business Gmail Sent folder: if it is not there, tap Resend.') : null,
       state === 'Uncertain' && task ? el('a', { href: '#/tasks/all', class: 'btn btn-ghost', id: 'inv-delivery-task', 'data-task': task }, 'Task: verify the email went out (' + task + ') ›') : null);
   }
@@ -1565,9 +1598,8 @@
         el('span', { class: 'muted' }, invLabel(i) + ' · ' + money(i.amount_due_cents !== '' && UNPAID.indexOf(i.status) >= 0 ? i.amount_due_cents : i.total_cents) +
           (i.source === 'yardbook_history' ? (i.yb_invoice_date ? ' · ' + i.yb_invoice_date : '') : (i.due_date ? ' · due ' + i.due_date : '')) + (i.days_past_due ? ' · ' + i.days_past_due + ' d late' : '')),
         i.hold_reason ? el('span', { class: 'reasons' }, i.hold_reason) : null, i.last_error ? el('span', { class: 'error small' }, i.last_error) : null,
-        i.status === 'Approved' && i.approved_by === 'auto' && !i.sent_by_hub_at && i.delivery_state !== 'Sent' ? el('span', { class: 'muted small waiting-send' }, WAITING_TEXT) : null,   // pass 18 (C1)
-        i.delivery_state === 'Uncertain' ? el('span', { class: 'error small' }, 'Email uncertain: check before resending') : null,
-        i.delivery_state === 'Blocked' ? el('span', { class: 'error small inv-blocked' }, 'Blocked: ' + (i.delivery_reason || BLOCKED_WHY)) : null), chip(i.status)));
+        i.status === 'Approved' && i.approved_by === 'auto' && !i.sent_by_hub_at && ['Sent', 'Blocked'].indexOf(chStates(i).email) < 0 ? el('span', { class: 'muted small waiting-send' }, WAITING_TEXT) : null,   // pass 18 (C1)
+        chLines(chStates(i), 'inv')), chip(i.status)));   // pass 20: email and text apart
   }
   const UNPAID = ['Open', 'Processing', 'Returned'];
 
@@ -1785,7 +1817,7 @@
           : (d.send && d.send.to && i.status === 'Approved' ? kv('Sends to', d.send.to + ' (when it goes to Stripe)') : null),
         d.send && d.send.texted_at ? kv('Texted to', d.send.phone + ' at ' + fmtWhen(d.send.texted_at) + (d.send.text_count > 1 ? ' · ' + d.send.text_count + ' texts' : '')) : (d.send && d.send.text && i.status === 'Approved' ? kv('Texts', d.send.phone + ' (when it goes to Stripe)') : null),
         i.collection === 'ChargeAutomatically' ? kv('Autopay', 'charged to the saved method') : null),
-      deliveryBlock(d),   // pass 18 (H5, C1)
+      deliveryBlock(d, reload),   // pass 18 (H5, C1); pass 20: email and text apart
       el('div', { class: 'card totals', id: 'inv-totals' }, kv('Subtotal', money(i.subtotal_cents)), Number(i.discount_cents) ? kv('Credits', '-' + money(i.discount_cents)) : null,
         kv(i.stripe_invoice_id ? 'Tax (Stripe)' : 'Tax (estimate)', money(i.tax_cents)), kv('Total', money(i.total_cents)), kv('Paid', money(i.amount_paid_cents || 0)), kv('Balance due', money(i.amount_due_cents))),
       d.links.hosted_url || d.links.pdf_url ? el('div', { class: 'grid2' }, d.links.hosted_url ? ext('Open Stripe invoice', d.links.hosted_url, 'btn btn-ghost') : null,

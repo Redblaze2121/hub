@@ -41,6 +41,11 @@
       msg, el('div', { class: 'grid2' }, build, link('Message templates', '#/reminders/templates', 'btn btn-ghost')));
   }
 
+  /* Pass 20 (Codex Medium): a message the outbound guard held back (status Blocked) is never sent by a scheduled run; a person's tap sends it
+   * again once its recipient is allowed: "Send N blocked again" (sendReminderBatch {batch_id, retry_blocked: true}, also on a batch already
+   * Sent). Still not allowed: it stays Blocked. */
+  const BLOCKED_TAP = 'Blocked — tap again when allowed';
+  const blockedHint = it => (it.status === 'Blocked' ? el('p', { class: 'note small rem-blocked-tap', 'data-item': it.item_id }, BLOCKED_TAP) : null);
   function itemRow(it, batch, reload) {
     const draft = batch.status === 'Draft';
     const toggle = draft && (it.status === 'Draft' || it.status === 'Skipped') ? btn(it.status === 'Draft' ? 'Skip' : 'Include', async () => {
@@ -52,6 +57,7 @@
       el('div', { class: 'row between' }, el('strong', {}, it.client_name), el('span', {}, chip(it.status), toggle)),
       el('div', { class: 'muted small' }, (KIND[it.kind] || it.kind) + ' · ' + it.channel + (it.to_email && it.channel !== 'Text' ? ' · ' + it.to_email : '') + (it.to_phone && it.channel !== 'Email' ? ' · ' + phone(it.to_phone) : '') +
         (it.result ? ' · ' + it.result : '')),
+      blockedHint(it),
       el('details', {}, el('summary', {}, 'Preview'),
         it.email_subject ? [el('p', {}, el('strong', {}, it.email_subject)), el('pre', { class: 'msg-preview' }, it.email_text)] : null,
         it.text ? [el('p', { class: 'muted small' }, 'Text message'), el('pre', { class: 'msg-preview' }, it.text)] : null));
@@ -79,6 +85,7 @@
     return el('li', { class: 'rem-item coll-item', 'data-item': it.item_id },
       el('div', { class: 'row between' }, el('label', { class: 'check-mini', for: cid }, cb, el('strong', {}, it.client_name)), chip(it.status)),
       el('div', { class: 'muted small' }, what + (it.result ? ' · ' + it.result : '')),
+      blockedHint(it),
       el('ul', { class: 'plain coll-chs', 'aria-label': 'Messages for ' + it.client_name }, email, text));
   }
 
@@ -98,6 +105,16 @@
       toast(res.data.already ? 'Already sent' : 'Sent ' + res.data.sent + (res.data.blocked ? ', ' + res.data.blocked + ' blocked (test mode)' : '') + (res.data.failed ? ', ' + res.data.failed + ' failed' : '') + (res.data.skipped ? ', ' + res.data.skipped + ' skipped' : ''));
       A.forceFresh(); reload();
     }, 'btn-primary', { id: 'rem-send', disabled: !ready.length }) : null;
+    const blocked = items.filter(i => i.status === 'Blocked');
+    const retry = blocked.length && b.status !== 'Cancelled' ? btn('Send ' + blocked.length + ' blocked again', async () => {
+      if (!confirm('Send the ' + blocked.length + ' blocked message(s) again now? Any whose recipient is still not allowed stays Blocked.')) return;
+      retry.disabled = true;
+      const res = await A.call('sendReminderBatch', { batch_id: id, retry_blocked: true });
+      if (!res.ok) { retry.disabled = false; return fill(msg, errBox(res.error)); }
+      toast('Sent ' + (res.data.sent || 0) + (res.data.blocked ? ', ' + res.data.blocked + ' still blocked (test mode)' : '') + (res.data.failed ? ', ' + res.data.failed + ' failed' : ''));
+      A.forceFresh(); reload();
+    }, 'btn-primary', { id: 'rem-retry', 'aria-describedby': 'rem-blocked-note' }) : null;
+    const wave = b.kind === 'PriceNotice' && blocked.length ? el('p', { class: 'note', id: 'rem-wave-wait' }, 'The price change waits on ' + blocked.length + ' blocked notice' + (blocked.length === 1 ? '' : 's') + ': it stays pending until each is sent (or waived).') : null;
     const cancel = b.status === 'Draft' ? btn('Cancel batch', async () => {
       if (!confirm('Cancel this batch? Nothing in it will be sent.')) return;
       const res = await A.call('cancelReminderBatch', { batch_id: id });
@@ -109,8 +126,9 @@
       el('p', { class: 'muted small' }, 'Built ' + b.date + (b.sent_at ? ' · sent ' + fmtWhen(b.sent_at) + ' by ' + (b.sent_by || '') : '') + ' · ' + ready.length + ' ready of ' + items.length)),
       needText && !r.data.texting_ready ? el('p', { class: 'note', id: 'rem-text-off' }, 'Texts will not go out: ' + (r.data.texting_why || 'texting is off') + '. Email messages still send.') : null,
       coll ? el('p', { class: 'muted small', id: 'coll-help' }, 'The collections run drafted these; nothing has gone out. Untick a client to leave them out, then tap Send. A reminder step is recorded only when its message is sent.') : null,
+      blocked.length ? el('p', { class: 'note small', id: 'rem-blocked-note', role: 'status' }, blocked.length + ' blocked by test mode. ' + BLOCKED_TAP + '.') : null, wave,
       items.length ? el('ul', { class: 'plain', id: 'rem-items' }, items.map(it => (coll ? collRow : itemRow)(it, b, reload))) : el('p', { class: 'muted' }, 'No messages.'),
-      msg, el('div', { class: 'grid2' }, send, cancel), link('‹ Reminders', '#/reminders', 'btn btn-ghost'));
+      msg, el('div', { class: 'grid2' }, send, retry, cancel), link('‹ Reminders', '#/reminders', 'btn btn-ghost'));
   }
 
   async function templates() {
@@ -208,7 +226,8 @@
       el('p', { class: 'muted small' }, 'A price wave raises agreement prices from one date. Preview, create, build the notice letters (they wait in Reminders until you tap Send batch), then it applies on its effective date. Revert works until a visit is done at the new price.'),
       r.data.waves.length ? el('ul', { class: 'plain stops', id: 'pw-list' }, r.data.waves.map(w => el('li', {}, el('a', { class: 'stop', href: '#/pricing/' + encodeURIComponent(w.wave_id) },
         el('span', { class: 'stop-main' }, el('strong', {}, w.wave_id + ' · ' + w.name), el('span', { class: 'muted' }, (w.kind === 'Catalog' ? 'Catalog · ' : '') + (w.pct_bp ? (w.pct_bp / 100) + '%' : money(w.flat_cents)) + ' from ' + w.effective_date),
-          churn(w) ? el('span', { class: 'muted small' }, churn(w)) : null), chip(w.status))))) : el('p', { class: 'muted', id: 'pw-list' }, 'No price waves yet.'),
+          churn(w) ? el('span', { class: 'muted small' }, churn(w)) : null,
+          Number(w.notices_blocked) > 0 && ['Draft', 'Pending'].indexOf(w.status) >= 0 ? el('span', { class: 'error small pw-row-blocked' }, 'Waiting on ' + w.notices_blocked + ' blocked notice' + (Number(w.notices_blocked) === 1 ? '' : 's')) : null), chip(w.status))))) : el('p', { class: 'muted', id: 'pw-list' }, 'No price waves yet.'),
       el('h2', {}, 'New price wave'), el('div', { class: 'card', id: 'pw-form' }, field('Name', f.name), el('div', { class: 'grid2 tight' }, field('Change', f.how), field('Amount', f.amt)),
         el('label', { class: 'check' }, f.round, ' Round new prices to whole dollars'),
         el('fieldset', { class: 'plain' }, el('legend', {}, 'Agreement kinds'), KINDS.map((k, i) => el('label', { class: 'check' }, f.kinds[i], ' ' + k))),
@@ -217,6 +236,13 @@
       out, link('Bulk change by catalog item ›', '#/pricing/catalog', 'btn btn-ghost', { id: 'pw-catalog-link' }));
   }
 
+  /* Pass 20 (Codex Medium): a wave becomes Noticed only when every required notice is Sent or waived; a blocked notice keeps it pending.
+   * getPriceWave.notices = {required, sent, waived, blocked, failed, waiting}; listPriceWaves rows carry notices_blocked. */
+  function waveWait(w, d) {
+    const n = Number((d.notices && d.notices.blocked) || 0);
+    if (!n || ['Draft', 'Pending'].indexOf(w.status) < 0) return null;
+    return el('p', { class: 'note', id: 'pw-blocked', role: 'status' }, 'Waiting on ' + n + ' blocked notice' + (n === 1 ? '' : 's') + ': the wave stays pending until ' + (n === 1 ? 'it is' : 'they are') + ' sent. ' + BLOCKED_TAP + ', in the notice letters.');
+  }
   async function wavePage(id) {
     screen('Pricing', el('p', { class: 'muted' }, 'Loading…'));
     const r = await A.call('getPriceWave', { wave_id: id });
@@ -241,6 +267,7 @@
           (w.applied_at ? ' · applied ' + String(w.applied_at).slice(0, 10) : '') + (w.reverted_at ? ' · reverted ' + String(w.reverted_at).slice(0, 10) : '')),
         churn(w) ? el('p', { id: 'pw-churn' }, churn(w)) : null,
         (w.cancel_reasons || []).length ? el('ul', { class: 'plain small', id: 'pw-reasons' }, w.cancel_reasons.map(x => el('li', {}, x.date + ' · ' + x.agreement_id + ' · ' + (x.reason || 'no reason')))) : null),
+      waveWait(w, d),
       w.status === 'Draft' && w.kind === 'Wave' && w.effective_date > d.today ? el('p', { class: 'note small' }, 'Applies by itself on ' + w.effective_date + ' once the notice letters are sent.') : null,
       el('h2', {}, d.changes.length ? 'Changes' : 'Would change'), rows.length ? changeTable(rows, 'pw-changes') : el('p', { class: 'muted' }, 'Nothing.'),
       msg, acts.length ? el('div', { class: 'grid2' }, acts) : null, link('‹ Pricing', '#/pricing', 'btn btn-ghost'));

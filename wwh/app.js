@@ -424,6 +424,20 @@
    * getToday with an IndexedDB copy for offline use (crew route snapshot). A snapshot under a minute old is used as is
    * (tab switches cost no call) unless opts.force; the bootstrap call fills it on app open (A.prime).
    */
+  /* Pass 20 (L4): the saved route from a getToday reply. Over the server's reply cap the stop list comes cut: truncated: true and next_from
+   * (Route says "Showing first N stops — pull to load more" and asks getToday {date, from: next_from}). Stops already loaded that way stay
+   * when the first part is asked again the same day (a refresh), so a stop the crew opened never drops out of the saved route. */
+  function todaySnap(d, old) {
+    const cut = d.truncated === true;
+    const snap = { date: d.date, stops: scrub(d.stops || []), by_crew: d.by_crew || null, up_next: d.up_next || [], on_the_way: d.on_the_way === true, fetched_at: new Date().toISOString(),
+      truncated: cut, next_from: cut && d.next_from !== undefined ? d.next_from : null };
+    if (cut && old && old.date === snap.date && old.more_loaded) {
+      const have = {}; snap.stops.forEach(st => { if (st.visit) have[st.visit.visit_id] = 1; });
+      const extra = (old.stops || []).filter(st => st.visit && !have[st.visit.visit_id]);
+      if (extra.length) Object.assign(snap, { stops: snap.stops.concat(extra), truncated: old.truncated === true, next_from: old.next_from, more_loaded: true });
+    }
+    return snap;
+  }
   async function loadToday(date, opts) {
     const own = !date || date === me.today;
     if (own && !(opts && opts.force) && !A.forced()) {
@@ -432,7 +446,7 @@
     }
     const res = await A.fetchFor('getToday', date ? { date } : {});
     if (res.ok) {
-      const snap = { date: res.data.date, stops: scrub(res.data.stops || []), by_crew: res.data.by_crew || null, up_next: res.data.up_next || [], on_the_way: res.data.on_the_way === true, fetched_at: new Date().toISOString() };
+      const snap = todaySnap(res.data, own ? await Q.kvGet('today').catch(() => null) : null);
       if (own) await Q.kvSet('today', snap);
       return { snap, fresh: true };
     }
@@ -692,7 +706,7 @@
     setOutbound(d.outbound_mode !== undefined ? d : d.settings);   // pass 19: the outbound guard (test / live)
     await Q.kvSet('me', Object.assign({}, d.me, { principal: A.principal() }));   // pass 19 (H8): the snapshot says whose it is
     if (d.today && d.me.role === 'Crew') {
-      await Q.kvSet('today', { date: d.today.date, stops: scrub(d.today.stops || []), by_crew: null, up_next: d.today.up_next || [], on_the_way: d.today.on_the_way === true, fetched_at: new Date().toISOString() });
+      await Q.kvSet('today', Object.assign(todaySnap(d.today, await Q.kvGet('today').catch(() => null)), { by_crew: null }));
     }
     if (d.timesheet && d.me.role === 'Crew') { serverMins = d.timesheet.total_minutes; drawClock(); }
     if (!known) return;
@@ -742,10 +756,19 @@
   }
   let switching = null;
   window.addEventListener('wwh:principal', e => {
-    if (!e.detail || e.detail.why !== 'account_changed' || !me) return;
+    const why = e.detail && e.detail.why;
+    /* Pass 20 (H8): Sign out in another tab of this browser signs this tab out too (api.js dropped the token and session it held in memory):
+     * the queue stops, the screens forget the person, the sign-in screen says why. Nothing is revoked from here (the other tab did that). */
+    if (why === 'signed_out_elsewhere') {
+      const was = !!me;
+      switching = forgetPerson().then(() => { switching = null; if (was) { location.hash = ''; signInScreen(signedOutElsewhereMsg); } });
+      return;
+    }
+    if (why !== 'account_changed' || !me) return;
     switching = forgetPerson().then(() => { switching = null; });
-    toast('Another Google account signed in: starting over as that person');
+    toast(e.detail.remote ? 'Another Google account signed in (in another tab): starting over as that person' : 'Another Google account signed in: starting over as that person');
   });
+  const signedOutElsewhereMsg = 'You signed out in another tab, so this tab is signed out too.';
   window.addEventListener('wwh:token', async () => {
     if (switching) await switching;
     if (!me) afterSignIn(); else { banner.hidden = true; Q.flush(); }
@@ -795,7 +818,7 @@
 
   Object.assign(U, { setOutbound, outbound: () => outbound, crewUi, crewView: () => crewView, setNavCounts, navCounts: () => navCounts, vrow, routeFromHere, moveMenu, MOVABLE, nextWorkDay, workDays, bootSettings,
     Q, A, CFG, STATUS, SKIP_REASONS, CREWS, HOME_ROUTE, homeRoute, cleanTitle, stopTitle, stopSub, routeLegs, staticMapUrl, el, btn, link, ext, chip, pill, timeRange, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
-    mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, clockDo, loadToday, position, clockedIn: () => !!clockOn(clock), openSheet, closeSheet, render, swr, prefetch, showNotice, hideNotice,
+    mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, clockDo, loadToday, todaySnap, position, clockedIn: () => !!clockOn(clock), openSheet, closeSheet, render, swr, prefetch, showNotice, hideNotice,
     navSeq: () => navSeq,
     me: () => me, sync: () => sync, onEnter: f => enterHooks.push(f) });
   document.addEventListener('DOMContentLoaded', boot);
