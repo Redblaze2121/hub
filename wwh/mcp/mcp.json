@@ -254,6 +254,19 @@
    }
   },
   {
+   "name": "createRule",
+   "description": "Add a recurring job with its own start / end dates (not from an estimate): makes one Active agreement line as its price and the visits for the next weeks. {property_id, title, item_id?, price_cents, frequency, interval_days?, effective_from, effective_to?, weekday?, crew?, est_minutes?} -> {rule, agreement_id, visits_created} [writes]",
+   "roles": [
+    "Office",
+    "Owner"
+   ],
+   "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "deleteAgreement",
    "description": "Delete a Draft estimate. {agreement_id} [writes]",
    "roles": [
@@ -916,7 +929,7 @@
   },
   {
    "name": "listRules",
-   "description": "Recurring rules for a property or client (default all Active). {property_id? | client_id?} [read only]",
+   "description": "Recurring rules for a property or client (default all Active), optionally by catalog item, crew, title words or the rules running on a day. {property_id? | client_id?, item_id?, crew?, title_contains?, active_on?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -1222,6 +1235,19 @@
    }
   },
   {
+   "name": "seasonAdjust",
+   "description": "Lengthen or shorten a season for the rules a filter matches: weeks (+2 / -1) or a new last day. Agents: dry_run only (preview); a person applies it. {filter: {rule_ids?, item_id?, crew?, frequency?, title_contains?, client_id?}, weeks? | effective_to?, dry_run} [writes]",
+   "roles": [
+    "Office",
+    "Owner"
+   ],
+   "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "sendAgreement",
    "description": "Make the client quote link (agents: via link only, never email). {agreement_id, via: \"link\"} [writes]",
    "roles": [
@@ -1276,6 +1302,19 @@
   {
    "name": "setRouteOrder",
    "description": "Save a crew's route order for a day. {date, crew, visit_ids} [writes]",
+   "roles": [
+    "Office",
+    "Owner"
+   ],
+   "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "setRuleDates",
+   "description": "Change a recurring rule's start / end (effective_to '' = no end); only Planned future visits are added / removed, a done or billed visit outside the new dates refuses it. {rule_id, effective_from?, effective_to?} [writes]",
    "roles": [
     "Office",
     "Owner"

@@ -190,22 +190,28 @@
 
   /* ======================= property page section ======================= */
 
+  // pass 22: "County parcel lookup failed: <why>" on the measurement card (the Estimate tap, or the last lookup the server kept: parcel.last_error)
+  const parcelErr = (e, at) => el('p', { class: 'error small', role: 'alert', id: 'parcel-error' }, 'County parcel lookup failed' + (at ? ' (' + fmtWhen(at) + ')' : '') + ': ' + errMsg(e) +
+    (/PARCEL_SERVICE_URL|not JSON|HTML/i.test(errMsg(e)) ? '' : '. Check the parcel service in Settings → Property intelligence.'));
   function measureCard(d, reload) {
-    const m = d.measure, src = m.source;
+    const m = d.measure, src = m.source, pl = d.parcel || {};
+    const perr = el('div', { id: 'parcel-error-box' }, pl.last_error ? parcelErr({ message: String(pl.last_error) }, pl.last_error_at || '') : null);
     const reset = btn(src === 'Parcel' || !src ? 'Estimate from parcel' : 'Reset to parcel estimate', async () => {
       const replacing = src && src !== 'Parcel';
       if (replacing && !confirm('Replace the ' + (SRC_LABEL[src] || src).toLowerCase() + ' numbers with the county parcel estimate? The drawn shapes, beds and hardscape are cleared.')) return;
       reset.disabled = true;
+      fill(perr);
       const res = await A.call('estimateProperty', { property_id: d.property_id, reset: !!replacing });
       reset.disabled = false;
-      if (!res.ok) return toast(errMsg(res.error));
+      // pass 22 (BUILD_BRIEF_PASS22 Part 1): a county answer that is not JSON or is an error JSON is shown ON the card, not only a passing toast
+      if (!res.ok) return fill(perr, parcelErr(res.error.message ? res.error : { message: errMsg(res.error) }, ''));
       toast('Parcel estimate: turf ' + sqft(res.data.result.turf_sqft)); reload(res.data.intel);
     }, 'btn-ghost', { id: 'parcel-estimate', disabled: !d.parcel.service || undefined });
     return [el('h2', {}, 'Measurements'), el('div', { class: 'card', id: 'measure-card' },
       el('div', { class: 'row between' }, srcBadge(src), m.measured_at ? el('span', { class: 'muted small' }, fmtWhen(m.measured_at) + (m.measure_by ? ' · ' + m.measure_by : '')) : null),
       kv('Turf', sqft(m.turf_sqft)), kv('Beds', sqft(m.bed_sqft)), kv('Hardscape', sqft(m.hardscape_sqft)), kv('Trees', m.tree_count === null ? '—' : String(m.tree_count)),
       kv('Lot (parcel)', sqft(m.lot_sqft)), kv('Building (parcel)', sqft(m.building_sqft)), m.parcel_id ? kv('Parcel id', m.parcel_id) : null,
-      m.note ? el('p', { class: 'muted small', id: 'measure-note' }, m.note) : null),
+      m.note ? el('p', { class: 'muted small', id: 'measure-note' }, m.note) : null, perr),
       el('div', { class: 'grid2' }, link('Measure on map', '#/measure/' + encodeURIComponent(d.property_id), 'btn btn-primary', ), reset)];
   }
 

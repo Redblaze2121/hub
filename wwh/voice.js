@@ -4,7 +4,10 @@
  * voiceIntent, which only PROPOSES (Voice.gs: nothing is written). The proposal opens in a sheet with editable fields; Create calls the
  * ordinary function (addVisit, addTask, addOfficeTask, createAgreement -> Draft, createInvoice -> Held, addFollowUp, moveVisit,
  * skipVisit, onTheWay) or queues the ordinary event (note, clock); Cancel drops it. Nothing is sent to a client except the crew's own
- * "On the way" text, and only after Create. Crew: clock, note on the open stop, on the way. */
+ * "On the way" text, and only after Create. Crew: clock, note on the open stop, on the way.
+ * Pass 22 (Owner / Office): "extend mowing two weeks", "end leaf cleanups December 20th" -> seasonAdjust: the sheet ALWAYS runs the dry run
+ * first (season.js U.seasonPreview: the table of rules, end dates and visits) and only its Apply button writes, after a confirm; "Preview
+ * again" re-runs it with the edited fields. "add weekly mowing for <client> starting March 1" -> createRule (an editable card; Create writes). */
 (function () {
   'use strict';
   const U = window.WWHApp, { A, el, btn, toast, errMsg, openSheet, closeSheet, CREWS } = U;
@@ -109,7 +112,14 @@
       case 'note': kids.push(c.visits ? visitSel() : null, field('Note', el('textarea', { id: 'vf-text', rows: '3', maxlength: '1000' }, f.text || ''))); break;
       case 'clock': kids.push(field('Do', sel('vf-clock', [['clock_in', 'Clock in'], ['clock_out', 'Clock out'], ['break_start', 'Start break'], ['break_end', 'End break']], f.type))); break;
       case 'onTheWay': kids.push(c.visits ? visitSel() : null, el('p', { class: 'muted small' }, 'Create texts the client once that we are on the way.')); break;
+      case 'createRule': kids.push(clientSel(), propSel(), field('Title', inp('vf-title', f.title)),
+        el('div', { class: 'grid2' }, field('Frequency', sel('vf-freq', [['Weekly', 'Weekly'], ['Biweekly', 'Every 2 weeks'], ['Every4Weeks', 'Every 4 weeks'], ['Monthly', 'Monthly']], f.frequency || 'Weekly')),
+          field('Price per visit ($)', inp('vf-price', dollars(f.price_cents), 'text', { inputmode: 'decimal' }))),
+        el('div', { class: 'grid2' }, field('Start', inp('vf-from', f.effective_from, 'date')), field('End (optional)', inp('vf-to', f.effective_to, 'date'))),
+        el('div', { class: 'grid2' }, field('Weekday', sel('vf-weekday', [['', 'Any'], 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], f.weekday || '')), field('Crew', sel('vf-crew', CREWS, f.crew || 'Maintenance')))); break;
     }
+    // pass 22: a season change is never applied from the words alone: the dry run shows first and only its own Apply writes
+    if (p.intent === 'seasonAdjust') return seasonSheet(p, f);
     const msg = el('div', { 'aria-live': 'polite' });
     const create = btn(p.intent === 'createInvoice' ? 'Create (held for approval)' : p.intent === 'createEstimate' ? 'Create draft' : p.intent === 'onTheWay' ? 'Send on the way' : 'Create', async () => {
       create.disabled = true;
@@ -142,6 +152,7 @@
     set('notes', 'vf-notes'); set('next_step', 'vf-next'); set('kind', 'vf-kind'); set('quote_note', 'vf-qnote'); set('note', 'vf-note'); set('type', 'vf-futype'); set('reason', 'vf-reason'); set('text', 'vf-text');
     if (p.intent === 'clock') set('type', 'vf-clock');
     if (document.getElementById('vf-price')) o.price_cents = cents(v('vf-price'));
+    set('frequency', 'vf-freq'); set('effective_from', 'vf-from'); set('effective_to', 'vf-to'); set('weekday', 'vf-weekday');   // pass 22: createRule
     const box = document.getElementById('vf-lines');
     if (box) o.lines = [...box.querySelectorAll('.voice-line')].map(r => ({ item_id: r.dataset.item || '', name: r.querySelector('.vl-name').value.trim(), qty: Number(r.querySelector('.vl-qty').value) || 1,
       unit_price_cents: r.querySelector('.vl-price') ? cents(r.querySelector('.vl-price').value) : undefined, taxable: r.dataset.taxable === 'true' })).filter(l => l.name);
@@ -179,8 +190,39 @@
       }
       case 'clock': await U.clockDo(o.type, f2kind(p)); return { ok: true, toast: { clock_in: 'Clocked in', clock_out: 'Clocked out', break_start: 'Break started', break_end: 'Break ended' }[o.type] };
       case 'onTheWay': return need(o.visit_id, 'Open the stop first.') || call('onTheWay', { visit_id: o.visit_id }, d => ({ toast: 'Texted: on the way' + (d.to ? ' (' + d.to + ')' : '') }));
+      case 'createRule': return need(o.property_id, 'Pick the client and property.') || need(o.title, 'Give the job a title.') || need(Number.isInteger(o.price_cents), 'Enter the price per visit.') ||
+        need(/^\d{4}-\d{2}-\d{2}$/.test(o.effective_from || ''), 'Pick the start date.') ||
+        call('createRule', Object.assign({ property_id: o.property_id, title: o.title, price_cents: o.price_cents, frequency: o.frequency || 'Weekly', effective_from: o.effective_from, crew: o.crew },
+          o.item_id ? { item_id: o.item_id } : {}, o.effective_to ? { effective_to: o.effective_to } : {}, o.weekday ? { weekday: o.weekday } : {}),
+          d => ({ toast: 'Recurring job added · ' + (Number(d.visits_created) || 0) + ' visit(s) on the schedule', go: o.client_id ? '#/client/' + encodeURIComponent(o.client_id) : '' }));
     }
     return { ok: false, error: { code: 'validation', message: 'Nothing to create.' } };
   }
   const f2kind = p => (p.fields && p.fields.kind) || '';
+
+  /* ---------- pass 22: season change by voice: dry run first, Apply is a separate tap ---------- */
+  function seasonSheet(p, f0) {
+    if (U.isCrew() || !U.seasonPreview) { toast('Season changes are for the office.'); closeSheet(); return; }
+    const flt = Object.assign({}, f0.filter || {}), byDate = !!f0.effective_to;
+    const tc = inp('vf-sea-title', flt.title_contains || '', 'text'), crew = sel('vf-sea-crew', [['', 'All crews']].concat(CREWS), flt.crew || '');
+    const wk = inp('vf-sea-weeks', byDate ? '' : String(f0.weeks || ''), 'number', { min: '-12', max: '12', step: '1', inputmode: 'numeric' }), dt = inp('vf-sea-date', f0.effective_to || '', 'date');
+    const host = el('div', { id: 'vsea-host', 'aria-live': 'polite' });
+    const args = () => {
+      const f = Object.assign({}, flt); delete f.title_contains; delete f.crew;
+      if (tc.value.trim()) f.title_contains = tc.value.trim();
+      if (crew.value) f.crew = crew.value;
+      return Object.assign({ filter: f }, dt.value ? { effective_to: dt.value } : { weeks: Math.round(Number(wk.value) || 0) });
+    };
+    const run = () => {
+      const a = args();
+      if (!a.effective_to && !a.weeks) { host.replaceChildren(el('p', { class: 'error', role: 'alert' }, 'Give the weeks (+ longer, − shorter) or an end date.')); return; }
+      U.seasonPreview(host, a, { idp: 'vsea', onApplied: data => { closeSheet(); U.seasonApplied(data, () => U.render()); U.render(); } });
+    };
+    openSheet('voice', 'form-sheet voice-sheet', el('h2', {}, p.label), el('p', { class: 'muted small', id: 'voice-heard' }, '“' + p.transcript + '” · ' + (p.source === 'ai' ? 'AI draft' : 'simple parser')),
+      el('p', { id: 'voice-summary' }, p.summary), ...(p.warnings || []).map(w => el('p', { class: 'note small voice-warn' }, w)),
+      el('div', { class: 'voice-fields' }, el('div', { class: 'grid2' }, field('Name contains', tc), field('Crew', crew)),
+        el('div', { class: 'grid2' }, field('Weeks (+/−)', wk), field('Or end on', dt))),
+      host, el('div', { class: 'grid2' }, btn('Preview again', run, 'btn-ghost', { id: 'voice-preview' }), btn('Cancel', closeSheet, 'btn-ghost', { id: 'voice-cancel' })));
+    run();   // the dry run, at once: nothing is written until its Apply is tapped
+  }
 })();

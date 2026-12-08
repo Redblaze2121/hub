@@ -301,6 +301,8 @@
         'Inbox', navCounts && Number(navCounts.inbox_unread) > 0 ? el('span', { class: 'nbadge menu-badge', 'aria-hidden': 'true' }, String(Math.min(99, Number(navCounts.inbox_unread)))) : null) : null,
       // pass 16: Settings left the tab row; it lives here with the Crew view switch (owner run-through 2026-12-03)
       !isCrew() && me.role === 'Owner' ? el('a', { href: '#/settings', class: 'btn btn-ghost', id: 'menu-settings' }, 'Settings') : null,
+      // pass 22: Season (lengthen / shorten recurring work), Owner + Office, not in Crew view
+      !crewUi() ? el('a', { href: '#/season', class: 'btn btn-ghost', id: 'menu-season' }, 'Season') : null,
       !isCrew() ? btn(crewView ? 'Back to office' : 'Crew view', () => setCrewView(!crewView), crewView ? 'btn-primary' : 'btn-ghost', { id: 'menu-crewview', 'aria-pressed': String(crewView) }) : null,
       link('Queue details', '#/sync', 'btn btn-ghost'), btn('Sign out', signOut, 'btn-ghost', { id: 'menu-signout' }));
   }
@@ -523,7 +525,7 @@
   const OFFICE_TABS = [['#/dashboard', 'Dashboard', '', 'dash'], ['#/inbox', 'Inbox', 'nav-wide', 'inbox'], ['#/schedule', 'Schedule'], ['#/clients', 'Clients'], ['#/estimates', 'Estimates'],
     ['#/invoices', 'Invoices'], ['#/approvals', 'Approvals', '', 'approvals'], ['#/team', 'Team']];
   const TAB_OF = { stop: 'job', photo: 'job', today: 'schedule', visit: 'schedule', client: 'clients', property: 'clients', measure: 'clients', estimate: 'estimates', invoice: 'invoices',
-    pipeline: 'inbox', tasks: 'inbox', recon: 'invoices', activity: 'team' };
+    pipeline: 'inbox', tasks: 'inbox', recon: 'invoices', activity: 'team', season: 'schedule' };
   U.crewScreens = U.crewScreens || {};
   U.officeScreens = U.officeScreens || {};
   /* ---------- pass 16: nav badges from nav_counts (bootstrap on open; getNavCounts every NAV_TTL_MS on a timer, never on a screen open) ---------- */

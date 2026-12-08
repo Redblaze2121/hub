@@ -625,3 +625,24 @@ details.lazy[open] > summary { margin-bottom: 8px; }
   .sched-date { margin: 2px 0 0; }
 }
 @media (min-width: 600px) { .sched-n { display: none; } }
+
+/* Pass 22 (season.js): rules with Dates, Add recurring job, Season screen, the Undo toast */
+.toast.toast-act { pointer-events: auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; }
+.toast.toast-act span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast .toast-btn { flex: none; margin: 0; background: var(--sage); border-color: var(--sage); color: var(--ink); }
+.rule-tail { gap: 8px; }
+.rule-tail .btn { margin: 0; }
+.rule-acts .btn { margin: 6px 0; }
+#rule-list li .panel { margin: 8px 0 0; }
+.sea-weeks { gap: 8px; margin: 8px 0; }
+.sea-weeks .btn { flex: none; min-width: 48px; }
+.sea-weeks input { width: 5.5em; flex: none; text-align: center; }
+.sea-list li { padding: 6px 0; }
+.sea-tbl tr.sea-skip td { background: #f6f6f3; }
+.sea-tbl .sea-end { white-space: nowrap; }
+@media (max-width: 420px) { .sea-tbl .sea-end { white-space: normal; } .sea-tbl .sea-end .sea-to { display: block; } }
+#season-form h2 { margin: 12px 0 0; }
+#season-form h2:first-child { margin-top: 0; }
+.sea-pair { align-items: end; }
+.rule-acts { grid-template-columns: minmax(0, 1fr) auto; }
+.rule-acts .btn:last-child { padding-left: 18px; padding-right: 18px; }

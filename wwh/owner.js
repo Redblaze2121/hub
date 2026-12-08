@@ -369,7 +369,9 @@
         btn('Add visit…', () => visitPanel(panel, date, reload), 'btn-primary', { id: 'add-visit' }), btn('Add task…', () => taskPanel(panel, date, crew, reload), 'btn-sage', { id: 'add-task' }),
         // pass 17 (contract 7): a site visit (client -> property -> date / time -> purpose -> who) from the same Add row
         // (stopPropagation: the sheet opens inside this click; the page's click-outside handler must not close it straight away)
-        U.siteVisitSheet ? btn('Add site visit…', e => e.stopPropagation() || U.siteVisitSheet({ pick: true, date: date >= today() ? date : today(), purpose: 'Estimate / look at the property' }, () => { A.forceFresh(); reload(); }), 'btn-ghost', { id: 'add-sitevisit' }) : null));
+        U.siteVisitSheet ? btn('Add site visit…', e => e.stopPropagation() || U.siteVisitSheet({ pick: true, date: date >= today() ? date : today(), purpose: 'Estimate / look at the property' }, () => { A.forceFresh(); reload(); }), 'btn-ghost', { id: 'add-sitevisit' }) : null,
+        // pass 22 (season.js): lengthen / shorten recurring work for a service, a crew or one client
+        U.officeScreens.season ? el('a', { href: '#/season', class: 'btn btn-ghost', id: 'sched-season' }, 'Season…') : null));
     const moreBtn = btn('More ▾', () => { const open = !more.classList.contains('open'); more.classList.toggle('open', open); moreBtn.setAttribute('aria-expanded', String(open));
       moreBtn.firstChild.textContent = open ? 'Less ▴' : 'More ▾'; store.set('schedMore', open ? '1' : ''); }, 'btn-ghost btn-sm sched-more-btn', { id: 'sched-more-btn', 'aria-expanded': 'false', 'aria-controls': 'sched-more' });
     if (store.get('schedMore') === '1') { more.classList.add('open'); moreBtn.setAttribute('aria-expanded', 'true'); moreBtn.firstChild.textContent = 'Less ▴'; }
@@ -824,11 +826,13 @@
       U.clientHubBlocks ? U.clientHubBlocks(r.data, () => { A.forceFresh(); clientPage([id]); }) : null,
       U.chemList && r.data.chem_applications ? [el('h2', {}, 'Chemical applications'), U.chemList(r.data.chem_applications)] : null,   // pass 10   // hub merge: follow-ups, tasks, site visits, messages
       U.clientRobotBlock ? U.clientRobotBlock(r.data, () => { A.forceFresh(); clientPage([id]); }) : null,   // pass 11: robots (uptime, blades, last 20 events) + irrigation
-      el('h2', {}, 'Recurring rules'), !rr.ok ? errBox(rr.error) : rules.length ? el('ul', { class: 'plain' }, rules.map(x => el('li', {},
-        el('div', { class: 'row between' }, el('strong', {}, x.title), chip(x.status === 'Active' ? 'Active' : 'Ended')),
-        el('div', { class: 'muted' }, ruleLine(x)), el('div', { class: 'muted small' }, propName(x.property_id) + ' · from ' + x.effective_from + (x.effective_to ? ' to ' + x.effective_to : '') +
-          (x.superseded_by ? ' · then ' + x.superseded_by : '')))))
-        : el('p', { class: 'muted' }, 'No rules.'),
+      // pass 22 (season.js): each Active rule has "Dates" (setRuleDates); "Add recurring job" (createRule); "Season…" for this client
+      U.ruleBlock ? U.ruleBlock({ rules, error: rr.ok ? null : rr.error, properties: props, client_id: id, reload: () => clientPage([id]) })
+        : [el('h2', {}, 'Recurring rules'), !rr.ok ? errBox(rr.error) : rules.length ? el('ul', { class: 'plain' }, rules.map(x => el('li', {},
+          el('div', { class: 'row between' }, el('strong', {}, x.title), chip(x.status === 'Active' ? 'Active' : 'Ended')),
+          el('div', { class: 'muted' }, ruleLine(x)), el('div', { class: 'muted small' }, propName(x.property_id) + ' · from ' + x.effective_from + (x.effective_to ? ' to ' + x.effective_to : '') +
+            (x.superseded_by ? ' · then ' + x.superseded_by : '')))))
+          : el('p', { class: 'muted' }, 'No rules.')],
       // Pass 15: lists come trimmed to 10 (more = {list: total}); "Show everything" asks getClient {full:true} once and redraws in place
       Object.keys(r.data.more || {}).length ? btn('Show everything (' + Object.keys(r.data.more).map(k => r.data.more[k] + ' ' + k.replace(/_/g, ' ')).join(', ') + ')', async () => {
         const f = await A.fetchFor('getClient', { client_id: id, full: true });
@@ -902,8 +906,10 @@
       intelBox,
       r.data.budget ? [el('h2', {}, 'Budget vs actual'), el('div', { class: 'card', id: 'prop-budget' }, el('p', { class: 'small' }, r.data.budget.text),   // pass 13 (Budget.gs)
         r.data.budget.visits.filter(x => x.text).map(x => el('div', { class: 'kv' + (x.over ? ' over-budget' : '') }, el('span', { class: 'muted' }, nice(x.date)), el('span', {}, x.text))))] : null,
-      el('h2', {}, 'Rules'), r.data.rules.length ? el('ul', { class: 'plain' }, r.data.rules.map(x => el('li', {}, el('div', { class: 'row between' }, el('strong', {}, x.title), chip(x.status === 'Active' ? 'Active' : 'Ended')),
-        el('div', { class: 'muted' }, ruleLine(x) + ' · from ' + x.effective_from + (x.effective_to ? ' to ' + x.effective_to : ''))))) : el('p', { class: 'muted' }, 'No rules.'),
+      // pass 22 (season.js): Dates on each Active rule, Add recurring job for this property
+      U.ruleBlock ? U.ruleBlock({ rules: r.data.rules || [], heading: 'Rules', properties: [p], property_id: p.property_id, client_id: c ? c.client_id : '', reload: () => propertyPage([p.property_id]) })
+        : [el('h2', {}, 'Rules'), r.data.rules.length ? el('ul', { class: 'plain' }, r.data.rules.map(x => el('li', {}, el('div', { class: 'row between' }, el('strong', {}, x.title), chip(x.status === 'Active' ? 'Active' : 'Ended')),
+          el('div', { class: 'muted' }, ruleLine(x) + ' · from ' + x.effective_from + (x.effective_to ? ' to ' + x.effective_to : ''))))) : el('p', { class: 'muted' }, 'No rules.')],
       el('h2', {}, 'Upcoming visits'), visitList(r.data.visits_upcoming),
       el('h2', {}, 'Estimates and agreements'), agList(r.data.agreements),
       // the older "Recent photos" list (every photo, crew-visible or not) stays under the gallery when the server still sends it

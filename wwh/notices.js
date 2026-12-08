@@ -258,6 +258,14 @@
     const acts = [];
     if (w.status === 'Draft' && w.kind === 'Wave') acts.push(d.batch && d.batch.status !== 'Cancelled' ? link('Notice letters: ' + d.batch.batch_id + ' (' + d.batch.status + ') ›', '#/reminders/' + encodeURIComponent(d.batch.batch_id), 'btn btn-sage', { id: 'pw-batch' })
       : act('Build notice letters', 'noticePriceWave', '', 'btn-sage', x => { toast(x.items + ' letter(s) ready: review and tap Send batch'); location.hash = '#/reminders/' + encodeURIComponent(x.batch.batch_id); }));
+    /* Pass 22 (Codex 12-08 N7): a Noticed wave whose scope gained a client after the notice (a new agreement) can make the missing letters:
+     * noticeWaveMissing {wave_id} -> {created, batch_id}; they wait in a new PriceNotice batch for the Send tap like the first ones.
+     * getPriceWave.missing_notices (when the server sends it) says how many; 0 hides the button. */
+    const missN = d.missing_notices === undefined || d.missing_notices === null ? null : Number(d.missing_notices) || 0;
+    if (w.kind === 'Wave' && w.status === 'Noticed' && missN !== 0) acts.push(act('Generate missing letters' + (missN ? ' (' + missN + ')' : ''), 'noticeWaveMissing', '', 'btn-sage', x => {
+      if (!x.created) { toast('No letters missing: every client in this wave has one'); return reload(); }
+      toast(x.created + ' letter(s) ready: review and tap Send batch'); location.hash = '#/reminders/' + encodeURIComponent(x.batch_id);
+    }));
     if (['Draft', 'Noticed'].indexOf(w.status) >= 0 && w.effective_date <= d.today) acts.push(act('Apply now', 'applyPriceWave', 'Apply ' + w.name + ' now?' + (w.status === 'Draft' ? ' No notice letters were sent.' : '')));
     if (w.status === 'Applied') acts.push(d.revert_problem ? el('p', { class: 'muted small', id: 'pw-norevert' }, 'Revert is no longer possible: ' + d.revert_problem) : act('Revert', 'revertPriceWave', 'Put every price back as it was?', 'btn-amber'));
     if (['Draft', 'Noticed'].indexOf(w.status) >= 0) acts.push(act('Cancel wave', 'cancelPriceWave', 'Cancel this wave? Nothing changes.', 'btn-ghost'));
@@ -268,6 +276,7 @@
         churn(w) ? el('p', { id: 'pw-churn' }, churn(w)) : null,
         (w.cancel_reasons || []).length ? el('ul', { class: 'plain small', id: 'pw-reasons' }, w.cancel_reasons.map(x => el('li', {}, x.date + ' · ' + x.agreement_id + ' · ' + (x.reason || 'no reason')))) : null),
       waveWait(w, d),
+      missN ? el('p', { class: 'note', id: 'pw-missing', role: 'status' }, missN + ' client' + (missN === 1 ? '' : 's') + ' came into this wave after the notice and ' + (missN === 1 ? 'has' : 'have') + ' no letter yet: tap Generate missing letters.') : null,
       w.status === 'Draft' && w.kind === 'Wave' && w.effective_date > d.today ? el('p', { class: 'note small' }, 'Applies by itself on ' + w.effective_date + ' once the notice letters are sent.') : null,
       el('h2', {}, d.changes.length ? 'Changes' : 'Would change'), rows.length ? changeTable(rows, 'pw-changes') : el('p', { class: 'muted' }, 'Nothing.'),
       msg, acts.length ? el('div', { class: 'grid2' }, acts) : null, link('‹ Pricing', '#/pricing', 'btn btn-ghost'));

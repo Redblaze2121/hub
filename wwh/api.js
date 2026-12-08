@@ -24,7 +24,9 @@
     // pass 17 (BUILD_BRIEF_PASS17 contracts 2, 9): parts are idempotent per (upload_id, index); Finish and uploadMedia dedupe on event_id
     uploadMedia: 1, uploadMediaChunk: 1, uploadMediaFinish: 1, addMediaNote: 1, openPropertyFolder: 1, setMediaCrewVisible: 1,
     // pass 18 (BUILD_BRIEF_PASS18 H1, C1): the durable upload manifest (dedupes on event_id); the tap that emails the auto-approved invoices
-    beginMediaUpload: 1, sendApprovedInvoices: 1 };
+    beginMediaUpload: 1, sendApprovedInvoices: 1,
+    // pass 22 (BUILD_BRIEF_PASS22 Part 1 N7 + Part 2): recurring jobs with entered dates, season changes, missing price-notice letters
+    createRule: 1, setRuleDates: 1, seasonAdjust: 1, noticeWaveMissing: 1 };
   // Pass 18 (M17): no call waits forever. A read gives up after 20 s, an upload (a photo, a video part, Finish) after 60 s; a mutation that
   // timed out goes again with the same opId (the server's op memo answers the first one's result). Tests shorten these.
   const TIMEOUTS = { read: 20000, upload: 60000 };
@@ -233,8 +235,8 @@
     let res;
     try { res = await call1(fn, args, opts); } finally { inflight--; }
     noteCall(fn, t0, res);
-    // a pushDay dry run, and a mutation that changes no read (a video part, pass 17), keep the cache as it is
-    if (res && res.ok && MUTATING[fn] && !(fn === 'pushDay' && args && args.dry === true) && !(INVALIDATES[fn] && !INVALIDATES[fn].length)) await invalidate(fn);
+    // a pushDay / seasonAdjust dry run, and a mutation that changes no read (a video part, pass 17), keep the cache as it is
+    if (res && res.ok && MUTATING[fn] && !(fn === 'pushDay' && args && args.dry === true) && !(fn === 'seasonAdjust' && args && args.dry_run === true) && !(INVALIDATES[fn] && !INVALIDATES[fn].length)) await invalidate(fn);
     return res;
   }
   /** Pass 16: trade the Google token for a Hub session once (after a good call made with it). Never throws. */
@@ -318,6 +320,8 @@
     completeVisit: VISITS.concat(['getBillingFlags', 'listApprovals', 'listTimesheets', 'myTimesheet', 'getNavCounts']),
     setPropertyFlags: ['getProperty', 'getVisit', 'getToday', 'bootstrap'], revokeSession: ['listSessions'], addVisit: VISITS, setRouteOrder: VISITS, claimVisit: VISITS, skipVisit: VISITS, addTask: VISITS, setVisitAgreement: VISITS.concat(['getAgreement']),
     changeRuleFrequency: VISITS,
+    // pass 22: a new rule brings an Active agreement + visits; dates / season changes move visits; missing letters make a PriceNotice batch
+    createRule: VISITS.concat(AGREEMENTS), setRuleDates: VISITS, seasonAdjust: VISITS, noticeWaveMissing: ['listReminderBatches', 'getReminderBatch', 'getPriceWave', 'listPriceWaves'],
     approveInvoice: INVOICES, approveAllClean: INVOICES, holdInvoice: INVOICES, editInvoiceLines: INVOICES, voidInvoice: INVOICES, recordPayment: INVOICES,
     resendInvoice: INVOICES, buildDrafts: INVOICES, createPrepayInvoice: INVOICES, releaseHold: INVOICES,
     setClientBilling: ['getClient', 'listClients', 'listInvoices', 'getInvoice'],
