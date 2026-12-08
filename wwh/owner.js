@@ -806,7 +806,8 @@
       el('div', { class: 'card' }, c.phone ? el('a', { href: 'tel:' + String(c.phone).replace(/[^\d+]/g, ''), class: 'btn btn-ghost' }, 'Call ' + c.phone) : null,
         kv('Email', c.billing_email), kv('Billing address', [c.billing_address1, c.billing_city].filter(Boolean).join(', ')), kv('Payment terms', c.payment_terms),
         kv('Invoices by', c.delivery), c.tax_exempt ? kv('Tax', 'Exempt') : null,
-        owner ? kv('Usual invoice', money(c.usual_invoice_cents)) : null, owner ? kv('Private note', c.private_note) : null),
+        owner ? kv('Usual invoice', money(c.usual_invoice_cents)) : null, owner ? kv('Private note', c.private_note) : null,
+        portalRow(c, r.data.portal_url !== undefined ? r.data.portal_url : c.portal_url)),
       link('New estimate', '#/estimate/new/' + encodeURIComponent(id), 'btn btn-primary'),
       sourceBlock(c),
       el('h2', {}, 'Contacts'), el('ul', { class: 'plain' }, (r.data.contacts || []).map(k => el('li', {}, (k.name || '') + (k.role ? ' (' + k.role + ')' : '') + (k.phone ? ' · ' + k.phone : '') + (k.email ? ' · ' + k.email : '')))),
@@ -840,6 +841,32 @@
         if (location.hash.indexOf('#/client/') === 0) drawClient(f, rr, id);
       }, 'btn-ghost btn-sm', { id: 'client-full' }) : null,
       link('‹ Clients', '#/clients', 'btn btn-ghost'));
+  }
+
+  // Pass 23: the client's account page link (getClient.portal_url, Owner / Office; '' until the client has one). With no link: "Create link";
+  // with one: Copy and "New link" (after a confirm, because the old link stops working at once: property sold, client asks). Both are
+  // rotatePortalLink {client_id} -> {url}. Never sends anything to the client.
+  function portalRow(c, url0) {
+    if (U.me().role === 'Crew' || !c.client_id) return null;
+    let url = String(url0 || '');
+    const short = u => u.replace(/^https?:\/\//, '').replace(/#.*$/, '#…' + u.slice(-6));
+    const show = el('span', { id: 'portal-url', class: 'muted small' });
+    const copy = btn('Copy', async () => { try { await navigator.clipboard.writeText(url); toast('Client page link copied'); } catch (e) { toast(url); } }, 'btn-ghost btn-sm', { id: 'portal-copy' });
+    const rot = btn('New link', async () => {
+      if (url && !confirm('Make a new client page link for ' + (c.display_name || 'this client') + '?\n\nThe old link stops working right away, including in emails already sent. Nothing is sent to the client; copy the new link and give it to them.')) return;
+      const had = !!url;
+      rot.disabled = true;
+      const r = await A.call('rotatePortalLink', { client_id: c.client_id });
+      rot.disabled = false;
+      if (!r.ok) return toast(errMsg(r.error));
+      url = String(r.data.url || ''); draw();
+      A.forceFresh();
+      toast(had ? 'New link made. The old one no longer works.' : 'Client page link made. Copy it to send.');
+    }, 'btn-ghost btn-sm', { id: 'portal-rotate' });
+    function draw() { show.textContent = url ? short(url) : 'none yet'; copy.hidden = !url; rot.textContent = url ? 'New link' : 'Create link'; }
+    draw();
+    return el('div', { class: 'kv', id: 'portal-row' }, el('span', { class: 'muted' }, 'Client page link'),
+      el('span', { class: 'row', style: 'flex-wrap: wrap; gap: 6px; justify-content: flex-end' }, show, copy, rot));
   }
 
   // Lead source (for CPL/CAC) and day preference (for the recommended day) on the client page (dashboard pass).

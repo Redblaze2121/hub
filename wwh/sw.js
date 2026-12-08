@@ -3,13 +3,13 @@
  * key applies on the NEXT launch, never mid-session, and filling it still needs no version bump; with no cached copy yet
  * (first launch, or the copy was dropped) it is network-first. Hands off everything cross-origin (the API on script.google.com, Google sign-in,
  * ipify) untouched, i.e. network-only: the service worker never caches an API reply (the app keeps its own copies in
- * IndexedDB, per signed-in person). The public quote page (accept/) is its own page: its navigations go to the network
+ * IndexedDB, per signed-in person). The public quote page (accept/) and the client account page (portal/, pass 23) are their own pages: their navigations go to the network
  * first (falling back to the cached copy), never to the app's index.html.
  * Bump VERSION on every deploy that changes a shell file: install re-downloads every shell file past the browser's
  * HTTP cache (cache: 'reload') and activate deletes the old version's cache. */
-const VERSION = 'wwh-shell-v37';   // pass 22 (season.js)
+const VERSION = 'wwh-shell-v38';   // pass 23 (portal/)
 const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'crew.js', 'geo.js', 'media.js', 'owner.js', 'propcalc.js', 'property.js', 'team.js', 'hub.js', 'voice.js', 'chem.js', 'robots.js', 'notices.js', 'quality.js', 'season.js', 'manifest.webmanifest',
-  'accept/index.html', 'accept/accept.js', 'accept/accept.css',
+  'accept/index.html', 'accept/accept.js', 'accept/accept.css', 'portal/index.html', 'portal/portal.js', 'portal/portal.css',
   'assets/wrightway_logo_sage_transparent.png', 'assets/icon_192.png', 'assets/icon_512.png', 'assets/icon_512_maskable.png',
   'assets/icon_180_apple.png', 'assets/favicon.ico'];
 
@@ -40,9 +40,13 @@ function save(req, res) {
 self.addEventListener('fetch', e => {
   const req = e.request, url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;   // API and Google: network only
-  if (req.mode === 'navigate' && /\/accept\/(index\.html)?$/.test(url.pathname)) {
-    e.respondWith(fetch(req).then(r => save(new Request(new URL('accept/index.html', self.registration.scope).href), r))
-      .catch(() => caches.match('accept/index.html')));
+  // The public pages (quote accept/, client account portal/) are their own pages: network first, the cached page only offline. Their
+  // data comes from the API (cross-origin, untouched above), so no client data is ever in this cache.
+  const pub = req.mode === 'navigate' && /\/(accept|portal)\/(index\.html)?$/.exec(url.pathname);
+  if (pub) {
+    const page = pub[1] + '/index.html';
+    e.respondWith(fetch(req).then(r => save(new Request(new URL(page, self.registration.scope).href), r))
+      .catch(() => caches.match(page)));
     return;
   }
   // Offline navigation: the shell loads, and app.js shows the cached Today from IndexedDB.

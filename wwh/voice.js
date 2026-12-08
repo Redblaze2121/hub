@@ -123,10 +123,18 @@
     const msg = el('div', { 'aria-live': 'polite' });
     const create = btn(p.intent === 'createInvoice' ? 'Create (held for approval)' : p.intent === 'createEstimate' ? 'Create draft' : p.intent === 'onTheWay' ? 'Send on the way' : 'Create', async () => {
       create.disabled = true;
-      const res = await execute(p, read(p, f));
-      create.disabled = false;
-      if (!res.ok) { msg.replaceChildren(el('p', { class: 'error', role: 'alert' }, errMsg(res.error))); return; }
-      closeSheet(); toast(res.toast || 'Done'); if (res.go) location.hash = res.go; else U.render();
+      const go = async extra => {
+        const res = await execute(p, Object.assign(read(p, f), extra || {}));
+        create.disabled = false;
+        // pass 22b (S3): createRule refused as a duplicate -> the message names the existing job; "Add anyway" resends with allow_duplicate
+        if (!res.ok && res.error && res.error.code === 'duplicate' && p.intent === 'createRule') {
+          const again = btn('Add anyway', async () => { again.disabled = true; create.disabled = true; await go({ allow_duplicate: true }); }, 'btn-amber', { id: 'voice-anyway' });
+          msg.replaceChildren(el('p', { class: 'error', role: 'alert', id: 'voice-dup' }, errMsg(res.error)), again); return;
+        }
+        if (!res.ok) { msg.replaceChildren(el('p', { class: 'error', role: 'alert' }, errMsg(res.error))); return; }
+        closeSheet(); toast(res.toast || 'Done'); if (res.go) location.hash = res.go; else U.render();
+      };
+      await go();
     }, 'btn-primary', { id: 'voice-create' });
     openSheet('voice', 'form-sheet voice-sheet', el('h2', {}, p.label), el('p', { class: 'muted small', id: 'voice-heard' }, '“' + p.transcript + '” · ' + (p.source === 'ai' ? 'AI draft' : 'simple parser')),
       el('p', { id: 'voice-summary' }, p.summary), ...(p.warnings || []).map(w => el('p', { class: 'note small voice-warn' }, w)), el('div', { class: 'voice-fields' }, kids.flat(Infinity)), msg,
@@ -193,7 +201,7 @@
       case 'createRule': return need(o.property_id, 'Pick the client and property.') || need(o.title, 'Give the job a title.') || need(Number.isInteger(o.price_cents), 'Enter the price per visit.') ||
         need(/^\d{4}-\d{2}-\d{2}$/.test(o.effective_from || ''), 'Pick the start date.') ||
         call('createRule', Object.assign({ property_id: o.property_id, title: o.title, price_cents: o.price_cents, frequency: o.frequency || 'Weekly', effective_from: o.effective_from, crew: o.crew },
-          o.item_id ? { item_id: o.item_id } : {}, o.effective_to ? { effective_to: o.effective_to } : {}, o.weekday ? { weekday: o.weekday } : {}),
+          o.item_id ? { item_id: o.item_id } : {}, o.effective_to ? { effective_to: o.effective_to } : {}, o.weekday ? { weekday: o.weekday } : {}, o.allow_duplicate ? { allow_duplicate: true } : {}),
           d => ({ toast: 'Recurring job added · ' + (Number(d.visits_created) || 0) + ' visit(s) on the schedule', go: o.client_id ? '#/client/' + encodeURIComponent(o.client_id) : '' }));
     }
     return { ok: false, error: { code: 'validation', message: 'Nothing to create.' } };
@@ -216,7 +224,7 @@
     const run = () => {
       const a = args();
       if (!a.effective_to && !a.weeks) { host.replaceChildren(el('p', { class: 'error', role: 'alert' }, 'Give the weeks (+ longer, − shorter) or an end date.')); return; }
-      U.seasonPreview(host, a, { idp: 'vsea', onApplied: data => { closeSheet(); U.seasonApplied(data, () => U.render()); U.render(); } });
+      U.seasonPreview(host, a, { idp: 'vsea', afterUndo: () => U.render(), onApplied: data => { closeSheet(); U.seasonApplied(data, () => U.render()); U.render(); } });
     };
     openSheet('voice', 'form-sheet voice-sheet', el('h2', {}, p.label), el('p', { class: 'muted small', id: 'voice-heard' }, '“' + p.transcript + '” · ' + (p.source === 'ai' ? 'AI draft' : 'simple parser')),
       el('p', { id: 'voice-summary' }, p.summary), ...(p.warnings || []).map(w => el('p', { class: 'note small voice-warn' }, w)),

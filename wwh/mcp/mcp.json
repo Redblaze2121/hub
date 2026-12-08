@@ -1,7 +1,7 @@
 {
  "name": "Wright Way Hub",
  "description": "Wright Way Landscaping CRM (schedule, clients, visits, estimates, invoices, team). Calls run with an agent key: the key's role (ReadOnly, Office or Owner) and scopes decide which of these tools work. No tool approves, sends, bills, pays, voids or texts anything.",
- "schema_version": "2.11.0",
+ "schema_version": "2.12.0",
  "generated_by": "tools/gen_mcp.js from apps-script/Api.gs API_FNS (do not edit by hand)",
  "transport": "stdio (tools/mcp-bridge/index.js or docs/mcp/wwh-mcp.js), env WWH_API_URL + WWH_AGENT_KEY",
  "tools": [
@@ -254,19 +254,6 @@
    }
   },
   {
-   "name": "createRule",
-   "description": "Add a recurring job with its own start / end dates (not from an estimate): makes one Active agreement line as its price and the visits for the next weeks. {property_id, title, item_id?, price_cents, frequency, interval_days?, effective_from, effective_to?, weekday?, crew?, est_minutes?} -> {rule, agreement_id, visits_created} [writes]",
-   "roles": [
-    "Office",
-    "Owner"
-   ],
-   "mutates": true,
-   "inputSchema": {
-    "type": "object",
-    "additionalProperties": true
-   }
-  },
-  {
    "name": "deleteAgreement",
    "description": "Delete a Draft estimate. {agreement_id} [writes]",
    "roles": [
@@ -400,7 +387,7 @@
   },
   {
    "name": "getClient",
-   "description": "Client page: client, contacts, properties, open invoices, agreements, visits, follow-ups, tasks, message history (lists trimmed to 10 with more; full:true = all; section = one list). {client_id, full?, section?} [read only]",
+   "description": "Client page: client, contacts, properties, open invoices, agreements, visits, follow-ups, tasks, message history (lists trimmed to 10 with more; full:true = all; section = one list), portal_url (people only; '' for agent keys). {client_id, full?, section?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -1302,19 +1289,6 @@
   {
    "name": "setRouteOrder",
    "description": "Save a crew's route order for a day. {date, crew, visit_ids} [writes]",
-   "roles": [
-    "Office",
-    "Owner"
-   ],
-   "mutates": true,
-   "inputSchema": {
-    "type": "object",
-    "additionalProperties": true
-   }
-  },
-  {
-   "name": "setRuleDates",
-   "description": "Change a recurring rule's start / end (effective_to '' = no end); only Planned future visits are added / removed, a done or billed visit outside the new dates refuses it. {rule_id, effective_from?, effective_to?} [writes]",
    "roles": [
     "Office",
     "Owner"

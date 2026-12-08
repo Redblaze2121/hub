@@ -10,7 +10,10 @@
  *                         can be extended; quoteOptions); the preview and Apply are taps.
  *   U.seasonPreview(...)  the dry-run table + Apply, shared with voice.js (a voice season change always shows this preview first).
  * Undo: the Activity undo of the apply's audit row when the reply names one (audit_id); otherwise each changed rule's end date is put back
- * with setRuleDates (visits follow the rule again). Nothing here sends anything to a client. */
+ * with setRuleDates (visits follow the rule again). Nothing here sends anything to a client.
+ * Pass 22b (CODEX-REVIEW-2026-12-08b): Apply sends expect:[{rule_id, from_to}] from the preview (S7; a stale:true reply shows what was applied /
+ * skipped + Preview again); the undo reply's skipped:[{rule_id, reason}] is reported (S4); createRule 'duplicate' -> "Add anyway" with
+ * allow_duplicate:true (S3); prepay_note on Dates / preview rows (S2); the service filter matches any of a rule's item_ids (S10). */
 (function () {
   'use strict';
   const U = window.WWHApp, { A, el, btn, link, toast, errMsg, chip, money, screen, CREWS, ymdAdd, dow } = U;
@@ -88,7 +91,11 @@
       save.disabled = false;
       if (!r.ok) return fill(msg, errBox(r.error));
       toast('Dates saved · ' + visitsText(r.data.visits_added, r.data.visits_removed));
-      box.hidden = true; A.forceFresh(); o.reload();
+      A.forceFresh();
+      // pass 22b (S2): a prepaid season's invoice is not re-priced by a date change; the server says what to fix by hand. Keep it on screen.
+      if (r.data.prepay_note) return fill(box, el('p', { class: 'note', id: 'rd-prepay-' + x.rule_id, role: 'status' }, 'Dates saved. ' + r.data.prepay_note),
+        btn('OK', () => { box.hidden = true; o.reload(); }, 'btn-primary', { id: 'rd-ok-' + x.rule_id }));
+      box.hidden = true; o.reload();
     }, 'btn-primary', { id: 'rd-save-' + x.rule_id });
     fill(box, el('p', { class: 'muted small' }, 'Only planned future visits change; done or invoiced visits are never touched. Blank end = open-ended.'),
       el('div', { class: 'grid2 sea-pair' }, field('Start', from), field('End (optional)', to)), msg,
@@ -132,11 +139,19 @@
       if (to.value) args.effective_to = to.value;
       if (wd.value) args.weekday = wd.value;
       save.disabled = true;
-      const r = await A.call('createRule', args);
-      save.disabled = false;
-      if (!r.ok) return fill(msg, errBox(r.error));
-      toast('Recurring job added · ' + (Number(r.data.visits_created) || 0) + ' visit(s) on the schedule');
-      panel.hidden = true; A.forceFresh(); o.reload();
+      const send = async extra => {
+        const r = await A.call('createRule', Object.assign({}, args, extra || {}));
+        save.disabled = false;
+        // pass 22b (S3): the same job already exists -> say which, and only an explicit "Add anyway" sends allow_duplicate
+        if (!r.ok && r.error && r.error.code === 'duplicate') {
+          const again = btn('Add anyway', async () => { again.disabled = true; save.disabled = true; await send({ allow_duplicate: true }); }, 'btn-amber', { id: 'rj-anyway' });
+          return fill(msg, el('p', { class: 'error', role: 'alert', id: 'rj-dup' }, errMsg(r.error)), el('p', { class: 'muted small' }, 'Adding it again makes a second job, second visits and second billing.'), again);
+        }
+        if (!r.ok) return fill(msg, errBox(r.error));
+        toast('Recurring job added · ' + (Number(r.data.visits_created) || 0) + ' visit(s) on the schedule');
+        panel.hidden = true; A.forceFresh(); o.reload();
+      };
+      await send();
     }, 'btn-primary', { id: 'rj-save' });
     fill(panel, el('h2', {}, 'Add recurring job'),
       el('p', { class: 'muted small' }, 'For work that did not come from an accepted estimate. It is billed like any agreement: an active agreement with this line is made with it.'),
@@ -157,7 +172,8 @@
     return el('div', { class: 'tablewrap' }, el('table', { class: 'tbl sea-tbl', id: idp + '-table' },
       el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Client · job'), el('th', { scope: 'col' }, 'Ends'), el('th', { scope: 'col', class: 'num' }, 'Visits'))),
       el('tbody', {}, rows.map(x => el('tr', { class: x.skipped_reason ? 'sea-skip' : false, 'data-rule': x.rule_id },
-        el('td', {}, el('strong', {}, x.title || x.rule_id), el('div', { class: 'muted small' }, [x.client_name, x.property_label].filter(Boolean).join(' · '))),
+        el('td', {}, el('strong', {}, x.title || x.rule_id), el('div', { class: 'muted small' }, [x.client_name, x.property_label].filter(Boolean).join(' · ')),
+          x.prepay_note && !x.skipped_reason ? el('div', { class: 'note small sea-prepay', 'data-rule': x.rule_id }, x.prepay_note) : null),
         x.skipped_reason ? el('td', { colspan: '2', class: 'muted small sea-why' }, 'Skipped: ' + x.skipped_reason)
           : [el('td', { class: 'sea-end' }, el('span', { class: 'muted' }, endText(x.from_to)), el('span', { 'aria-hidden': 'true' }, ' → '), el('span', { class: 'sea-to' }, endText(x.to_to))),
             el('td', { class: 'num' }, '+' + (Number(x.visits_added) || 0), el('br', {}), '−' + (Number(x.visits_removed) || 0))])))));
@@ -178,15 +194,33 @@
     const apply = n ? btn((opts && opts.applyLabel) || 'Apply to ' + n + ' rule' + (n === 1 ? '' : 's'), async () => {
       if (!confirm('Change ' + n + ' rule' + (n === 1 ? '' : 's') + '? ' + visitsText((d.totals || {}).visits_added, (d.totals || {}).visits_removed) + '. Done and invoiced visits are not touched.')) return;
       apply.disabled = true;
-      const res = await A.call('seasonAdjust', Object.assign({}, args, { dry_run: false }));
+      // pass 22b (S7): Apply changes only the rules the preview showed, each only if its end is still what the preview saw
+      const expect = (d.rules || []).filter(x => !x.skipped_reason).map(x => ({ rule_id: x.rule_id, from_to: x.from_to || '' }));
+      const res = await A.call('seasonAdjust', Object.assign({}, args, { dry_run: false, expect }));
       apply.disabled = false;
       if (!res.ok) return fill(msg, errBox(res.error));
       A.forceFresh();
+      if (res.data.stale) return staleResult(host, res.data, args, opts, idp);
       if (opts && opts.onApplied) opts.onApplied(res.data, args);
     }, 'btn-primary', { id: idp + '-apply' }) : null;
     fill(host, el('p', { class: 'note', id: idp + '-totals', role: 'status' }, 'Preview (nothing changed yet): ' + totalsText(d)), previewTable(d, idp), msg,
       apply || el('p', { class: 'muted small', id: idp + '-noapply' }, 'Nothing to apply: change the filter or the dates.'));
     return d;
+  }
+
+  /** pass 22b (S7): some rules changed between Preview and Apply: what was applied, what was skipped, and Preview again. */
+  function staleResult(host, data, args, opts, idp) {
+    const done = (data.rules || []).filter(x => !x.skipped_reason), skipped = (data.rules || []).filter(x => x.skipped_reason);
+    const name = x => (x.title || x.rule_id) + (x.client_name ? ' · ' + x.client_name : '');
+    fill(host, el('div', { class: 'card', id: idp + '-stale', role: 'alert' },
+      el('strong', {}, 'Some jobs changed since the preview'),
+      el('p', { class: 'small' }, done.length ? 'Applied to ' + done.length + ' rule' + (done.length === 1 ? '' : 's') + ':' : 'Nothing was applied.'),
+      done.length ? el('ul', { class: 'plain small', id: idp + '-stale-done' }, done.map(x => el('li', { 'data-rule': x.rule_id }, name(x) + ': ends ' + endText(x.from_to) + ' → ' + endText(x.to_to),
+        x.prepay_note ? el('div', { class: 'note small sea-prepay' }, x.prepay_note) : null))) : null,
+      skipped.length ? [el('p', { class: 'small' }, 'Skipped:'), el('ul', { class: 'plain small', id: idp + '-stale-skipped' }, skipped.map(x => el('li', { 'data-rule': x.rule_id }, name(x) + ': ' + x.skipped_reason)))] : null,
+      btn('Preview again', () => seasonPreview(host, args, opts), 'btn-primary', { id: idp + '-again' })));
+    const card = document.getElementById(idp + '-stale'); if (card && card.scrollIntoView) card.scrollIntoView({ block: 'center' });
+    if (done.length) appliedToast(data, opts && opts.afterUndo);
   }
 
   /** Undo an applied season change: the Activity undo of its audit row when there is one, else each changed rule's end date back. */
@@ -202,11 +236,20 @@
     }
     return { ok: true, data: { restored: changed.length } };
   }
+  // pass 22b (S4): the undo reply may carry skipped:[{rule_id, reason}] (e.g. the old end is now before the start, or the rule changed again)
+  function undoSummary(data, r) {
+    const changed = (data.rules || []).filter(x => !x.skipped_reason), sk = Array.isArray(r.data && r.data.skipped) ? r.data.skipped : [];
+    const title = id => { const x = (data.rules || []).find(y => y.rule_id === id); return x ? x.title || id : id; };
+    const n = Math.max(0, changed.length - sk.length);
+    if (!sk.length) return 'Undone: the old end dates are back (' + n + ' rule' + (n === 1 ? '' : 's') + ')';
+    return 'Undone: ' + n + ' restored · ' + sk.length + ' skipped: ' + sk.map(x => title(x.rule_id) + ' (' + (x.reason || 'not restored') + ')').join('; ');
+  }
   function appliedToast(data, after) {
     actionToast('Season changed: ' + totalsText(data), 'Undo', async () => {
       const r = await undoSeason(data);
       if (!r.ok) return toast('Undo failed: ' + errMsg(r.error));
-      toast('Undone: the old end dates are back'); A.forceFresh(); if (after) after();
+      const said = undoSummary(data, r);
+      toast(said); A.forceFresh(); if (after) after(said);
     }, 'sea-undo');
   }
 
@@ -222,7 +265,8 @@
     if (seq !== U.navSeq()) return;
     if (!rr.ok) return screen('Season', errBox(rr.error), link('‹ Schedule', '#/schedule', 'btn btn-ghost'));
     const rules = (rr.data.rules || []).filter(live), cat = qo.ok ? qo.data.catalog || [] : [];
-    const used = {}; rules.forEach(r => { if (r.item_id) used[r.item_id] = 1; });
+    const idsOf = r => (Array.isArray(r.item_ids) && r.item_ids.length ? r.item_ids : r.item_id ? [r.item_id] : []);   // pass 22b (S10): every line's item
+    const used = {}; rules.forEach(r => idsOf(r).forEach(i => { used[i] = 1; }));
     const items = cat.filter(c => used[c.item_id] || c.cadence && c.cadence !== 'once');
     const st = Object.assign({ item_id: '', crew: '', title: '', mode: 'weeks', weeks: 2, date: '' }, U.store.get('season') ? safeJson(U.store.get('season')) : {});
     const item = sel('sea-item', [['', 'All services']].concat(items.map(c => [c.item_id, c.name])), st.item_id);
@@ -240,7 +284,7 @@
     function setMode(m) { st.mode = m; mW.setAttribute('aria-pressed', String(m === 'weeks')); mD.setAttribute('aria-pressed', String(m === 'date')); wBox.hidden = m !== 'weeks'; dBox.hidden = m !== 'date'; changed(); }
     const filter = () => { const f = {}; if (item.value) f.item_id = item.value; if (crew.value) f.crew = crew.value; if (title.value.trim()) f.title_contains = title.value.trim(); if (clientId) f.client_id = clientId; return f; };
     const matches = () => { const f = filter(), t = (f.title_contains || '').toLowerCase();
-      return rules.filter(r => (!f.item_id || r.item_id === f.item_id) && (!f.crew || r.crew === f.crew) && (!t || String(r.title || '').toLowerCase().indexOf(t) >= 0)); };
+      return rules.filter(r => (!f.item_id || idsOf(r).indexOf(f.item_id) >= 0) && (!f.crew || r.crew === f.crew) && (!t || String(r.title || '').toLowerCase().indexOf(t) >= 0)); };
     function changed() {
       const w = Math.round(Number(weeks.value) || 0);
       Object.assign(st, { item_id: item.value, crew: crew.value, title: title.value.trim(), weeks: w || 2, date: date.value });
@@ -263,10 +307,11 @@
       if (!Object.keys(a.filter).length && !confirm('No filter: preview EVERY active recurring rule?')) return;
       fill(result);
       preview.disabled = true;
-      await seasonPreview(out, a, { idp: 'sea', onApplied: data => {
+      const afterUndo = said => fill(result, el('p', { class: 'note', id: 'sea-undo-result', role: 'status' }, said));
+      await seasonPreview(out, a, { idp: 'sea', afterUndo, onApplied: data => {
         fill(out);
         fill(result, el('div', { class: 'card', id: 'sea-done' }, el('strong', {}, 'Done: ' + totalsText(data)), previewTable(data, 'sea-done')));
-        appliedToast(data, () => { fill(result); });
+        appliedToast(data, afterUndo);
       } });
       preview.disabled = false;
     }, 'btn-primary', { id: 'sea-preview-btn' });

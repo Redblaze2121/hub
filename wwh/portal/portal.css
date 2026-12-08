@@ -1,0 +1,76 @@
+/* Client account page (no sign-in). Reuses ../styles.css (brand colors, buttons, cards); these rules add only what that file lacks. */
+body.portal-page { padding-bottom: 0; background: #f6f8f5; }
+.p-top { background: var(--green); display: flex; justify-content: center; align-items: center; min-height: 64px; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; }
+.p-top .wordmark { height: 36px; max-width: 70vw; }
+.p-ribbon { background: #b3261e; color: #fff; text-align: center; font-weight: 800; letter-spacing: .04em; font-size: .85rem; padding: 6px 12px; }
+.portal-page main { padding: 16px 16px 8px; }
+.p-sub { margin: -6px 0 14px; color: var(--muted); }
+.p-sec { background: var(--white); border: 1px solid var(--line); border-radius: 14px; padding: 4px 16px 12px; margin: 14px 0; }
+.p-sec > h2 { margin: 14px 0 6px; font-size: 1.1rem; }
+.p-empty { color: var(--muted); margin: 6px 0 4px; }
+
+/* balance */
+.p-balance { border: 2px solid var(--sage); border-radius: 14px; background: var(--white); padding: 14px 16px; margin: 10px 0 14px; }
+.p-bal-label { font-size: .85rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.p-bal-amt { font-size: 2.1rem; font-weight: 800; color: var(--green); line-height: 1.15; margin: 2px 0 4px; font-variant-numeric: tabular-nums; }
+.p-bal-ok { font-weight: 600; margin: 2px 0 4px; }
+.p-due { list-style: none; margin: 8px 0 0; padding: 0; }
+.p-due li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.p-due-main { flex: 1 1 160px; min-width: 0; }
+.p-due-main strong { display: block; }
+.p-due-main small { display: block; color: var(--muted); }
+.p-due-amt { font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.p-due .btn { width: auto; min-width: 112px; min-height: 52px; margin: 0; font-size: 1.05rem; }
+.p-pay-again { display: inline-block; font-size: .9rem; min-height: 44px; line-height: 44px; }
+.p-msg { margin: 8px 0 0; }
+
+/* lists */
+.p-list { list-style: none; margin: 0; padding: 0; }
+.p-list li { padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.p-list li:last-child { border-bottom: 0; }
+.p-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.p-row > :first-child { min-width: 0; }
+.p-row .n { white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
+.p-meta { color: var(--muted); font-size: .92rem; margin-top: 2px; }
+.p-date { display: flex; gap: 14px; align-items: center; }
+.p-cal { flex: none; width: 52px; text-align: center; border: 2px solid var(--sage); border-radius: 10px; line-height: 1.1; padding: 4px 0; background: #f3f6f2; }
+.p-cal b { display: block; font-size: 1.2rem; color: var(--green); }
+.p-cal span { font-size: .72rem; font-weight: 700; text-transform: uppercase; color: var(--muted); }
+.p-more { margin-top: 6px; }
+
+/* chips */
+.p-chip { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .8rem; font-weight: 700; white-space: nowrap; vertical-align: middle; }
+.p-chip-paid { background: var(--green); color: var(--white); }
+.p-chip-open { background: #fff4dc; color: #6b4a07; border: 1px solid var(--amber); }
+.p-chip-void { background: var(--grey); color: #444; }
+.p-chip-proc { background: #e6efe4; color: var(--green); border: 1px solid var(--sage); }
+
+/* switches (a checkbox styled as a toggle; the whole row is the tap target) */
+.p-switch { display: flex; align-items: center; gap: 14px; min-height: 64px; margin: 0; padding: 10px 0; border-bottom: 1px solid var(--line); cursor: pointer; font-weight: 400; }
+.p-switch:last-of-type { border-bottom: 0; }
+.p-switch-text { flex: 1; min-width: 0; }
+.p-switch-text strong { display: block; }
+.p-switch-text small { display: block; color: var(--muted); font-size: .9rem; }
+.p-switch input { appearance: none; -webkit-appearance: none; flex: none; width: 56px; height: 32px; border-radius: 999px; background: #c9d1c7; position: relative; margin: 0; cursor: pointer; transition: background .15s; }
+.p-switch input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: left .15s; }
+.p-switch input:checked { background: var(--green); }
+.p-switch input:checked::after { left: 27px; }
+.p-switch input:disabled { opacity: .5; }
+.p-switch input:focus-visible { outline: 3px solid var(--sage); outline-offset: 2px; }
+.p-pending { margin: 0 0 10px; }
+
+/* request box */
+.p-sec textarea { min-height: 120px; resize: vertical; }
+.p-count { text-align: right; font-size: .85rem; color: var(--muted); margin-top: 2px; }
+.p-thanks { border: 2px solid var(--sage); border-radius: 12px; padding: 12px; background: #f3f6f2; margin-top: 10px; }
+
+/* footer */
+.p-footer { max-width: 720px; margin: 8px auto 0; padding: 18px 16px calc(28px + env(safe-area-inset-bottom)); text-align: center; color: var(--muted); }
+.p-footer strong { display: block; color: var(--green); font-size: 1.05rem; }
+.p-footer .p-contact { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 12px; margin-top: 10px; }
+.p-footer .p-contact a { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 16px; border: 2px solid var(--green); border-radius: 10px; text-decoration: none; font-weight: 700; background: var(--white); overflow-wrap: anywhere; }
+
+@media (min-width: 900px) {
+  .portal-page main { max-width: 760px; padding-top: 28px; }
+  .p-footer { max-width: 760px; }
+}
