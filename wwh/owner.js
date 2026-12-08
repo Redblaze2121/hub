@@ -891,6 +891,26 @@
       portalMem = { cid, url }; draw();
       toast(had ? 'New link made. The old one no longer works.' : 'Client page link made. Copy it to send.');
     }, 'btn-ghost btn-sm', { id: 'portal-rotate' });
+    // Pass 24 (CODEX-REVIEW-2026-12-08e R1): one tap emails the client's own address a short "Your account page" email (the server picks
+    // the address, is test-mode guarded and never returns the link). emailPortalLink {client_id} -> {sent, to_masked, blocked_reason?};
+    // {code:'no_address'} when the client has no address on file. The outcome stays on the row in plain words.
+    const MAIL_WHY = { test_mode: 'Not sent: test mode (only test addresses receive mail)', quota: 'Not sent: today\'s mail limit is used up. Try tomorrow.',
+      busy: 'Not sent: the server is busy. Try again in a minute.', just_sent: 'Just sent — wait a minute', failed: 'Not sent: the email failed. Try again.' };
+    const said = el('span', { id: 'portal-email-msg', class: 'small', role: 'status', 'aria-live': 'polite' });
+    const mail = btn('Email link to client', async () => {
+      mail.disabled = true; said.className = 'small muted'; said.textContent = 'Sending…';
+      const r = await A.call('emailPortalLink', { client_id: cid });
+      mail.disabled = false;
+      if (!r.ok) {
+        said.className = 'small error';
+        said.textContent = r.error && r.error.code === 'no_address' ? 'No email address on file for this client. Add one, then tap again.' : errMsg(r.error);
+        return;
+      }
+      const d = r.data || {};
+      said.className = 'small' + (d.sent ? ' ok' : ' error');
+      said.dataset.state = d.sent ? 'sent' : String(d.blocked_reason || 'not_sent');
+      said.textContent = d.sent ? 'Sent to ' + (d.to_masked || 'the client') : (MAIL_WHY[d.blocked_reason] || 'Not sent' + (d.blocked_reason ? ': ' + String(d.blocked_reason).replace(/_/g, ' ') : '')) + (d.to_masked && d.blocked_reason !== 'just_sent' ? ' · ' + d.to_masked : '');
+    }, 'btn-ghost btn-sm', { id: 'portal-email' });
     function draw() {
       const url = urlNow();
       reveal.hidden = known(); copy.hidden = !url; rot.hidden = !known();
@@ -899,7 +919,7 @@
     }
     draw();
     return el('div', { class: 'kv', id: 'portal-row' }, el('span', { class: 'muted' }, 'Client page link'),
-      el('span', { class: 'row', style: 'flex-wrap: wrap; gap: 6px; justify-content: flex-end' }, show, reveal, copy, rot));
+      el('span', { class: 'row', style: 'flex-wrap: wrap; gap: 6px; justify-content: flex-end' }, show, reveal, copy, rot, mail, said));
   }
 
   // Lead source (for CPL/CAC) and day preference (for the recommended day) on the client page (dashboard pass).
@@ -960,6 +980,7 @@
           }, 'btn-ghost', { id: 'prop-folder', 'aria-label': 'Open client folder in Google Drive (new tab; made on first use)' })),
       el('div', { class: 'card' }, kv('Access notes', p.access_notes), kv('Bed notes', p.bed_notes || '—'),
         kv('Crew', p.crew), kv('Route day', p.route_day), kv('Status', p.status)),
+      U.positionCard ? U.positionCard(p, { suspect: r.data.geo_suspect || '', has: r.data.has_position }) : null,   // pass 24 (geo.js): Map position, from this reply (no extra call)
       el('div', { class: 'grid2' }, link('Measure', '#/measure/' + encodeURIComponent(p.property_id), 'btn btn-ghost', ),
         link('New estimate', '#/estimate/new/' + encodeURIComponent(p.client_id) + '/' + encodeURIComponent(p.property_id), 'btn btn-primary')),
       mediaBlock,
@@ -2188,10 +2209,15 @@
       const save = async (args, said) => {
         on.disabled = true; capBtn.disabled = true;
         const r = await A.call('setAiSettings', args);
-        if (!r.ok) { fill(msg, errBox(r.error)); on.disabled = !d.key_present; capBtn.disabled = false; if ('enabled' in args) on.checked = !args.enabled; return; }
+        if (!r.ok) { fill(msg, errBox(r.error)); on.disabled = !d.key_present; pa.disabled = !d.maps_key_present; capBtn.disabled = false;
+          if ('enabled' in args) on.checked = !args.enabled; if ('property_analysis' in args) pa.checked = !args.property_analysis; return; }
         draw(r.data); toast(said(r.data));
       };
       on.addEventListener('change', () => save({ enabled: on.checked }, x => 'AI assistant ' + (x.enabled ? 'on' : 'off')));
+      // pass 24 (BUILD_BRIEF_PASS24 Part 3): the second switch, Property analysis (satellite image -> AI). It needs the second Maps key
+      // (MAPS_SERVER_KEY): with maps_key_present false it is off and disabled, with the reason under it.
+      const pa = el('input', { type: 'checkbox', role: 'switch', id: 'ai-property', checked: !!d.property_analysis && !!d.maps_key_present, disabled: !d.maps_key_present, 'aria-describedby': 'ai-property-note' });
+      pa.addEventListener('change', () => save({ property_analysis: pa.checked }, x => 'Property analysis ' + (x.property_analysis ? 'on' : 'off')));
       const capBtn = btn('Save', () => {
         const t = cap.value.replace(/[$,\s]/g, ''), n = Number(t);
         if (t === '' || !isFinite(n) || n < 0 || n > 500) return fill(msg, el('p', { class: 'error', role: 'alert' }, 'Enter a monthly cap from $0 to $500.'));
@@ -2200,12 +2226,56 @@
       fill(box,
         el('label', { class: 'row between', for: 'ai-enabled' }, el('strong', {}, 'AI assistant'), on),
         !d.key_present ? el('p', { class: 'note small', id: 'ai-nokey' }, 'Add the API key in the script editor first.') : null,
+        el('label', { class: 'row between', for: 'ai-property' }, el('strong', {}, 'Property analysis'), pa),
+        el('p', { class: d.maps_key_present ? 'muted small' : 'note small', id: 'ai-property-note' }, d.maps_key_present ? 'Reads the satellite image of a property for the measurements card.' : 'Add the second Maps key first.'),
         el('div', { class: 'fld' }, el('label', { for: 'ai-cap' }, 'Monthly cap ($)'), el('div', { class: 'row', style: 'gap: 8px' }, cap, capBtn)),
         el('p', { id: 'ai-spend' }, 'Spent this month: ' + money(d.spend_cents || 0) + ' of ' + money(d.monthly_cap_cents || 0)),
         kv('Model', el('span', { id: 'ai-model' }, String(d.model || '—'))), msg);
     };
     A.call('getAiSettings', {}).then(r => { if (!r.ok) return fill(box, errBox(r.error)); draw(r.data); });
     return [el('h2', {}, 'AI assistant'), box];
+  }
+
+  /* Pass 24 (BUILD_BRIEF_PASS24 Part 2): Settings → Map positions. getGeoStatus {} -> {total, with_position, missing, suspect, failed, provider,
+   * key_present, google_used_today}; "Find missing positions" = regeocode {scope:'missing', dry_run:true} -> {counts:{missing, suspect, failed,
+   * will_try}} -> one confirm naming the number -> regeocode {scope:'missing', dry_run:false} -> {counts, started:true}. Suspect positions get the
+   * same with scope 'suspect'. Positions set on site or picked on the map are never overwritten (server rule). The counts load when the card
+   * is opened (the Settings screen stays at 2 calls). */
+  function geoBlock() {
+    const box = el('div', { id: 'geo-box' }, el('p', { class: 'muted small' }, 'Loading…')), msg = el('div', { id: 'geo-msg', role: 'status', 'aria-live': 'polite' });
+    const PROV = { google: 'Google (second Maps key)', nominatim: 'Free lookup (no Google key)' };
+    const run = (scope, label, b) => async () => {
+      b.disabled = true; fill(msg, el('p', { class: 'muted small' }, 'Counting…'));
+      const dry = await A.call('regeocode', { scope, dry_run: true });
+      if (!dry.ok) { b.disabled = false; return fill(msg, errBox(dry.error)); }
+      const n = Number(dry.data.counts && dry.data.counts.will_try) || 0;
+      if (!n) { b.disabled = false; return fill(msg, el('p', { class: 'small', id: 'geo-none' }, 'Nothing to look up: ' + (scope === 'suspect' ? 'no suspect positions.' : 'every property has a map position.'))); }
+      if (!confirm(label + ': look up ' + n + ' propert' + (n === 1 ? 'y' : 'ies') + ' now?\n\nPositions set on site or picked on the map are kept.')) { b.disabled = false; return fill(msg); }
+      const go = await A.call('regeocode', { scope, dry_run: false });
+      b.disabled = false;
+      if (!go.ok) return fill(msg, errBox(go.error));
+      fill(msg, el('p', { class: 'small pos-ok', id: 'geo-started' }, 'Started: looking up ' + n + ' propert' + (n === 1 ? 'y' : 'ies') + '. The counts update as it finishes.'));
+      load();
+    };
+    const load = async () => {
+      const r = await A.call('getGeoStatus', {});
+      if (!r.ok) return fill(box, errBox(r.error));
+      const d = r.data, find = btn('Find missing positions', () => {}, 'btn-primary', { id: 'geo-find', disabled: !d.missing || undefined });
+      find.addEventListener('click', run('missing', 'Find missing positions', find));
+      const sus = d.suspect ? btn('Re-check ' + d.suspect + ' suspect position' + (d.suspect === 1 ? '' : 's'), () => {}, 'btn-ghost', { id: 'geo-suspect' }) : null;
+      if (sus) sus.addEventListener('click', run('suspect', 'Re-check suspect positions', sus));
+      fill(box, el('div', { id: 'geo-counts' },
+        kv('On the map', el('strong', { id: 'geo-with' }, d.with_position + ' of ' + d.total)),
+        kv('Missing', el('span', { id: 'geo-missing', class: d.missing ? 'error' : '' }, String(d.missing) + (d.failed ? ' (' + d.failed + ' not found last time)' : ''))),
+        kv('Suspect', el('span', { id: 'geo-sus' }, String(d.suspect))),
+        kv('Lookup', el('span', { id: 'geo-provider' }, (PROV[d.provider] || d.provider || '—') + (d.key_present ? ' · ' + (Number(d.google_used_today) || 0) + (d.google_daily_cap ? ' of ' + d.google_daily_cap : '') + ' Google lookups today' : ''))),
+        !d.key_present ? el('p', { class: 'note small', id: 'geo-nokey' }, 'Add the second Maps key (MAPS_SERVER_KEY) for Google lookups; the free lookup misses most addresses.') : null),
+        el('p', { class: 'muted small' }, 'Without a map position a stop gets no arrival prompt. On site, the property page or the crew\'s Route row sets it in one tap.'),
+        el('div', { class: sus ? 'grid2' : '' }, find, sus));
+    };
+    const wrap = el('details', { id: 'geo-details', class: 'lazy', ontoggle: () => { if (wrap.open && !box.dataset.loaded) { box.dataset.loaded = '1'; load(); } } },
+      el('summary', { id: 'geo-summary' }, 'Map positions (arrival prompt)'), box, msg);
+    return [el('h2', {}, 'Map positions'), el('div', { class: 'card', id: 'geo-card' }, wrap)];
   }
 
   function drawSettings(r) {
@@ -2245,6 +2315,7 @@
       isOwner() ? aiBlock() : null,   // pass 23b (architect add)
       isOwner() ? agentBlock() : null,   // pass 13
       sessionsBlock(),   // pass 16
+      geoBlock(),   // pass 24
       shopBlock(r.data.shop || {}), marketingBlock(),
       U.propIntel ? U.propIntel.settingsBlock(r.data.property_intel) : null,
       U.chemExportBlock ? U.chemExportBlock() : null,   // pass 10

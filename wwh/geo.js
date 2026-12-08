@@ -145,8 +145,94 @@
       el('p', { class: 'muted small' }, 'Auto-arrive only suggests. Nothing is saved until you tap.')));
   }
 
+  /* ---------- pass 24: map positions (BUILD_BRIEF_PASS24 Part 2) ----------
+   * Why: the arrival prompt needs the property's map position, and most properties had none. setPropertyPosition {property_id, lat, lng,
+   * accuracy_m?, source:'device'|'manual'} -> {property} (Owner / Office; Crew only for their own stops today; the server refuses a fix worse
+   * than 75 m). Three ways in, each one tap: the property page card ("Set to where I'm standing" / "Pick on map"), and the crew Route row
+   * "No map position: arrival prompt off — tap to set". A crew phone reads its position only while clocked in (pass 11 rule). */
+  const MAX_ACC_M = 75;
+  const GEO_SRC = { google: 'Google address lookup', nominatim: 'Free address lookup', device: 'Set on site (phone location)', manual: 'Picked on the map' };
+  const fmtDay = iso => { const d = new Date(iso); return iso && !isNaN(d) ? d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : ''; };
+  /** One fresh, high-accuracy read on a tap -> {lat, lng, acc} | {error}. Never a cached fix. */
+  function readHere() {
+    if (!navigator.geolocation) return Promise.resolve({ error: 'This phone has no location service.' });
+    if (U.isCrew() && !U.clockedIn()) return Promise.resolve({ error: 'Clock in first: the app reads your location only while you are clocked in.' });
+    return new Promise(ok => navigator.geolocation.getCurrentPosition(
+      p => ok({ lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy) }),
+      e => ok({ error: e && e.code === 1 ? 'Location is blocked for this app. Allow location in the phone’s settings, then tap again.' : 'Could not get a location fix. Step outside and tap again.' }),
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }));
+  }
+  /** Set the property's position to where the phone is. say(text, kind) shows progress / outcome. Resolves {property} or null. */
+  async function setHere(propertyId, say) {
+    say('Finding where you are…', 'muted');
+    const h = await readHere();
+    if (h.error) { say(h.error, 'error'); return null; }
+    if (!(h.acc <= MAX_ACC_M)) { say('Your location is only accurate to ±' + h.acc + ' m, so it was not saved (it needs ±' + MAX_ACC_M + ' m or better). Step outside, away from the house, and tap again.', 'error'); return null; }
+    say('Saving (±' + h.acc + ' m)…', 'muted');
+    const r = await U.A.call('setPropertyPosition', { property_id: propertyId, lat: h.lat, lng: h.lng, accuracy_m: h.acc, source: 'device' });
+    if (!r.ok) { say(U.errMsg(r.error), 'error'); return null; }
+    say('Map position set to where you are standing (±' + h.acc + ' m).', 'ok');
+    return r.data.property || null;
+  }
+  /** Full-screen satellite map with a crosshair: tap the map (or drag it) to put the spot under the cross, then "Use this spot". */
+  async function pickOnMap(p, done) {
+    let maps;
+    try { maps = await U.propIntel.loadMaps(); } catch (e) { U.toast(e.message); return; }
+    const has = hasPos(p), center = has ? { lat: Number(p.lat), lng: Number(p.lng) } : { lat: 33.2148, lng: -97.1331 };
+    const mapDiv = el('div', { class: 'measure-map', id: 'pos-map', role: 'application', 'aria-label': 'Satellite map. Tap the house to put it under the cross.' });
+    const msg = el('p', { class: 'small', id: 'pos-map-msg', role: 'status', 'aria-live': 'polite' }, 'Tap the house (or drag the map) so the cross is on it.');
+    const onHash = () => close(), close = () => { window.removeEventListener('hashchange', onHash); ov.remove(); document.body.classList.remove('measuring'); };
+    const use = btn('Use this spot', async () => {
+      const c = map.getCenter();
+      use.disabled = true; msg.textContent = 'Saving…';
+      const r = await U.A.call('setPropertyPosition', { property_id: p.property_id, lat: Math.round(c.lat() * 1e6) / 1e6, lng: Math.round(c.lng() * 1e6) / 1e6, source: 'manual' });
+      use.disabled = false;
+      if (!r.ok) { msg.textContent = U.errMsg(r.error); msg.className = 'small error'; return; }
+      close(); U.toast('Map position saved'); done(r.data.property || null);
+    }, 'btn-sage', { id: 'pos-use' });
+    const ov = el('div', { class: 'measure-full pos-full', id: 'pos-pick', role: 'dialog', 'aria-label': 'Pick the map position' },
+      el('div', { class: 'measure-top' }, el('strong', { class: 'measure-title' }, 'Map position · ' + (U.addr(p) || p.property_id)), use, btn('Cancel', close, 'btn-ghost', { id: 'pos-cancel' })),
+      el('div', { class: 'pos-wrap' }, mapDiv, el('span', { class: 'pos-cross', 'aria-hidden': 'true' })), msg);
+    document.body.append(ov); document.body.classList.add('measuring');
+    const map = new maps.Map(mapDiv, { center, zoom: has ? 20 : 13, mapTypeId: 'satellite', tilt: 0, gestureHandling: 'greedy', clickableIcons: false,
+      streetViewControl: false, fullscreenControl: false, mapTypeControl: false, rotateControl: false });
+    maps.event.addListener(map, 'click', e => { if (e && e.latLng) map.panTo(e.latLng); });
+    window.addEventListener('hashchange', onHash);
+    use.focus();
+  }
+  /** Property page card: status, source, date, accuracy; "Set to where I'm standing"; "Pick on map" when the Measure map can load. */
+  // opts {suspect: getProperty.geo_suspect (the reason, '' = fine), has: getProperty.has_position}
+  function positionCard(p0, opts) {
+    const box = el('div', { class: 'card', id: 'pos-card' }), o = opts || {}, onChange = o.onChange;
+    let suspect = String(o.suspect || ''), hasFlag = typeof o.has === 'boolean' ? o.has : null;
+    const draw = (p, note) => {
+      const has = hasFlag === null ? hasPos(p) : hasFlag, sus = has && !!suspect;
+      const out = el('p', { class: 'small', id: 'pos-msg', role: 'status', 'aria-live': 'polite' }, note || '');
+      const say = (t, k) => { out.textContent = t; out.className = 'small' + (k === 'error' ? ' error' : k === 'ok' ? ' pos-ok' : ' muted'); };
+      const here = btn('Set to where I’m standing', async () => {
+        here.disabled = true;
+        const np = await setHere(p.property_id, say);
+        here.disabled = false;
+        if (np) { suspect = ''; hasFlag = true; draw(Object.assign({}, p, np), out.textContent); if (onChange) onChange(np); }
+      }, has && !sus ? 'btn-ghost' : 'btn-primary', { id: 'pos-here' });
+      const pick = U.CFG.MAPS_KEY && U.propIntel && U.propIntel.loadMaps ? btn('Pick on map', () => pickOnMap(p, np => { if (np) { suspect = ''; hasFlag = true; draw(Object.assign({}, p, np), 'Map position saved (picked on the map).'); if (onChange) onChange(np); } }), 'btn-ghost', { id: 'pos-pick-btn' }) : null;
+      const src = GEO_SRC[p.geo_source] || p.geo_source || '';
+      fill(box,
+        el('div', { class: 'row between' }, el('strong', { id: 'pos-status', 'data-state': !has ? 'missing' : sus ? 'suspect' : 'set' },
+          !has ? 'No map position' : sus ? 'Map position may be wrong' : 'On the map'),
+          has && p.geo_at ? el('span', { class: 'muted small', id: 'pos-date' }, fmtDay(p.geo_at)) : null),
+        has ? el('p', { class: 'muted small', id: 'pos-source' }, [src, p.geo_accuracy_m !== undefined && p.geo_accuracy_m !== '' ? '±' + p.geo_accuracy_m + ' m' : '',
+          sus ? 'check it: ' + suspect : ''].filter(Boolean).join(' · '))
+          : el('p', { class: 'small', id: 'pos-source' }, 'The arrival prompt is off here until the property is on the map.'),
+        el('div', { class: pick ? 'grid2' : '' }, here, pick), out);
+    };
+    draw(p0 || {});
+    return [el('h2', {}, 'Map position'), box];
+  }
+  function fill(node, ...kids) { node.replaceChildren(...kids.flat(3).filter(k => k !== null && k !== undefined && k !== false && k !== '')); }
+
   window.addEventListener('wwh:clock', () => { sync(); if (active()) sample(); });
   U.onEnter(() => { for (const k of Object.keys(proposed)) delete proposed[k]; for (const k of Object.keys(inside)) delete inside[k]; });
-  Object.assign(U, { distanceM, fmtDist, geoDistTo: distTo, geoPos: () => (last ? Object.assign({}, last) : null), geoSample: sample, geoCfg: cfg, autoArriveLine });
+  Object.assign(U, { positionCard, setPositionHere: setHere, readHere, distanceM, fmtDist, geoDistTo: distTo, geoPos: () => (last ? Object.assign({}, last) : null), geoSample: sample, geoCfg: cfg, autoArriveLine });
   window.WWHGeo = { feed, check, sync, alertPerson, state: () => ({ watching: watchId !== null, last, dwellId, proposed: Object.assign({}, proposed), alerts: alerts.slice() }) };
 })();

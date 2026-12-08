@@ -80,6 +80,19 @@
       box);
   }
 
+  function recalcBtn(x, box, o) {
+    const b = btn('Recalculate season value', async () => {
+      if (!confirm('Recalculate the season value of ' + x.title + ' from its dates and lines?\n\nThe value typed in by hand is replaced.')) return;
+      b.disabled = true;
+      const r = await A.call('setRuleDates', { rule_id: x.rule_id, reset_season_value: true });
+      b.disabled = false;
+      if (!r.ok) return toast(errMsg(r.error));
+      toast(r.data.season_value_reset ? 'Season value recalculated' + (r.data.season_value_cents !== undefined && r.data.season_value_cents !== '' ? ': ' + money(r.data.season_value_cents) : '') : 'Season value unchanged');
+      A.forceFresh(); box.hidden = true; o.reload();
+    }, 'btn-ghost', { id: 'rd-recalc-' + x.rule_id });
+    return b;
+  }
+
   function datesForm(box, x, o) {
     const from = inp('rd-from-' + x.rule_id, x.effective_from, 'date'), to = inp('rd-to-' + x.rule_id, x.effective_to || '', 'date'), msg = el('div', { 'aria-live': 'polite' });
     const save = btn('Save dates', async () => {
@@ -95,7 +108,12 @@
       toast('Dates saved · ' + visitsText(r.data.visits_added, r.data.visits_removed));
       A.forceFresh();
       // pass 22b (S2): a prepaid season's invoice is not re-priced by a date change; the server says what to fix by hand. Keep it on screen.
-      if (r.data.prepay_note) return fill(box, el('p', { class: 'note', id: 'rd-prepay-' + x.rule_id, role: 'status' }, 'Dates saved. ' + r.data.prepay_note),
+      // pass 24 (Codex 12-08e R10): a season value set by hand is left alone (season_value_note): offer "Recalculate season value" (one confirm)
+      // -> setRuleDates {rule_id, reset_season_value: true} -> season_value_reset (+ season_value_cents).
+      if (r.data.prepay_note || r.data.season_value_note) return fill(box,
+        r.data.prepay_note ? el('p', { class: 'note', id: 'rd-prepay-' + x.rule_id, role: 'status' }, 'Dates saved. ' + r.data.prepay_note) : null,
+        r.data.season_value_note ? [el('p', { class: 'note', id: 'rd-season-' + x.rule_id, role: 'status' }, (r.data.prepay_note ? '' : 'Dates saved. ') + r.data.season_value_note),
+          recalcBtn(x, box, o)] : null,
         btn('OK', () => { box.hidden = true; o.reload(); }, 'btn-primary', { id: 'rd-ok-' + x.rule_id }));
       box.hidden = true; o.reload();
     }, 'btn-primary', { id: 'rd-save-' + x.rule_id });

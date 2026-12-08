@@ -117,7 +117,7 @@
         num: i + 1, cls: isTask(s) ? 'stop-task' : '',
         title: isTask(s) ? s.visit.title || 'Task' : stopTitle(s),
         sub: isTask(s) ? 'Task' + (s.visit.est_minutes ? ' · ' + s.visit.est_minutes + ' min' : '') + (s.visit.notes ? ' · ' + s.visit.notes : '') : stopSub(s) || 'No address',
-        extra: isTask(s) ? null : [distSpan(s), mediaBadge(s)], pill: stopPill(s.visit), acts: stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null, after: quickActs(s) })));
+        extra: isTask(s) ? null : [distSpan(s), mediaBadge(s)], pill: stopPill(s.visit), acts: stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null, after: [noPosRow(s, today), quickActs(s)] })));
     // pass 16: Route from here (the phone's position, the next 9 stops still to do, the shop); Open whole route stays for planning
     screen('Route', head, r.note || null, U.routeFromHere(stops, shownStatus), routeLinks, body, moreBlock(today), btn('Refresh', refresh, 'btn-ghost'));
     if (U.geoSample) U.geoSample();   // pass 11: one position read for the distances (clocked in, permission already given)
@@ -163,6 +163,29 @@
     if (st === 'InProgress' || st === 'Paused') b.push(btn('Done', () => quickTap(s, 'visit_done'), 'btn-primary', { 'aria-label': 'Done: ' + t, 'data-act': 'done' }));
     if (['Planned', 'Moved', 'InProgress', 'Paused'].indexOf(st) >= 0) b.push(btn('Skip…', e => { e.stopPropagation(); skipSheet(s); }, 'btn-ghost', { 'aria-label': 'Skip: ' + t, 'data-act': 'skip' }));
     return b.length ? el('div', { class: 'quick' }, b) : null;
+  }
+  /* Pass 24 (BUILD_BRIEF_PASS24 Part 2): a stop whose property has no map position (stop.has_position false) gets no arrival prompt. On
+   * today's route the row says so, and one tap sets the position to where the phone is (geo.js setPositionHere: a fresh fix, ±75 m or
+   * better; the server lets crew do it only for their own stops today). The saved route copy is updated in place (no extra call). */
+  function noPosRow(s, snap) {
+    if (isTask(s) || s.has_position !== false || !snap || snap.date !== U.me().today || !U.setPositionHere) return null;
+    const pid = (s.property && s.property.property_id) || s.visit.property_id;
+    if (!pid) return null;
+    const out = el('p', { class: 'small nopos-msg', role: 'status', 'aria-live': 'polite' });
+    const say = (t, k) => { out.textContent = t; out.className = 'small nopos-msg' + (k === 'error' ? ' error' : k === 'ok' ? ' pos-ok' : ' muted'); };
+    const b = btn('No map position: arrival prompt off — tap to set', async () => {
+      b.disabled = true;
+      const np = await U.setPositionHere(pid, say);
+      b.disabled = false;
+      if (!np) return;
+      const st = findStop(s.visit.visit_id) || s;
+      st.has_position = true;
+      if (st.property) Object.assign(st.property, { lat: np.lat, lng: np.lng });
+      if (today) await Q.kvSet('today', today);
+      toast('Map position set: the arrival prompt works at ' + stopTitle(s));
+      b.remove();
+    }, 'btn-ghost nopos-btn', { 'data-vid': s.visit.visit_id, 'aria-label': 'No map position for ' + stopTitle(s) + ': arrival prompt off. Tap to set it to where you are standing.' });
+    return el('div', { class: 'nopos', 'data-vid': s.visit.visit_id }, b, out);
   }
   async function quickTap(s, type, payload) {
     const v = s.visit, status = type === 'visit_start' ? 'InProgress' : type === 'visit_done' ? 'Done' : 'Skipped';

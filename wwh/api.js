@@ -26,7 +26,9 @@
     // pass 18 (BUILD_BRIEF_PASS18 H1, C1): the durable upload manifest (dedupes on event_id); the tap that emails the auto-approved invoices
     beginMediaUpload: 1, sendApprovedInvoices: 1,
     // pass 22 (BUILD_BRIEF_PASS22 Part 1 N7 + Part 2): recurring jobs with entered dates, season changes, missing price-notice letters
-    createRule: 1, setRuleDates: 1, seasonAdjust: 1, noticeWaveMissing: 1 };
+    createRule: 1, setRuleDates: 1, seasonAdjust: 1, noticeWaveMissing: 1,
+    // pass 24: map positions (a set is audited + undoable; regeocode {dry_run:false} starts the job once) and the account page email (claim-protected)
+    setPropertyPosition: 1, regeocode: 1, emailPortalLink: 1 };
   // Pass 18 (M17): no call waits forever. A read gives up after 20 s, an upload (a photo, a video part, Finish) after 60 s; a mutation that
   // timed out goes again with the same opId (the server's op memo answers the first one's result). Tests shorten these.
   const TIMEOUTS = { read: 20000, upload: 60000 };
@@ -236,7 +238,7 @@
     try { res = await call1(fn, args, opts); } finally { inflight--; }
     noteCall(fn, t0, res);
     // a pushDay / seasonAdjust dry run, and a mutation that changes no read (a video part, pass 17), keep the cache as it is
-    if (res && res.ok && MUTATING[fn] && !(fn === 'pushDay' && args && args.dry === true) && !(fn === 'seasonAdjust' && args && args.dry_run === true) && !(INVALIDATES[fn] && !INVALIDATES[fn].length)) await invalidate(fn);
+    if (res && res.ok && MUTATING[fn] && !(fn === 'pushDay' && args && args.dry === true) && !(fn === 'seasonAdjust' && args && args.dry_run === true) && !(fn === 'regeocode' && args && args.dry_run === true) && !(INVALIDATES[fn] && !INVALIDATES[fn].length)) await invalidate(fn);
     return res;
   }
   /** Pass 16: trade the Google token for a Hub session once (after a good call made with it). Never throws. */
@@ -343,7 +345,10 @@
     onTheWay: ['getToday', 'bootstrap', 'getVisit', 'getSchedule'], replyText: HUB, setTextingSwitch: ['getSettings', 'getInvoice', 'listInbox', 'getToday', 'bootstrap'], reconcileYardbook: ['getReconReport'],
     // pass 14 E: a callback is a visit (Schedule, Today, client / visit pages) and a slip (scorecard, Team list, dashboard flag)
     addCallback: VISITS.concat(['listEmployees', 'myScorecard', 'getScorecard']),
-    confirmFirstVisit: VISITS.concat(INVOICES)   // pass 14 F: releases a draft's hold (and may re-price it)
+    confirmFirstVisit: VISITS.concat(INVOICES),   // pass 14 F: releases a draft's hold (and may re-price it)
+    // pass 24: a map position changes the property, every stop's has_position and the Settings counts; the account page email changes no read
+    setPropertyPosition: VISITS.concat(['getProperty', 'getPropertyIntel', 'getGeoStatus', 'getSettings']), regeocode: VISITS.concat(['getProperty', 'getPropertyIntel', 'getGeoStatus', 'getSettings']),
+    emailPortalLink: []
   };   // a mutation not listed here (adminImport) clears everything
   let cdbp = null, forceUntil = 0;
   const pending = {};

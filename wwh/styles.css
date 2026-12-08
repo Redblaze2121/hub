@@ -646,3 +646,19 @@ details.lazy[open] > summary { margin-bottom: 8px; }
 .sea-pair { align-items: end; }
 .rule-acts { grid-template-columns: minmax(0, 1fr) auto; }
 .rule-acts .btn:last-child { padding-left: 18px; padding-right: 18px; }
+
+/* Pass 24: account page link chip in message previews, Map position card / picker, crew "No map position" row, Email link outcome */
+.chip.link-chip { background: #e6eefb; color: #1f3d73; border: 1px solid #b8c9ea; font-size: .78rem; padding: 1px 8px; vertical-align: baseline; white-space: nowrap; }
+.pos-ok, #portal-email-msg.ok { color: var(--green); font-weight: 600; }
+#portal-email-msg { flex-basis: 100%; text-align: right; overflow-wrap: anywhere; }
+#pos-card .btn { margin: 6px 0 0; }
+#pos-msg:empty, .nopos-msg:empty { display: none; }
+.pos-wrap { position: relative; flex: 1 1 auto; display: flex; min-height: 200px; }
+.pos-wrap .measure-map { flex: 1 1 auto; }
+.pos-cross { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px; pointer-events: none;
+  background: linear-gradient(#fff, #fff) center / 3px 100% no-repeat, linear-gradient(#fff, #fff) center / 100% 3px no-repeat; filter: drop-shadow(0 0 2px #000); }
+.pos-full #pos-map-msg { margin: 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--white); }
+@media (min-width: 900px) { .pos-full { display: flex; } }
+.nopos { padding: 0 0 6px; }
+.nopos .nopos-btn { width: 100%; min-height: var(--tap); margin: 4px 0 0; border-color: var(--amber); color: #7a4f00; white-space: normal; text-align: left; font-size: .92rem; }
+.acc-portal-note { margin: 12px 0; }

@@ -14,6 +14,14 @@
   const CHANNELS = [['None', 'No reminders'], ['Email', 'Email'], ['Text', 'Text'], ['Both', 'Email and text']];
   const KIND = { Reminder: 'Reminder', Moved: 'Visit moved', PriceNotice: 'Price notice', Collection: 'Payment reminder', HoldNotice: 'Service paused notice' };
   const BATCH_KIND = { Reminders: 'Reminders + moved visits', PriceNotice: 'Price notice', Collections: 'Collections (overdue invoices)' };
+  /* Pass 24 (CODEX-REVIEW-2026-12-08e R2): a preview never holds the client's real account page link. The server renders the placeholder
+   * "[account page link]" (the link goes in only inside the final send); here it shows as a small chip. Anything that still looks like a
+   * real …/portal/#<token> link is shown as the same chip, never as text. */
+  const LINK_RE = /(\[account page link\]|https?:\/\/[^\s]*\/portal\/#[0-9a-fA-F]{16,})/;
+  const linkChip = () => el('span', { class: 'chip link-chip', title: 'The client\'s own account page link goes in when the message is sent' }, 'account page link');
+  const withChips = t => String(t || '').split(LINK_RE).map((part, i) => (i % 2 ? linkChip() : part)).filter(x => x !== '');
+  const preview = t => el('pre', { class: 'msg-preview' }, withChips(t));
+  U.msgPreview = preview;
   const phone = p => { const d = String(p || '').replace(/\D/g, ''); return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : String(p || ''); };
 
   async function reminders(args) {
@@ -59,8 +67,8 @@
         (it.result ? ' · ' + it.result : '')),
       blockedHint(it),
       el('details', {}, el('summary', {}, 'Preview'),
-        it.email_subject ? [el('p', {}, el('strong', {}, it.email_subject)), el('pre', { class: 'msg-preview' }, it.email_text)] : null,
-        it.text ? [el('p', { class: 'muted small' }, 'Text message'), el('pre', { class: 'msg-preview' }, it.text)] : null));
+        it.email_subject ? [el('p', {}, el('strong', {}, withChips(it.email_subject))), preview(it.email_text)] : null,
+        it.text ? [el('p', { class: 'muted small' }, 'Text message'), preview(it.text)] : null));
   }
 
   /* Pass 19 (Codex Critical, collections): the collections ladder no longer sends by itself. Each step (a payment reminder for an overdue
@@ -79,9 +87,9 @@
     const what = (KIND[it.kind] || it.kind) + (it.invoice_num ? ' · invoice #' + it.invoice_num : '') + (it.days ? ' · ' + it.days + ' days past due' : '') +
       (it.amount_due_cents !== undefined && it.amount_due_cents !== '' ? ' · ' + U.money(it.amount_due_cents) : '');
     const email = it.channel !== 'Text' && (it.email_subject || it.email_text) ? el('li', { class: 'coll-ch', 'data-ch': 'email' }, el('span', {}, 'Email to ' + (it.to_email || 'no address')),
-      el('details', {}, el('summary', { id: 'coll-prev-e-' + it.item_id }, 'Preview email'), el('p', {}, el('strong', {}, it.email_subject)), el('pre', { class: 'msg-preview' }, it.email_text))) : null;
+      el('details', {}, el('summary', { id: 'coll-prev-e-' + it.item_id }, 'Preview email'), el('p', {}, el('strong', {}, withChips(it.email_subject))), preview(it.email_text))) : null;
     const text = it.channel !== 'Email' && it.text ? el('li', { class: 'coll-ch', 'data-ch': 'text' }, el('span', {}, 'Text to ' + (phone(it.to_phone) || 'no number')),
-      el('details', {}, el('summary', { id: 'coll-prev-t-' + it.item_id }, 'Preview text'), el('pre', { class: 'msg-preview' }, it.text))) : null;
+      el('details', {}, el('summary', { id: 'coll-prev-t-' + it.item_id }, 'Preview text'), preview(it.text))) : null;
     return el('li', { class: 'rem-item coll-item', 'data-item': it.item_id },
       el('div', { class: 'row between' }, el('label', { class: 'check-mini', for: cid }, cb, el('strong', {}, it.client_name)), chip(it.status)),
       el('div', { class: 'muted small' }, what + (it.result ? ' · ' + it.result : '')),

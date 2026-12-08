@@ -101,12 +101,10 @@
       el('p', { class: 'muted small' }, 'Card or bank account, saved securely with Stripe for your future invoices. Nothing is charged now.'));
   }
 
-  // Pass 23: the client's account page (portal/#<64 hex>): portal_url comes only on the publicAccept / publicSign reply; hidden when missing.
-  function portalLink(extra) {
-    const u = String((extra && extra.portal_url) || (q && q.portal_url) || '');
-    if (!/^https?:\/\/[^\s#]+\/portal\/#[0-9a-fA-F]{64}$/.test(u)) return null;
-    return el('div', { class: 'acc-portal' }, el('a', { href: u, class: 'btn btn-ghost btn-xl', id: 'portal-link', rel: 'noopener' }, 'Your account page'),
-      el('p', { class: 'muted small' }, 'See your plan, upcoming visits and invoices, and pay online. Bookmark it; the link is just for you.'));
+  // Pass 24 (CODEX-REVIEW-2026-12-08e R1): the quote may have been emailed to someone who is not the client, so this page never shows the
+  // account page link (the replies no longer carry it). The link reaches the client only in mail to the client's own address.
+  function portalNote() {
+    return el('p', { class: 'muted acc-portal-note', id: 'portal-note' }, 'Your account page link is in your invoice emails.');
   }
 
   function doneScreen(extra) {
@@ -117,7 +115,7 @@
         el('p', {}, el('strong', {}, 'What happens next: '), signed ? 'we will call you to set an installation date for your robot mower.' : 'we will confirm your start date and put your first visit on the schedule.'),
         el('p', {}, q.payment_note)),
       pmBlock(extra),
-      portalLink(extra),
+      portalNote(),
       extra && extra.emailed_to ? el('p', {}, 'A signed copy was emailed to ' + extra.emailed_to + '.') : (signed ? el('p', {}, 'We will email you a signed copy.') : null),
       el('p', { class: 'acc-addr' }, addressLine(q.property)), lineTable(), terms(false), contactLine());
   }
