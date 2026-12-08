@@ -13,7 +13,9 @@
  * with setRuleDates (visits follow the rule again). Nothing here sends anything to a client.
  * Pass 22b (CODEX-REVIEW-2026-12-08b): Apply sends expect:[{rule_id, from_to}] from the preview (S7; a stale:true reply shows what was applied /
  * skipped + Preview again); the undo reply's skipped:[{rule_id, reason}] is reported (S4); createRule 'duplicate' -> "Add anyway" with
- * allow_duplicate:true (S3); prepay_note on Dates / preview rows (S2); the service filter matches any of a rule's item_ids (S10). */
+ * allow_duplicate:true (S3); prepay_note on Dates / preview rows (S2); the service filter matches any of a rule's item_ids (S10).
+ * Pass 23b (CODEX-REVIEW-2026-12-08c S10): "Name contains" matches listRules match_names (title + every line's name); rules that start after
+ * today (listRules starts_later:true) are in the list with a "starts <date>" chip, so the count is the preview's. */
 (function () {
   'use strict';
   const U = window.WWHApp, { A, el, btn, link, toast, errMsg, chip, money, screen, CREWS, ymdAdd, dow } = U;
@@ -283,8 +285,10 @@
     function bump(n) { let v = Math.round(Number(weeks.value) || 0) + n; if (v === 0) v += n; weeks.value = String(Math.max(-12, Math.min(12, v))); changed(); }
     function setMode(m) { st.mode = m; mW.setAttribute('aria-pressed', String(m === 'weeks')); mD.setAttribute('aria-pressed', String(m === 'date')); wBox.hidden = m !== 'weeks'; dBox.hidden = m !== 'date'; changed(); }
     const filter = () => { const f = {}; if (item.value) f.item_id = item.value; if (crew.value) f.crew = crew.value; if (title.value.trim()) f.title_contains = title.value.trim(); if (clientId) f.client_id = clientId; return f; };
+    // pass 23b (S10): "Name contains" matches the rule's title OR any line's name (listRules match_names), as seasonAdjust does on the server
+    const namesOf = r => (Array.isArray(r.match_names) && r.match_names.length ? r.match_names : [r.title]).map(x => String(x || '').toLowerCase());
     const matches = () => { const f = filter(), t = (f.title_contains || '').toLowerCase();
-      return rules.filter(r => (!f.item_id || idsOf(r).indexOf(f.item_id) >= 0) && (!f.crew || r.crew === f.crew) && (!t || String(r.title || '').toLowerCase().indexOf(t) >= 0)); };
+      return rules.filter(r => (!f.item_id || idsOf(r).indexOf(f.item_id) >= 0) && (!f.crew || r.crew === f.crew) && (!t || namesOf(r).some(n => n.indexOf(t) >= 0))); };
     function changed() {
       const w = Math.round(Number(weeks.value) || 0);
       Object.assign(st, { item_id: item.value, crew: crew.value, title: title.value.trim(), weeks: w || 2, date: date.value });
@@ -294,6 +298,7 @@
       fill(matchOut, el('p', { class: 'small' }, el('strong', {}, String(m.length)), ' rule' + (m.length === 1 ? '' : 's') + ' match' + (m.length === 1 ? 'es' : '') +
           (open && st.mode === 'weeks' ? ' · ' + open + ' open-ended (skipped for ± weeks: give an end date)' : '')),
         m.length ? el('ul', { class: 'plain small sea-list' }, m.slice(0, 8).map(r => el('li', { 'data-rule': r.rule_id }, el('strong', {}, r.title), ' · ', ruleLine(r),
+          r.starts_later || (r.effective_from && r.effective_from > today()) ? [' ', el('span', { class: 'chip sea-later' }, 'starts ' + nice(r.effective_from))] : null,
           r.effective_to && r.effective_to < today() ? [' ', el('span', { class: 'chip chip-skipped sea-ended' }, 'ended ' + nice(r.effective_to))] : [' · ends ', endText(r.effective_to)])),
           m.length > 8 ? el('li', { class: 'muted' }, 'and ' + (m.length - 8) + ' more') : null) : null);
       fill(out);   // an old preview no longer matches the form

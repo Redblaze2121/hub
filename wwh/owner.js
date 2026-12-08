@@ -242,7 +242,15 @@
       panel.hidden = true;
       toast(r.data.skipped + ' stop(s) skipped · ' + r.data.makeups.length + ' makeup(s)' + (r.data.held.length ? ' · ' + r.data.held.length + ' held' : ''));
       reload();
-    }, 'btn-amber');
+      // pass 23b (Codex 12-08c S5): makeups the server did not create because they would fall after the rule's season end
+      const pe = Array.isArray(r.data.past_end) ? r.data.past_end : [];
+      if (pe.length) {
+        document.querySelectorAll('#rain-pastend').forEach(x => x.remove());
+        const t = el('div', { class: 'toast toast-act', role: 'status', id: 'rain-pastend' }, el('span', {}, pe.length + ' makeup(s) not created: past the season end. '),
+          el('a', { href: '#/season', class: 'btn btn-sm toast-btn', id: 'rain-pastend-season', onclick: () => t.remove() }, 'Season'));
+        document.body.append(t); setTimeout(() => t.remove(), 12000);
+      }
+    }, 'btn-amber', { id: 'rain-go' });
     panel.hidden = false;
     fill(panel, el('h2', {}, 'Rain day'), field('Date', d), field('Crew', c), el('div', { class: 'grid2' }, go, btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost')));
     d.focus();
@@ -807,7 +815,7 @@
         kv('Email', c.billing_email), kv('Billing address', [c.billing_address1, c.billing_city].filter(Boolean).join(', ')), kv('Payment terms', c.payment_terms),
         kv('Invoices by', c.delivery), c.tax_exempt ? kv('Tax', 'Exempt') : null,
         owner ? kv('Usual invoice', money(c.usual_invoice_cents)) : null, owner ? kv('Private note', c.private_note) : null,
-        portalRow(c, r.data.portal_url !== undefined ? r.data.portal_url : c.portal_url)),
+        portalRow(c)),
       link('New estimate', '#/estimate/new/' + encodeURIComponent(id), 'btn btn-primary'),
       sourceBlock(c),
       el('h2', {}, 'Contacts'), el('ul', { class: 'plain' }, (r.data.contacts || []).map(k => el('li', {}, (k.name || '') + (k.role ? ' (' + k.role + ')' : '') + (k.phone ? ' · ' + k.phone : '') + (k.email ? ' · ' + k.email : '')))),
@@ -843,30 +851,55 @@
       link('‹ Clients', '#/clients', 'btn btn-ghost'));
   }
 
-  // Pass 23: the client's account page link (getClient.portal_url, Owner / Office; '' until the client has one). With no link: "Create link";
-  // with one: Copy and "New link" (after a confirm, because the old link stops working at once: property sold, client asks). Both are
-  // rotatePortalLink {client_id} -> {url}. Never sends anything to the client.
-  function portalRow(c, url0) {
-    if (U.me().role === 'Crew' || !c.client_id) return null;
-    let url = String(url0 || '');
+  // Pass 23: the client's account page link (Owner / Office). With no link: "Create link"; with one: Copy and "New link" (after a confirm,
+  // because the old link stops working at once: property sold, client asks). Never sends anything to the client.
+  // Pass 23b (CODEX-REVIEW-2026-12-08c P1): the link is the client's credential, so it is never part of a saved reply. getClient no longer
+  // carries it; the row asks getPortalLink {client_id} -> {url} ('' = none yet) only when "Show link" is tapped, with A.call (never fetchFor /
+  // swr, so never IndexedDB or the read cache), and holds the answer in memory for this visit to this client's page only (a redraw of the same
+  // page keeps it; leaving the page, or another person signing in, forgets it). rotatePortalLink {client_id} -> {url}; a replayed rotation
+  // answers url '' (the server never memoizes the link) and the row then asks getPortalLink.
+  let portalMem = null;   // {cid, url} — memory only
+  window.addEventListener('hashchange', () => { if (portalMem && location.hash !== '#/client/' + encodeURIComponent(portalMem.cid)) portalMem = null; });
+  window.addEventListener('wwh:principal', () => { portalMem = null; });
+  function portalRow(c) {
+    if (U.me().role === 'Crew' || U.crewUi() || !c.client_id) return null;
+    const cid = c.client_id, known = () => !!portalMem && portalMem.cid === cid;
+    const urlNow = () => (known() ? portalMem.url : '');
     const short = u => u.replace(/^https?:\/\//, '').replace(/#.*$/, '#…' + u.slice(-6));
     const show = el('span', { id: 'portal-url', class: 'muted small' });
-    const copy = btn('Copy', async () => { try { await navigator.clipboard.writeText(url); toast('Client page link copied'); } catch (e) { toast(url); } }, 'btn-ghost btn-sm', { id: 'portal-copy' });
-    const rot = btn('New link', async () => {
-      if (url && !confirm('Make a new client page link for ' + (c.display_name || 'this client') + '?\n\nThe old link stops working right away, including in emails already sent. Nothing is sent to the client; copy the new link and give it to them.')) return;
-      const had = !!url;
-      rot.disabled = true;
-      const r = await A.call('rotatePortalLink', { client_id: c.client_id });
-      rot.disabled = false;
+    const reveal = btn('Show link', async () => {
+      reveal.disabled = true;
+      const r = await A.call('getPortalLink', { client_id: cid });
+      reveal.disabled = false;
       if (!r.ok) return toast(errMsg(r.error));
-      url = String(r.data.url || ''); draw();
-      A.forceFresh();
+      portalMem = { cid, url: String(r.data.url || '') }; draw();
+    }, 'btn-ghost btn-sm', { id: 'portal-show' });
+    const copy = btn('Copy', async () => { const url = urlNow(); try { await navigator.clipboard.writeText(url); toast('Client page link copied'); } catch (e) { toast(url); } }, 'btn-ghost btn-sm', { id: 'portal-copy' });
+    const rot = btn('New link', async () => {
+      const had = !!urlNow();
+      if (had && !confirm('Make a new client page link for ' + (c.display_name || 'this client') + '?\n\nThe old link stops working right away, including in emails already sent. Nothing is sent to the client; copy the new link and give it to them.')) return;
+      rot.disabled = true;
+      const r = await A.call('rotatePortalLink', { client_id: cid });
+      if (!r.ok) { rot.disabled = false; return toast(errMsg(r.error)); }
+      let url = String((r.data && r.data.url) || '');
+      if (!url) {   // a replayed rotation (or a server that never returns the link): ask for the current one
+        const g = await A.call('getPortalLink', { client_id: cid });
+        if (!g.ok) { rot.disabled = false; portalMem = null; draw(); return toast('New link made. ' + errMsg(g.error) + ' Tap Show link.'); }
+        url = String(g.data.url || '');
+      }
+      rot.disabled = false;
+      portalMem = { cid, url }; draw();
       toast(had ? 'New link made. The old one no longer works.' : 'Client page link made. Copy it to send.');
     }, 'btn-ghost btn-sm', { id: 'portal-rotate' });
-    function draw() { show.textContent = url ? short(url) : 'none yet'; copy.hidden = !url; rot.textContent = url ? 'New link' : 'Create link'; }
+    function draw() {
+      const url = urlNow();
+      reveal.hidden = known(); copy.hidden = !url; rot.hidden = !known();
+      show.textContent = !known() ? 'hidden' : url ? short(url) : 'none yet';
+      rot.textContent = url ? 'New link' : 'Create link';
+    }
     draw();
     return el('div', { class: 'kv', id: 'portal-row' }, el('span', { class: 'muted' }, 'Client page link'),
-      el('span', { class: 'row', style: 'flex-wrap: wrap; gap: 6px; justify-content: flex-end' }, show, copy, rot));
+      el('span', { class: 'row', style: 'flex-wrap: wrap; gap: 6px; justify-content: flex-end' }, show, reveal, copy, rot));
   }
 
   // Lead source (for CPL/CAC) and day preference (for the recommended day) on the client page (dashboard pass).
@@ -1683,16 +1716,32 @@
   function paymentPanel(panel, d, reload) {
     const amt = el('input', { id: 'pay-amt', type: 'text', inputmode: 'decimal', value: dollars(d.invoice.amount_due_cents !== '' ? d.invoice.amount_due_cents : d.invoice.total_cents) });
     const m = sel('pay-method', ['Check', 'Cash', 'Zelle', 'Other'], 'Check'), dt = el('input', { id: 'pay-date', type: 'date', value: today() });
-    const no = el('input', { id: 'pay-no', type: 'text', maxlength: '40', inputmode: 'numeric' }), note = el('input', { id: 'pay-note', type: 'text', maxlength: '300' }), msg = el('div', {});
+    const no = el('input', { id: 'pay-no', type: 'text', maxlength: '40', inputmode: 'numeric' }), note = el('input', { id: 'pay-note', type: 'text', maxlength: '300' }), msg = el('div', { 'aria-live': 'polite' });
+    let save = null;
     panel.hidden = false;
     fill(panel, el('h2', {}, 'Record a payment'), field('Amount ($)', amt), field('Method', m), field('Date', dt), field('Check number', no), field('Note', note), msg,
-      el('div', { class: 'grid2' }, btn('Record', async () => {
-        const c = cents(amt.value);
-        if (!(c > 0)) return fill(msg, el('p', { class: 'error' }, 'Enter the amount received.'));
-        const r = await A.call('recordPayment', { invoice_id: d.invoice.invoice_id, amount_cents: c, method: m.value, date: dt.value, check_no: no.value.trim(), note: note.value.trim() });
-        if (!r.ok) return fill(msg, errBox(r.error));
-        toast(r.data.invoice.status === 'Paid' ? 'Paid in full' : 'Payment recorded'); reload();
-      }, 'btn-primary', { id: 'pay-save' }), btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost')));
+      el('div', { class: 'grid2' }, save = btn('Record', () => record(false), 'btn-primary', { id: 'pay-save' }), btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost')));
+    // Pass 23b (P6): the server refuses the same payment twice (same invoice, amount, method, check no. / reference, same day) with code
+    // 'duplicate'; the message names the one already recorded. "Record anyway" asks once more, then resends with allow_duplicate:true (a new
+    // call, so a new opId: the op memo never answers it with the refusal). Changing any field drops the question.
+    async function record(anyway) {
+      const c = cents(amt.value);
+      if (!(c > 0)) return fill(msg, el('p', { class: 'error' }, 'Enter the amount received.'));
+      save.disabled = true;
+      const r = await A.call('recordPayment', Object.assign({ invoice_id: d.invoice.invoice_id, amount_cents: c, method: m.value, date: dt.value, check_no: no.value.trim(), note: note.value.trim() },
+        anyway ? { allow_duplicate: true } : {}));
+      save.disabled = false;
+      if (!r.ok && r.error && r.error.code === 'duplicate' && !anyway) {
+        const again = btn('Record anyway', () => {
+          if (!confirm('Record ' + money(c) + ' (' + m.value + (no.value.trim() ? ' #' + no.value.trim() : '') + ') a second time?\n\nOnly do this if the client really paid twice, e.g. two separate checks for the same amount.')) return;
+          again.disabled = true; record(true);
+        }, 'btn-amber', { id: 'pay-anyway' });
+        return fill(msg, el('p', { class: 'error', role: 'alert', id: 'pay-dup' }, errMsg(r.error)), again);
+      }
+      if (!r.ok) return fill(msg, errBox(r.error));
+      toast(r.data.invoice.status === 'Paid' ? 'Paid in full' : 'Payment recorded'); reload();
+    }
+    [amt, m, dt, no].forEach(x => x.addEventListener(x.tagName === 'SELECT' ? 'change' : 'input', () => { if (document.getElementById('pay-dup')) fill(msg); }));
     amt.focus();
   }
 
@@ -2126,6 +2175,39 @@
     return [el('h2', {}, 'Sign-in sessions'), el('p', { class: 'muted small' }, 'Each phone or computer stays signed in for 30 days. Revoke one to sign it out.'), wrap];
   }
 
+  /* Pass 23b (architect add, owner 12-08): AI assistant card, Owner only (Settings is Owner only; Office and Crew never reach it).
+   * getAiSettings {} -> {enabled, key_present, monthly_cap_cents, spend_cents, spend_month:'YYYY-MM', model}; setAiSettings {enabled?,
+   * monthly_cap_cents? (0..50000)} -> the same shape. The key itself is never in the app: with key_present false the switch is off and disabled
+   * ("Add the API key in the script editor first"). One call on open (the Settings screen stays at 2). */
+  function aiBlock() {
+    const box = el('div', { class: 'card', id: 'ai-panel' }, el('p', { class: 'muted' }, 'Loading…'));
+    const draw = d => {
+      const on = el('input', { type: 'checkbox', role: 'switch', id: 'ai-enabled', checked: !!d.enabled && !!d.key_present, disabled: !d.key_present });
+      const cap = el('input', { id: 'ai-cap', type: 'text', inputmode: 'decimal', value: (Number(d.monthly_cap_cents || 0) / 100).toFixed(2), 'aria-label': 'Monthly cap ($)' });
+      const msg = el('div', { id: 'ai-msg', 'aria-live': 'polite' });
+      const save = async (args, said) => {
+        on.disabled = true; capBtn.disabled = true;
+        const r = await A.call('setAiSettings', args);
+        if (!r.ok) { fill(msg, errBox(r.error)); on.disabled = !d.key_present; capBtn.disabled = false; if ('enabled' in args) on.checked = !args.enabled; return; }
+        draw(r.data); toast(said(r.data));
+      };
+      on.addEventListener('change', () => save({ enabled: on.checked }, x => 'AI assistant ' + (x.enabled ? 'on' : 'off')));
+      const capBtn = btn('Save', () => {
+        const t = cap.value.replace(/[$,\s]/g, ''), n = Number(t);
+        if (t === '' || !isFinite(n) || n < 0 || n > 500) return fill(msg, el('p', { class: 'error', role: 'alert' }, 'Enter a monthly cap from $0 to $500.'));
+        save({ monthly_cap_cents: Math.round(n * 100) }, x => 'Monthly cap ' + money(x.monthly_cap_cents));
+      }, 'btn-ghost btn-sm', { id: 'ai-cap-save' });
+      fill(box,
+        el('label', { class: 'row between', for: 'ai-enabled' }, el('strong', {}, 'AI assistant'), on),
+        !d.key_present ? el('p', { class: 'note small', id: 'ai-nokey' }, 'Add the API key in the script editor first.') : null,
+        el('div', { class: 'fld' }, el('label', { for: 'ai-cap' }, 'Monthly cap ($)'), el('div', { class: 'row', style: 'gap: 8px' }, cap, capBtn)),
+        el('p', { id: 'ai-spend' }, 'Spent this month: ' + money(d.spend_cents || 0) + ' of ' + money(d.monthly_cap_cents || 0)),
+        kv('Model', el('span', { id: 'ai-model' }, String(d.model || '—'))), msg);
+    };
+    A.call('getAiSettings', {}).then(r => { if (!r.ok) return fill(box, errBox(r.error)); draw(r.data); });
+    return [el('h2', {}, 'AI assistant'), box];
+  }
+
   function drawSettings(r) {
     if (!r.ok) return screen('Settings', errBox(r.error));
     const props = r.data.script_properties || {}, b = r.data.billing || {}, test = b.stripe_mode === 'test';
@@ -2160,6 +2242,7 @@
         : 'Live mode: billing switches are changed in the WWH Data → Settings sheet only.'),
       textingBlock(r.data.texting),
       U.noticeSettingsBlock ? U.noticeSettingsBlock() : null,   // pass 14 (notices.js): reminders, message templates, pricing
+      isOwner() ? aiBlock() : null,   // pass 23b (architect add)
       isOwner() ? agentBlock() : null,   // pass 13
       sessionsBlock(),   // pass 16
       shopBlock(r.data.shop || {}), marketingBlock(),

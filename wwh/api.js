@@ -292,6 +292,7 @@
         if (REFRESH_CODES[res.error.code] && !refreshed) { refreshed = true; setTokenExpired(); continue; }
         if (PURGE_CODES[res.error.code] || (res.error.code === 'forbidden' && !MUTATING[fn])) { markDenied(); await purge(); }
       }
+      if (res.ok && res.no_store) noStoreFns[fn] = 1;   // pass 23b: the server says never save this function's replies
       if (res.ok && fn === 'bootstrap') clearDenied();   // pass 19 (M22): the server confirmed who this is again
       if (res.ok && idToken && fn !== 'createSession' && useSessions && !sessionValid()) exchange();   // pass 16
       return res;
@@ -361,12 +362,39 @@
     Object.keys(reading).forEach(k => { delete reading[k]; });
     Object.keys(pending).forEach(k => { delete pending[k]; });
   }
+  /* Pass 23b (CODEX-REVIEW-2026-12-08c P1): a client's account-page link is a credential and is never saved on this device.
+   *   NO_STORE  replies that carry it (getPortalLink, rotatePortalLink) never go into the read cache, memory or IndexedDB (cachePut / fetchFor
+   *             refuse them; the client page calls them with call() only).
+   *   scrub     any other reply is saved without a portal_url field and without a …/portal/#<token> link anywhere in it (a server that has not
+   *             been updated yet still sent getClient.portal_url).
+   *   v2        CACHE_DB version 2: opening it the first time after this update deletes every saved getClient reply and any saved reply that
+   *             holds a portal link (written by the version before). */
+  const NO_STORE = { getPortalLink: 1, rotatePortalLink: 1 };
+  const noStoreFns = {};   // functions whose reply came back no_store:true in this page load: their saved copies are never read or written
+  const PORTAL_RE = /portal\/#[0-9a-fA-F]{16,}/;
+  const hasPortal = v => { try { const t = JSON.stringify(v) || ''; return PORTAL_RE.test(t) || t.indexOf('"portal_url"') >= 0; } catch (e) { return false; } };
+  function scrub(v) {
+    if (Array.isArray(v)) return v.map(scrub);
+    if (typeof v === 'string') return PORTAL_RE.test(v) ? v.replace(/portal\/#[0-9a-fA-F]{16,}/g, 'portal/#…') : v;
+    if (!v || typeof v !== 'object') return v;
+    const o = {}; Object.keys(v).forEach(k => { if (k !== 'portal_url') o[k] = scrub(v[k]); }); return o;
+  }
+  const fnOfKey = k => String(k).split('|')[1] || '';
   function cdb() {
     if (cdbp) return cdbp;
     cdbp = new Promise((ok, fail) => {
-      const r = indexedDB.open(CACHE_DB, 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('r');
-      r.onsuccess = () => ok(r.result);
+      const r = indexedDB.open(CACHE_DB, 2);
+      r.onupgradeneeded = e => {
+        if (!r.result.objectStoreNames.contains('r')) { r.result.createObjectStore('r'); return; }
+        if ((e.oldVersion || 0) < 2) {   // pass 23b purge: saved getClient replies (they carried portal_url) and anything else holding a link
+          const c = r.transaction.objectStore('r').openCursor();
+          c.onsuccess = () => { const x = c.result; if (!x) return; if (fnOfKey(x.key) === 'getClient' || NO_STORE[fnOfKey(x.key)] || hasPortal(x.value)) x.delete(); x.continue(); };
+        }
+      };
+      // pass 23b: another tab still on the old version holds the DB open -> this page runs uncached rather than waiting; a later upgrade
+      // asked by a newer tab closes this connection (the next read opens it again)
+      r.onblocked = () => ok(null);
+      r.onsuccess = () => { const db = r.result; db.onversionchange = () => { db.close(); if (cdbp && cdbp.__db === db) cdbp = null; }; if (cdbp) cdbp.__db = db; ok(db); };
       r.onerror = () => fail(r.error);
     }).catch(() => null);   // no IndexedDB (private mode): the app still works, uncached
     return cdbp;
@@ -375,7 +403,8 @@
     const d = await cdb();
     if (!d) return undefined;
     return new Promise(ok => {
-      let out; const t = d.transaction('r', mode), s = t.objectStore('r'), r = fn(s);
+      let out, t, s, r;
+      try { t = d.transaction('r', mode); s = t.objectStore('r'); r = fn(s); } catch (e) { ok(undefined); return; }   // pass 23b: a connection closed by an upgrade
       if (r) r.onsuccess = () => { out = r.result; };
       t.oncomplete = () => ok(out); t.onerror = t.onabort = () => ok(undefined);
     });
@@ -384,13 +413,15 @@
   function sortKeys(o) { if (!o || typeof o !== 'object' || Array.isArray(o)) return o; const r = {}; Object.keys(o).sort().forEach(k => { r[k] = sortKeys(o[k]); }); return r; }
   const keyOf = (fn, args) => who() + '|' + fn + '|' + JSON.stringify(sortKeys(args || {}));
   async function cacheGet(key) {
+    if (NO_STORE[fnOfKey(key)] || noStoreFns[fnOfKey(key)]) return undefined;   // pass 23b
     if (mem.has(key)) return clone(mem.get(key));
     const g0 = gen, hit = await ctx('readonly', s => s.get(key));
     if (hit && g0 === gen && !mem.has(key)) mem.set(key, hit);
     return hit;
   }
   function cachePut(key, data) {
-    const rec = { data: clone(data), at: Date.now() };
+    if (NO_STORE[fnOfKey(key)] || noStoreFns[fnOfKey(key)]) return Promise.resolve(undefined);   // pass 23b: never saved
+    const d0 = clone(data), rec = { data: hasPortal(d0) ? scrub(d0) : d0, at: Date.now() };
     mem.set(key, rec);
     return ctx('readwrite', s => s.put(rec, key));
   }
@@ -431,8 +462,10 @@
     const key = keyOf(fn, args);
     if (pending[key]) { const r = await pending[key]; if (r) return r; }
     if (reading[key]) return reading[key];
+    if (NO_STORE[fn]) return call(fn, args, opts);   // pass 23b: no sharing, no saving
     const g0 = gen, a0 = authGen;
-    const p = call(fn, args, opts).then(async r => { if (r && r.ok && g0 === gen && a0 === authGen) await cachePut(key, r.data); return r; });
+    // pass 23b: a reply whose envelope says no_store:true is never saved, whatever the function (the server marks getPortalLink so)
+    const p = call(fn, args, opts).then(async r => { if (r && r.ok && !r.no_store && g0 === gen && a0 === authGen) await cachePut(key, r.data); else if (r && r.no_store) noStoreFns[fn] = 1; return r; });
     reading[key] = p;
     try { return await p; } finally { if (reading[key] === p) delete reading[key]; }
   }
@@ -515,7 +548,7 @@
   ready = true;
 
   window.WWHApi = { call, uuid, isMock, setToken, hasValidToken, renderButton, signOut, errText, normErr, calls: () => callLog.slice(), byScreen, inflight: () => inflight,
-    keyOf, cacheGet, cachePut, fetchFor, prime, peek, invalidate, clearCache, purge, forceFresh, forced, isFresh, FRESH_MS, rev, gen: () => gen,
+    keyOf, cacheGet, cachePut, fetchFor, noStore: fn => !!(NO_STORE[fn] || noStoreFns[fn]), prime, peek, invalidate, clearCache, purge, forceFresh, forced, isFresh, FRESH_MS, rev, gen: () => gen,
     principal, takePrimed, authGen: () => authGen, sharedGen: () => sharedGen, TIMEOUTS, revokePending, revokeIsPending, pendingRevokes, utf8, denied,
     email: () => (isMock ? '' : String(claims(token).email || (sess && sess.email) || '').toLowerCase()),
     session: () => (sess ? { session_id: sess.session_id, expires_at: sess.expires_at, valid: sessionValid() } : null), useSessions };

@@ -127,18 +127,28 @@
         const res = await execute(p, Object.assign(read(p, f), extra || {}));
         create.disabled = false;
         // pass 22b (S3): createRule refused as a duplicate -> the message names the existing job; "Add anyway" resends with allow_duplicate
+        // pass 23b (P8): a route render while the call was out (an earlier Create's navigation, Sync now) closes the sheet. An answer that
+        // needs the person (an error, the duplicate question) puts THIS sheet back when nothing else is open; when another sheet is open now
+        // (they moved on), it says so in a toast and leaves that sheet alone. Success closes only this sheet, and navigates only from it.
+        const mine = create.isConnected, free = () => { const s = document.getElementById('sheet'); return !s || s.hidden; };
+        const showMsg = (...kids) => { msg.replaceChildren(...kids); if (!mine && free()) openSheet('voice', 'form-sheet voice-sheet', ...parts); return mine || create.isConnected; };
         if (!res.ok && res.error && res.error.code === 'duplicate' && p.intent === 'createRule') {
           const again = btn('Add anyway', async () => { again.disabled = true; create.disabled = true; await go({ allow_duplicate: true }); }, 'btn-amber', { id: 'voice-anyway' });
-          msg.replaceChildren(el('p', { class: 'error', role: 'alert', id: 'voice-dup' }, errMsg(res.error)), again); return;
+          if (!showMsg(el('p', { class: 'error', role: 'alert', id: 'voice-dup' }, errMsg(res.error)), again)) toast(errMsg(res.error));
+          return;
         }
-        if (!res.ok) { msg.replaceChildren(el('p', { class: 'error', role: 'alert' }, errMsg(res.error))); return; }
-        closeSheet(); toast(res.toast || 'Done'); if (res.go) location.hash = res.go; else U.render();
+        if (!res.ok) { if (!showMsg(el('p', { class: 'error', role: 'alert' }, errMsg(res.error)))) toast(errMsg(res.error)); return; }
+        if (mine) closeSheet();
+        toast(res.toast || 'Done');
+        if (!mine && !free()) return;   // another sheet is open now: no navigation under it
+        if (res.go && location.hash !== res.go) location.hash = res.go; else U.render();
       };
       await go();
     }, 'btn-primary', { id: 'voice-create' });
-    openSheet('voice', 'form-sheet voice-sheet', el('h2', {}, p.label), el('p', { class: 'muted small', id: 'voice-heard' }, '“' + p.transcript + '” · ' + (p.source === 'ai' ? 'AI draft' : 'simple parser')),
+    const parts = [el('h2', {}, p.label), el('p', { class: 'muted small', id: 'voice-heard' }, '“' + p.transcript + '” · ' + (p.source === 'ai' ? 'AI draft' : 'simple parser')),
       el('p', { id: 'voice-summary' }, p.summary), ...(p.warnings || []).map(w => el('p', { class: 'note small voice-warn' }, w)), el('div', { class: 'voice-fields' }, kids.flat(Infinity)), msg,
-      el('div', { class: 'grid2' }, create, btn('Cancel', closeSheet, 'btn-ghost', { id: 'voice-cancel' })));
+      el('div', { class: 'grid2' }, create, btn('Cancel', closeSheet, 'btn-ghost', { id: 'voice-cancel' }))];
+    openSheet('voice', 'form-sheet voice-sheet', ...parts);
   }
 
   function linesBox(lines, priced) {

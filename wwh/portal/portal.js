@@ -3,7 +3,8 @@
  * Shows: greeting + balance with a Pay button per open invoice (Stripe's hosted page in a new tab; on return the page asks again and shows
  * "Payment processing" until the invoice reads Paid), Your plan, Upcoming visits, Invoice history, Preferences (receipts; newsletter only when
  * the server says it is available), a "Request work or ask a question" box, and the business's phone / email. A rotated or unknown link gets a
- * friendly "this link isn't active" page. Nothing is cached by the service worker or kept in storage except which invoice numbers were just
+ * friendly "this link isn't active" page; pass 23b: the page asks again on focus / when it comes back into view / every 5 minutes, and a link
+ * that stopped working meanwhile replaces the whole page with that screen. Nothing is cached by the service worker or kept in storage except which invoice numbers were just
  * paid (sessionStorage, this tab only, 2 hours).
  * Privacy: the reply is copied through pick() into a fixed whitelist before anything is drawn, so a field the server should never send (client
  * phone or email, gate codes, notes, crew names, card details, ids) cannot reach the page even if it arrives. Text goes in with textContent only.
@@ -13,8 +14,8 @@
   const CFG = window.WWH || {}, isMock = !CFG.API_URL, view = document.getElementById('view');
   const token = decodeURIComponent((location.hash || '').replace(/^#\/?/, '')).trim();
   const DEAD = ['expired', 'not_found', 'invalid_token', 'bad_token', 'unauthorized', 'forbidden'];
-  const PAY_TTL = 2 * 3600e3, POLL_MS = 15000;
-  let data = null, built = false, pollT = 0, prefBusy = false, lastPaidMsg = '';
+  const PAY_TTL = 2 * 3600e3, POLL_MS = 15000, REVAL_MS = 5 * 60e3;
+  let data = null, built = false, pollT = 0, prefBusy = false, lastPaidMsg = '', dead = false, revalT = 0, refreshing = null;
 
   function el(tag, attrs, ...kids) {
     const n = document.createElement(tag);
@@ -93,9 +94,15 @@
   const isProcessing = i => i.status === 'Processing' || (i.status === 'Open' && !!paying()[i.number]);
 
   /* ---------- screens ---------- */
+  /* Pass 23b (P2): a link that stops working while the page is open (rotated, or the property changed hands) takes everything off the
+   * screen: the whole page becomes the dead-link screen, the data kept for redraws is dropped, the timers stop, the footer and the TEST MODE
+   * ribbon go, this tab's "just paid" note is cleared, and a reply still on its way is ignored when it lands. */
   function deadLink(msg) {
-    clearTimeout(pollT);
-    document.getElementById('p-footer').hidden = true;
+    dead = true; data = null; built = false; lastPaidMsg = '';
+    clearTimeout(pollT); clearInterval(revalT); revalT = 0;
+    try { sessionStorage.removeItem('wwh.portal.paying'); } catch (e) { /* private mode */ }
+    const f = document.getElementById('p-footer'); f.replaceChildren(); f.hidden = true;
+    document.getElementById('test-ribbon').hidden = true;
     view.replaceChildren(el('div', { id: 'dead-link', class: 'p-sec' },
       el('h1', { tabindex: '-1' }, 'This link isn’t active'),
       el('p', {}, msg || 'It may have been replaced with a newer link. Your account is fine — only the link changed.'),
@@ -180,6 +187,7 @@
       prefBusy = true; inp.disabled = true; msg.replaceChildren(el('span', { class: 'muted' }, 'Saving…'));
       const r = await call('publicPortalSetPrefs', args);
       prefBusy = false; inp.disabled = false;
+      if (dead) return;
       if (isDead(r)) return deadLink();
       if (!r.ok) { inp.checked = was; msg.replaceChildren(el('span', { class: 'error', role: 'alert' }, errText(r))); return; }
       const before = data.prefs.newsletter;
@@ -215,6 +223,7 @@
         send.disabled = true; ta.disabled = true; msg.replaceChildren(el('p', { class: 'muted' }, 'Sending…'));
         const r = await call('publicPortalRequest', { message: m });
         ta.disabled = false;
+        if (dead) return;
         if (isDead(r)) return deadLink();
         if (!r.ok) { send.disabled = false; msg.replaceChildren(el('p', { class: 'error', role: 'alert' }, r.error && r.error.code === 'rate_limited'
           ? 'We have had a lot of messages from this page today. Please call us, or try again tomorrow.' : errText(r))); return; }
@@ -260,11 +269,27 @@
     footer(d);
   }
 
-  /* ---------- refresh: on return from the payment tab, and every 15 s while a payment is processing ---------- */
-  async function refresh() {
+  // pass 23b: a refresh that fails (server_error, busy, no connection) leaves the page as it is and says so in one line at the top
+  function note(t) {
+    let n = document.getElementById('p-note');
+    if (!t) { if (n) n.remove(); return; }
+    if (!n) { n = el('p', { id: 'p-note', class: 'note p-msg', role: 'status' }); const g = document.getElementById('p-greet'); if (g) g.after(n); else return; }
+    n.textContent = t;
+  }
+  /* ---------- refresh: whenever the page comes back into view or gets focus, every 5 minutes while open, and every 15 s while a payment
+   * is processing (pass 23b P2: before, only on return from the payment tab, so a rotated link kept showing the account until a reload) ---------- */
+  function refresh() {
+    if (dead) return Promise.resolve();
+    if (refreshing) return refreshing;   // focus + visibilitychange together: one call
+    refreshing = refresh1().finally(() => { refreshing = null; });
+    return refreshing;
+  }
+  async function refresh1() {
     const r = await call('publicPortalGet', {});
+    if (dead) return;
     if (isDead(r)) return deadLink();
-    if (!r.ok) return;   // keep what is on screen; the next return / poll tries again
+    if (!r.ok) { note(errText(r)); return; }   // keep what is on screen with the message above it (pass 23b: server_error / busy); the next refresh tries again
+    note('');
     const d = pick(r.data), m = paying(), was = Object.keys(m);
     was.forEach(n => { const i = d.invoices.find(x => x.number === n); if (!i || i.status !== 'Open') { delete m[n]; if (i && i.status === 'Paid') lastPaidMsg = 'Payment received for invoice #' + n + '. Thank you!'; } });
     setPaying(m);
@@ -276,7 +301,9 @@
     if (data && data.invoices.some(i => i.status === 'Processing' || (i.status === 'Open' && paying()[i.number]))) pollT = setTimeout(() => { if (document.visibilityState !== 'hidden') refresh(); else schedulePoll(); }, POLL_MS);
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && built) refresh(); });
-  window.addEventListener('focus', () => { if (built && Object.keys(paying()).length) refresh(); });
+  window.addEventListener('focus', () => { if (built) refresh(); });
+  function tick() { if (built && !dead && document.visibilityState !== 'hidden') refresh(); }
+  function startReval() { clearInterval(revalT); revalT = setInterval(tick, REVAL_MS); }
 
   async function boot() {
     if (!/^[0-9a-fA-F]{64}$/.test(token)) return deadLink('This link is incomplete. Open it again from your email, or ask us for a new one.');
@@ -285,7 +312,9 @@
     if (!r.ok) return failScreen(r);
     fill(pick(r.data));
     schedulePoll();
+    startReval();
   }
-  window.WWHPortal = { refresh, pick };   // test hook (pwa-smoke): refresh() is what a return from the payment tab runs
+  // test hooks (pwa-smoke): refresh() is what a return to the page runs; tick() is what the 5-minute timer runs
+  window.WWHPortal = { refresh, pick, tick, revalMs: REVAL_MS, timerOn: () => !!revalT, hasData: () => data !== null };
   boot();
 })();
