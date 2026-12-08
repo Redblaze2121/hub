@@ -52,7 +52,9 @@
     return {
       business: { name: str(b.name, 120) || 'Wright Way Landscaping', phone: str(b.phone, 40), email: /^[^\s@]+@[^\s@]+$/.test(str(b.email, 200)) ? str(b.email, 200) : '' },
       client: { display_name: str(c.display_name, 120) },
-      plan: arr(r.plan).slice(0, 50).map(x => ({ title: str(x.title, 160), frequency: str(x.frequency, 40), price_cents: int(x.price_cents), property_label: str(x.property_label, 160),
+      // pass 23c: price_unit only 'per visit' | 'per month' (anything else: no unit shown)
+      plan: arr(r.plan).slice(0, 50).map(x => ({ title: str(x.title, 160), frequency: str(x.frequency, 40), price_cents: int(x.price_cents),
+        price_unit: ['per visit', 'per month'].indexOf(x.price_unit) >= 0 ? x.price_unit : '', property_label: str(x.property_label, 160),
         effective_from: ymd(x.effective_from), effective_to: ymd(x.effective_to) })),
       invoices: arr(r.invoices).slice(0, 36).map(x => {
         const st = ['Open', 'Paid', 'Void', 'Processing'].indexOf(x.status) >= 0 ? x.status : 'Open';
@@ -140,7 +142,7 @@
 
   function planBlock(d) {
     return d.plan.length ? el('ul', { class: 'p-list' }, d.plan.map(x => el('li', {},
-      el('div', { class: 'p-row' }, el('strong', {}, x.title), x.price_cents ? el('span', { class: 'n' }, money(x.price_cents)) : null),
+      el('div', { class: 'p-row' }, el('strong', {}, x.title), x.price_cents ? el('span', { class: 'n' }, money(x.price_cents) + (x.price_unit ? ' ' + x.price_unit : '')) : null),
       el('div', { class: 'p-meta' }, [x.frequency, x.property_label].filter(Boolean).join(' · ')),
       x.effective_from || x.effective_to ? el('div', { class: 'p-meta' }, [x.effective_from ? 'Since ' + fmtDate(x.effective_from) : '', x.effective_to ? 'through ' + fmtDate(x.effective_to) : ''].filter(Boolean).join(', ')) : null)))
       : el('p', { class: 'p-empty' }, 'No regular service on file right now.');
