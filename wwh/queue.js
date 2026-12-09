@@ -18,7 +18,7 @@
  *   L7   enqueue refuses a video whose type the server does not take (VIDEO_MIMES) and reports an IndexedDB failure to the caller (throws).
  * Progress goes out as window event 'wwh:upload' {seq, event_id, visit_id, property_id, sent, total, bytes, state: 'sending' | 'done' |
  * 'retry' | 'rejected', error}. Status goes out as window event 'wwh:sync' with {waiting, rejected, other, sending, online, lastError, lastOk,
- * nextRetryAt}. */
+ * nextRetryAt}. Pass 25: a stored photo goes out as window event 'wwh:photo' {event_id, visit_id, media_id} (checklist.js links a photo answer to it). */
 (function () {
   'use strict';
   const BATCH = 25, BACKOFF = [5e3, 30e3, 120e3, 600e3], PHOTO_MAX_BYTES = 2 * 1024 * 1024;   // server cap, after decode
@@ -239,7 +239,8 @@
     let args;
     try { args = await photoArgs(r); } catch (e) { await reject(r, e.message); return 'done'; }
     const res = await WWHApi.call('uploadPhoto', args, { authGen: pin.gen });
-    if (res.ok) { await del([r.seq]); return 'done'; }
+    // pass 25: the stored photo's Media id, for whoever waits on this event (a checklist photo answer swaps its event_id for it)
+    if (res.ok) { await del([r.seq]); if (res.data && res.data.media_id) window.dispatchEvent(new CustomEvent('wwh:photo', { detail: { event_id: r.event.event_id, visit_id: r.event.visit_id || '', media_id: res.data.media_id } })); return 'done'; }
     if (res.error.code === 'auth_changed') return 'stop';
     if (FINAL_CODES[res.error.code]) { await reject(r, couldnt(res.error)); return 'done'; }
     throw new Error(WWHApi.errText(res.error));

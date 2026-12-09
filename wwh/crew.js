@@ -8,7 +8,10 @@
  * auto-arrive proposal start or finish a stop through the same tap as the buttons; Me says what the app does with location.
  * Pass 17 (media.js): the Job screen shows "Photos & notes for this property" (the stop's property_media: the owner's site-visit photos,
  * videos and notes for the crew), a Video button (record -> sent in parts by the queue, with a progress bar), and the Route row a small
- * "3 photos · 1 note" badge. Route and Me carry the auto-arrive status line; Me asks once (on a tap) to allow alerts in the background. */
+ * "3 photos · 1 note" badge. Route and Me carry the auto-arrive status line; Me asks once (on a tap) to allow alerts in the background.
+ * Pass 25 (checklist.js, waitlist.js): the Job screen shows the visit checklist inline (stop.checklist, autosaved; a photo item opens the photo
+ * panel below); every Done (Job, Route row, "Yes, it is done", auto-arrive) goes through U.checklistGate first ("2 checklist items not done":
+ * Finish anyway / Go back, never blocked). Route ends with a read-only "Waiting for our crew" list (loaded when opened). */
 (function () {
   'use strict';
   const U = window.WWHApp, { Q, A, CFG, STATUS, SKIP_REASONS, el, btn, link, ext, chip, pill, toast, screen, fmtTime, addr, place, stopMaps, stopTitle, stopSub, errMsg } = U;
@@ -59,6 +62,9 @@
   U.crewAct = async (id, type) => {
     const st = findStop(id);
     if (!st) return;
+    // pass 25: an auto-arrive "Done" asks about an unfinished checklist like the Done button does
+    if (type === 'visit_done' && U.checklistGate && !U.crewAct.gated) return U.checklistGate({ visit_id: id, data: st.checklist, back: () => { location.hash = '#/job/' + encodeURIComponent(id); },
+      proceed: () => { U.crewAct.gated = true; return U.crewAct(id, type).finally(() => { U.crewAct.gated = false; }); } });
     const v = st.visit, refs = { visit_id: v.visit_id, property_id: v.property_id || (st.property && st.property.property_id) || '' };
     await U.tap(type, refs);
     const status = type === 'visit_start' ? 'InProgress' : 'Done';
@@ -119,7 +125,8 @@
         sub: isTask(s) ? 'Task' + (s.visit.est_minutes ? ' · ' + s.visit.est_minutes + ' min' : '') + (s.visit.notes ? ' · ' + s.visit.notes : '') : stopSub(s) || 'No address',
         extra: isTask(s) ? null : [distSpan(s), mediaBadge(s)], pill: stopPill(s.visit), acts: stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null, after: [noPosRow(s, today), quickActs(s)] })));
     // pass 16: Route from here (the phone's position, the next 9 stops still to do, the shop); Open whole route stays for planning
-    screen('Route', head, r.note || null, U.routeFromHere(stops, shownStatus), routeLinks, body, moreBlock(today), btn('Refresh', refresh, 'btn-ghost'));
+    screen('Route', head, r.note || null, U.routeFromHere(stops, shownStatus), routeLinks, body, moreBlock(today), btn('Refresh', refresh, 'btn-ghost'),
+      U.crewWaitBlock ? U.crewWaitBlock() : null);   // pass 25: read-only "Waiting for our crew" (loads when opened)
     if (U.geoSample) U.geoSample();   // pass 11: one position read for the distances (clocked in, permission already given)
   }
 
@@ -187,7 +194,10 @@
     }, 'btn-ghost nopos-btn', { 'data-vid': s.visit.visit_id, 'aria-label': 'No map position for ' + stopTitle(s) + ': arrival prompt off. Tap to set it to where you are standing.' });
     return el('div', { class: 'nopos', 'data-vid': s.visit.visit_id }, b, out);
   }
-  async function quickTap(s, type, payload) {
+  async function quickTap(s, type, payload, gated) {
+    // pass 25: Done with checklist items still empty -> the reminder first (Finish anyway / Go back to the Job screen)
+    if (type === 'visit_done' && !gated && U.checklistGate) return U.checklistGate({ visit_id: s.visit.visit_id, data: s.checklist, proceed: () => quickTap(s, type, payload, true),
+      back: () => { Q.kvSet('job', s.visit.visit_id); location.hash = '#/job/' + encodeURIComponent(s.visit.visit_id); } });
     const v = s.visit, status = type === 'visit_start' ? 'InProgress' : type === 'visit_done' ? 'Done' : 'Skipped';
     await U.tap(type, Object.assign({ visit_id: v.visit_id, property_id: v.property_id || (s.property && s.property.property_id) || '' }, payload ? { payload } : {}));
     await setLocal(v.visit_id, status, payload && payload.reason);
@@ -273,7 +283,10 @@
     const v = s.visit, p = s.property || {}, refs = { visit_id: v.visit_id, property_id: v.property_id || p.property_id || '' };
     const panel = el('div', { class: 'panel', hidden: true }), st = shownStatus(v), task = isTask(s);
     const again = () => crewJob(v.visit_id);
-    const act = async (type, status, payload) => {
+    const act = async (type, status, payload, gated) => {
+      // pass 25: Done with checklist items still empty -> "2 checklist items not done" (Finish anyway / Go back), never blocked
+      if (type === 'visit_done' && !gated && U.checklistGate) return U.checklistGate({ visit_id: v.visit_id, data: s.checklist, proceed: () => act(type, status, payload, true),
+        back: () => { const c = document.getElementById('ckl-card'); if (c) again(); } });
       await U.tap(type, Object.assign({}, refs, payload ? { payload } : {}));
       if (status) await setLocal(v.visit_id, status, payload && payload.reason);
       if (type === 'visit_done' && s.treatment) chemAsk[v.visit_id] = true;   // pass 10: a treatment stop asks for the application log
@@ -310,7 +323,10 @@
       !task && stopMaps(s) ? ext('Open in Maps', stopMaps(s), 'btn btn-ghost') : null,
       p.access_notes ? el('div', { class: 'card' }, el('h2', {}, 'Access'), el('p', {}, p.access_notes)) : null,
       otw,
-      el('div', { class: 'card' }, el('h2', {}, 'Checklist'), checklist.length ? el('ul', {}, checklist.map(t => el('li', {}, t))) : el('p', { class: 'muted' }, 'Nothing listed.')),
+      // pass 25: the visit checklist (when one matches this visit), right above the job notes; a photo item opens the photo panel below
+      task || !U.checklistCard ? null : U.checklistCard({ visit_id: v.visit_id, data: s.checklist,
+        photo: (item, onSaved) => { panel.hidden = false; photoPanel(panel, refs, again, closeBtn(), { onSaved, title: 'Photo: ' + item.label }); panel.scrollIntoView && panel.scrollIntoView({ block: 'center' }); } }),
+      el('div', { class: 'card' }, el('h2', {}, 'Job notes'), checklist.length ? el('ul', {}, checklist.map(t => el('li', {}, t))) : el('p', { class: 'muted' }, 'Nothing listed.')),
       // pass 17: the office's photos, videos and notes for this property (site visits included); nothing drawn when there are none
       task || !U.mediaGallery ? null : U.mediaGallery(s.property_media || [], { id: 'job-gallery', empty: null, total: s.property_media_total, propertyId: p.property_id || v.property_id, crew: true }),
       task ? null : flagsBlock(s, again),   // pass 16: dry-out days, early start (crew can set them)
@@ -356,13 +372,16 @@
   }
 
   // Photo is an action inside Job (UI_NOTES), so capture happens in the Job panel, not on its own screen.
-  function photoPanel(panel, refs, done, cancel) {
+  // pass 25: opts {onSaved(ev), title}: a checklist photo item learns the photo's event (its answer) before the Job redraws
+  function photoPanel(panel, refs, done, cancel, opts) {
     let blob = null;
     const prev = el('div', { class: 'preview' }), cap = el('input', { id: 'cap', type: 'text', maxlength: '300', placeholder: 'Optional' });
     const save = btn('Save photo', async () => {
       if (!blob) return;
       save.disabled = true;
-      if (!(await U.tap('photo', Object.assign({}, refs, { payload: { caption: cap.value.trim() } }), { askGps: true, blob }))) { save.disabled = false; return; }   // pass 19 (H9)
+      const ev = await U.tap('photo', Object.assign({}, refs, { payload: { caption: cap.value.trim() } }), { askGps: true, blob });
+      if (!ev) { save.disabled = false; return; }   // pass 19 (H9)
+      if (opts && opts.onSaved) await opts.onSaved(ev);
       toast('Photo saved; it uploads when online'); done();
     }, 'btn-primary', { disabled: true });
     const input = el('input', { id: 'cam', type: 'file', accept: 'image/*', capture: 'environment', class: 'visually-hidden', onchange: async e => {
@@ -373,7 +392,7 @@
         el('p', { class: 'muted' }, Math.round(blob.size / 1024) + ' KB')); save.disabled = false; }
       catch (err) { prev.replaceChildren(el('p', { class: 'error' }, err.message)); }
     } });
-    panel.replaceChildren(el('h2', {}, 'Photo'), input,
+    panel.replaceChildren(el('h2', {}, (opts && opts.title) || 'Photo'), input,
       el('label', { for: 'cam', class: 'btn btn-sage', tabindex: '0', onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } } }, 'Take photo'),
       prev, el('label', { for: 'cap' }, 'Caption'), cap, el('div', { class: 'grid2' }, save, cancel));
   }

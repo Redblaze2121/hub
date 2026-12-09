@@ -1,0 +1,204 @@
+/* recap.js — pass 25 (BUILD_BRIEF_PASS25 §3, Builder A): the post-visit recap to the client (photos + what was done), tap to send. Owner + Office
+ * only: the crew app never loads these screens and the server refuses Crew.
+ *   Dashboard   a "Recaps ready (N)" card (getDashboard flags.recaps_ready, no call of its own; a server without that field: listRecapReady's
+ *               ready_count, asked quietly 3.5 s after the screen) -> #/recaps. Rows that cannot go (why_not) show greyed with the reason.
+ *   #/recaps    listRecapReady {date} (one call): one row per Done visit with photos or a crew note, recap not sent, client with an own address.
+ *               Each row: Preview (buildVisitRecap on the tap: subject, the text the client gets with the [account page link] placeholder as a
+ *               chip, the photos — tap one to leave it out, 4 at most — and an optional line), Send (sendVisitRecap {visit_id, note?, media_ids?}).
+ *               "Send N recaps" (one confirm): rows changed in their preview go one by one (sendVisitRecap with their photos / line), the rest in one
+ *               sendVisitRecaps {visit_ids}. Every row keeps its outcome on screen: "Sent to j…@domain" or "Not sent: <why>" (test mode, …).
+ *   #/recaps/visit/<id>  one visit's recap (the "Send recap" shortcut after an Owner / Office Mark done, and "Send recap…" on a Done visit page).
+ *   U.recapShortcut(visit_id, text)  the toast after Mark done with a "Send recap" button.
+ * Every send goes through the server's sendMailOut_ (test mode blocks every address not on the test list); nothing is sent without a tap. */
+(function () {
+  'use strict';
+  const U = window.WWHApp, { A, el, btn, link, toast, errMsg, screen, fmtTime, fmtWhen, ymdAdd, dow } = U;
+  const fill = (node, ...kids) => node.replaceChildren(...kids.flat(3).filter(k => k !== null && k !== undefined && k !== false && k !== ''));
+  const errBox = e => el('p', { class: 'error', role: 'alert' }, errMsg(e));
+  const today = () => U.me().today;
+  const isYmd = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+  const nice = d => (isYmd(d) ? dow(d) + ' ' + new Date(d + 'T12:00:00Z').toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '');
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  const MAX_PHOTOS = 4;
+  const office = () => !!U.me() && U.me().role !== 'Crew' && !U.crewUi();
+  const WHY = {
+    test_mode: 'Not sent: test mode (only test addresses receive mail)', already_sent: 'Already sent', just_sent: 'Already sent', no_address: 'Not sent: no email address on file',
+    do_not_contact: 'Not sent: the client is marked do not contact', quota: 'Not sent: today\'s mail limit is used up. Try tomorrow.', busy: 'Not sent: the server is busy. Try again in a minute.',
+    failed: 'Not sent: the email failed. Try again.', too_large: 'Not sent: the photos are too big together. Leave one out.', no_content: 'Not sent: no photos or crew note to send',
+    not_done: 'Not sent: the visit is not Done yet'
+  };
+  const whyText = (r, to) => (WHY[r] || 'Not sent: ' + String(r || 'unknown reason').replace(/_/g, ' ')) + (to ? ' · ' + to : '');
+
+  /* ---------- Dashboard card ---------- */
+  const baseFlags = U.extraFlags;
+  const recapCard = (fcard, n) => fcard(n, 'Recaps ready (' + n + ')', 'photos + what was done · review, tap to send', '#/recaps', '', 'flag-recaps');
+  U.extraFlags = (d, fcard, owner) => {
+    const out = baseFlags ? baseFlags(d, fcard, owner) : [], f = (d && d.flags) || {};
+    if (f.recaps_ready !== undefined) { const n = Number(f.recaps_ready) || 0; if (n > 0) out.push(recapCard(fcard, n)); return out; }
+    // a server whose getDashboard has no flags.recaps_ready: the count (listRecapReady ready_count) comes a few seconds after the screen, quietly
+    const seq = U.navSeq();
+    setTimeout(async () => {
+      if (seq !== U.navSeq() || !office()) return;
+      const r = await A.fetchFor('listRecapReady', { date: today() }, { quiet: true }).catch(() => null);
+      const n = r && r.ok ? Number(r.data.ready_count !== undefined ? r.data.ready_count : (r.data.visits || []).filter(v => v.can_send !== false).length) || 0 : 0;
+      const box = document.querySelector('#dash-flags');
+      if (!n || seq !== U.navSeq() || !box || document.getElementById('flag-recaps')) return;
+      let cards = box.querySelector('.fcards');
+      if (!cards) { cards = el('div', { class: 'fcards' }); box.replaceChildren(cards); }
+      cards.append(recapCard((n0, l, sub, href, tone, id) => el('a', { class: 'fcard', href, id }, el('strong', { class: 'fcard-n' }, String(n0)), el('span', { class: 'fcard-l' }, l), el('span', { class: 'fcard-s' }, sub)), n));
+    }, 3500);
+    return out;
+  };
+
+  /* ---------- the toast after Mark done ---------- */
+  function recapShortcut(visitId, text) {
+    document.querySelectorAll('.toast-act').forEach(t => t.remove());
+    const t = el('div', { class: 'toast toast-act', role: 'status', id: 'recap-toast' }, el('span', {}, text || 'Done'),
+      btn('Send recap', () => { t.remove(); location.hash = '#/recaps/visit/' + encodeURIComponent(visitId); }, 'btn-sm toast-btn', { id: 'recap-toast-go' }));
+    document.body.append(t); setTimeout(() => t.remove(), 10000);
+  }
+
+  /* ---------- one row ---------- */
+  // st = {preview, sel:[media_id], def:[media_id], note, outcome}; kept per visit while the page is open
+  const touched = st => !!st.preview && (st.note.trim() !== '' || st.sel.join(',') !== st.def.join(','));
+  function sayOutcome(out, r) {
+    out.dataset.state = r.sent ? 'sent' : r.blocked_reason || (r.error ? 'error' : 'not_sent');
+    out.className = 'small recap-out' + (r.sent ? ' ok' : ' error');
+    out.textContent = r.sent ? 'Sent to ' + (r.to_masked || 'the client') + (Number(r.photos_attached) ? ' · ' + plural(Number(r.photos_attached), 'photo') : '')
+      : r.error ? 'Not sent: ' + r.error : whyText(r.blocked_reason, r.to_masked);
+  }
+  function rowEl(v, st, opts) {
+    const id = v.visit_id, prevBox = el('div', { class: 'recap-preview', id: 'rp-' + id, hidden: true });
+    const out = el('p', { class: 'small recap-out', id: 'ro-' + id, role: 'status', 'aria-live': 'polite' });
+    if (st.outcome) sayOutcome(out, st.outcome);
+    const sent = () => !!(st.outcome && (st.outcome.sent || st.outcome.blocked_reason === 'already_sent'));
+    const send = btn('Send', async () => {
+      send.disabled = true; out.className = 'small recap-out muted'; out.textContent = 'Sending…'; out.dataset.state = 'sending';
+      const r = await sendOne(v, st);
+      st.outcome = r; sayOutcome(out, r); send.disabled = sent(); if (opts.onSent) opts.onSent();
+    }, 'btn-primary recap-send', { 'data-visit': id, 'aria-label': 'Send the recap to ' + v.client_name, disabled: v.can_send === false || sent() });
+    const prev = btn('Preview', () => {
+      if (!prevBox.hidden) { prevBox.hidden = true; prev.setAttribute('aria-expanded', 'false'); return; }
+      prevBox.hidden = false; prev.setAttribute('aria-expanded', 'true'); drawPreview(prevBox, v, st);
+    }, 'btn-ghost recap-prev', { 'data-visit': id, 'aria-expanded': 'false', 'aria-controls': prevBox.id });
+    const li = el('li', { class: 'recap-row card' + (v.can_send === false && !st.outcome ? ' recap-off' : ''), 'data-visit': id, id: 'rr-' + id },
+      el('div', { class: 'row between' }, el('strong', {}, v.client_name || ''), el('span', { class: 'muted small' }, v.done_at ? 'Done ' + fmtTime(v.done_at) : '')),
+      el('div', { class: 'muted small' }, [U.cleanTitle ? U.cleanTitle(v.title) : v.title, v.property_label].filter(Boolean).join(' · ')),
+      el('div', { class: 'small recap-meta' }, (Number(v.photo_count) ? plural(Number(v.photo_count), 'photo') : 'No photos · crew note') + (v.to_masked ? ' · to ' + v.to_masked : '')),
+      v.can_send === false ? el('p', { class: 'note small recap-why' }, whyText(v.why_not)) : null,
+      el('div', { class: 'grid2 recap-acts' }, prev, send), prevBox, out);
+    if (opts.open) { prevBox.hidden = false; prev.setAttribute('aria-expanded', 'true'); drawPreview(prevBox, v, st); }
+    return li;
+  }
+  async function drawPreview(box, v, st) {
+    if (!st.preview) {
+      fill(box, el('p', { class: 'muted small' }, 'Building the recap…'));
+      const r = await A.fetchFor('buildVisitRecap', { visit_id: v.visit_id });
+      if (!r.ok) return fill(box, errBox(r.error));
+      setPreview(st, r.data);
+    }
+    const p = st.preview, photos = p.photos || [];
+    const count = el('p', { class: 'small', id: 'rpc-' + v.visit_id });
+    const max = st.max || MAX_PHOTOS;
+    const sayCount = () => { count.textContent = photos.length ? st.sel.length + ' of ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') + ' go · tap a photo to leave it out' + (photos.length > max ? ' (' + max + ' at most)' : '') : 'No photos: the text goes alone.'; };
+    const ph = photos.map((m, k) => {
+      const b = btn('', () => {
+        const i = st.sel.indexOf(m.media_id);
+        if (i >= 0) st.sel.splice(i, 1);
+        else if (st.sel.length >= (st.max || MAX_PHOTOS)) return toast((st.max || MAX_PHOTOS) + ' photos at most: leave one out first');
+        else st.sel = photos.map(x => x.media_id).filter(x => x === m.media_id || st.sel.indexOf(x) >= 0);
+        b.setAttribute('aria-pressed', String(st.sel.indexOf(m.media_id) >= 0)); sayCount();
+      }, 'recap-ph', { 'data-media': m.media_id, 'aria-pressed': String(st.sel.indexOf(m.media_id) >= 0), 'aria-label': 'Photo ' + (k + 1) + ' of ' + photos.length });
+      b.append(m.thumb ? el('img', { src: m.thumb, alt: '', loading: 'lazy', width: '160', height: '120', referrerpolicy: 'no-referrer', onerror: e => { e.currentTarget.remove(); } }) : el('span', { class: 'recap-ph-n' }, 'Photo ' + (k + 1)),
+        el('span', { class: 'recap-ph-mark', 'aria-hidden': 'true' }, '✓'));
+      return el('li', {}, b);
+    });
+    const note = el('textarea', { id: 'rn-' + v.visit_id, rows: '2', maxlength: '500', placeholder: 'e.g. We also cleared the gutters by the gate.' }, st.note || '');
+    note.addEventListener('input', () => { st.note = note.value; });
+    sayCount();
+    fill(box, el('p', { class: 'small recap-subj' }, el('span', { class: 'muted' }, 'Subject: '), el('strong', {}, p.subject || '')),
+      U.msgPreview ? U.msgPreview(p.body_text) : el('pre', { class: 'msg-preview' }, p.body_text || ''),
+      photos.length ? el('ul', { class: 'plain recap-photos', id: 'rph-' + v.visit_id }, ph) : null, count,
+      el('div', { class: 'fld' }, el('label', { for: note.id }, 'Add a line (optional, goes above the sign-off)'), note));
+  }
+  // the server marks its default choice (photos[].chosen, the first max_photos); an older reply without it: the first 4
+  function setPreview(st, d) {
+    const ph = d.photos || [], max = Number(d.max_photos) || MAX_PHOTOS, marked = ph.some(p => typeof p.chosen === 'boolean');
+    st.preview = d; st.max = max; st.def = (marked ? ph.filter(p => p.chosen) : ph).slice(0, max).map(p => p.media_id); st.sel = st.def.slice();
+  }
+  async function sendOne(v, st) {
+    const args = { visit_id: v.visit_id };
+    if (st.preview) args.media_ids = st.sel.slice();
+    if (st.note.trim()) args.note = st.note.trim();
+    const r = await A.call('sendVisitRecap', args);
+    return r.ok ? r.data : { sent: false, error: errMsg(r.error) };
+  }
+
+  /* ---------- #/recaps ---------- */
+  const states = {};   // visit_id -> st, for this page load
+  const stOf = id => (states[id] = states[id] || { preview: null, sel: [], def: [], max: MAX_PHOTOS, note: '', outcome: null });
+  window.addEventListener('wwh:principal', () => { Object.keys(states).forEach(k => delete states[k]); });
+
+  async function recaps(args) {
+    if (!office()) return screen('Recaps', el('p', { class: 'muted' }, 'Recaps are sent by the office.'));
+    if (args[0] === 'visit') return oneRecap(args[1] || '');
+    const date = isYmd(args[0]) ? args[0] : today();
+    screen('Recaps ready', el('p', { class: 'muted' }, 'Loading…'));
+    return U.swr([['listRecapReady', { date }]], ([r]) => draw(r, date), { revalidate: true });
+  }
+  function draw(r, date) {
+    const nav = el('div', { class: 'row sched-date', id: 'recap-nav' },
+      el('a', { href: '#/recaps/' + ymdAdd(date, -1), class: 'btn btn-ghost btn-sm', 'aria-label': 'Day before', id: 'recap-prev-day' }, '‹'),
+      el('strong', { class: 'sched-title' }, date === today() ? 'Today' : nice(date)),
+      date < today() ? el('a', { href: '#/recaps/' + ymdAdd(date, 1), class: 'btn btn-ghost btn-sm', 'aria-label': 'Day after', id: 'recap-next-day' }, '›') : el('span', { class: 'recap-nav-pad' }));
+    if (!r.ok) return screen('Recaps ready', nav, errBox(r.error), btn('Try again', () => recaps([date]), 'btn-primary'));
+    const rows = r.data.visits || [], sum = el('p', { class: 'small', id: 'recap-sum', role: 'status', 'aria-live': 'polite' });
+    const open = () => rows.filter(v => v.can_send !== false && !(stOf(v.visit_id).outcome && (stOf(v.visit_id).outcome.sent || stOf(v.visit_id).outcome.blocked_reason === 'already_sent')));
+    const all = btn('', async () => {
+      const go = open();
+      if (!go.length) return;
+      if (!confirm('Send ' + plural(go.length, 'recap email') + ' now?\n\nEach goes to that client\'s own address with the photos you left in.')) return;
+      all.disabled = true; fill(sum, 'Sending ' + plural(go.length, 'recap') + '…');
+      const one = go.filter(v => touched(stOf(v.visit_id))), rest = go.filter(v => one.indexOf(v) < 0);
+      for (const v of one) stOf(v.visit_id).outcome = await sendOne(v, stOf(v.visit_id));
+      if (rest.length) {
+        const res = await A.call('sendVisitRecaps', { visit_ids: rest.map(v => v.visit_id) });
+        if (!res.ok) rest.forEach(v => { stOf(v.visit_id).outcome = { sent: false, error: errMsg(res.error) }; });
+        else (res.data.results || []).forEach(x => { stOf(x.visit_id).outcome = x.error && !x.blocked_reason ? { sent: false, error: x.error } : x; });
+      }
+      go.forEach(v => { const out = document.getElementById('ro-' + v.visit_id), s = document.querySelector('.recap-send[data-visit="' + v.visit_id + '"]'), o = stOf(v.visit_id).outcome;
+        if (out && o) sayOutcome(out, o); if (s) s.disabled = !!(o && (o.sent || o.blocked_reason === 'already_sent')); });
+      summary(go);
+    }, 'btn-primary', { id: 'recap-all' });
+    const label = () => { const n = open().length; all.textContent = n ? 'Send ' + plural(n, 'recap') : 'All recaps sent'; all.disabled = !n; };
+    const summary = list => { const s = list.filter(v => (stOf(v.visit_id).outcome || {}).sent).length, n = list.length - s;
+      const why = [...new Set(list.map(v => stOf(v.visit_id).outcome).filter(o => o && !o.sent).map(o => (o.blocked_reason || 'error').replace(/_/g, ' ')))];
+      fill(sum, el('strong', {}, s + ' sent'), n ? ' · ' + n + ' not sent (' + why.join(', ') + ')' : ''); label(); };
+    label();
+    screen('Recaps ready', nav,
+      el('p', { class: 'muted small' }, 'Done visits with photos or a crew note. Check each recap, leave out a photo with a tap, then send. Nothing goes until you tap Send.'),
+      rows.length ? [el('ul', { class: 'plain recap-list', id: 'recap-list' }, rows.map(v => rowEl(v, stOf(v.visit_id), { onSent: label }))), all, sum]
+        : el('p', { class: 'muted', id: 'recap-none' }, 'No recaps waiting for ' + (date === today() ? 'today' : nice(date)) + '.'),
+      link('‹ Dashboard', '#/dashboard', 'btn btn-ghost'));
+  }
+  async function oneRecap(id) {
+    screen('Send recap', el('p', { class: 'muted' }, 'Building the recap…'));
+    const st = stOf(id);
+    const r = await A.fetchFor('buildVisitRecap', { visit_id: id });
+    if (!r.ok) return screen('Send recap', errBox(r.error), link('‹ Visit', '#/visit/' + encodeURIComponent(id), 'btn btn-ghost'));
+    const d = r.data;
+    if (!st.preview) setPreview(st, d);
+    if (d.recap_sent_at && !st.outcome) st.outcome = { sent: false, blocked_reason: 'already_sent', to_masked: d.to_masked };
+    // the client / job names come from the visit page the shortcut was tapped on (its saved copy; no extra call)
+    const gv = (await A.peek('getVisit', { visit_id: id }).catch(() => null)) || {}, vv = gv.visit || {}, pp = gv.property || {};
+    const can = typeof d.can_send === 'boolean' ? d.can_send || d.why_not === 'already_sent' : !!d.to_masked;
+    const v = { visit_id: id, client_name: d.client_name || gv.client_name || '', title: d.title || vv.title || '', property_label: d.property_label || [pp.address1, pp.city].filter(Boolean).join(', '),
+      done_at: d.done_at || vv.done_at || '', photo_count: (d.photos || []).length, to_masked: d.to_masked, can_send: can, why_not: can ? '' : d.why_not || 'no_address' };
+    screen('Send recap', el('ul', { class: 'plain recap-list', id: 'recap-list' }, rowEl(v, st, { open: true })),
+      d.recap_sent_at ? el('p', { class: 'muted small' }, 'A recap went out ' + fmtWhen(d.recap_sent_at) + '.') : null,
+      link('‹ Visit', '#/visit/' + encodeURIComponent(id), 'btn btn-ghost'));
+  }
+
+  Object.assign(U, { recapShortcut });
+  Object.assign(U.officeScreens, { recaps });
+})();

@@ -28,7 +28,9 @@
     // pass 22 (BUILD_BRIEF_PASS22 Part 1 N7 + Part 2): recurring jobs with entered dates, season changes, missing price-notice letters
     createRule: 1, setRuleDates: 1, seasonAdjust: 1, noticeWaveMissing: 1,
     // pass 24: map positions (a set is audited + undoable; regeocode {dry_run:false} starts the job once) and the account page email (claim-protected)
-    setPropertyPosition: 1, regeocode: 1, emailPortalLink: 1 };
+    setPropertyPosition: 1, regeocode: 1, emailPortalLink: 1,
+    // pass 25: waitlist (a person schedules / cancels), visit checklists (autosave), post-visit recaps (claim-protected sends: the same opId never mails twice)
+    addWaitItem: 1, updateWaitItem: 1, cancelWaitItem: 1, scheduleWaitItem: 1, saveChecklistTemplate: 1, saveVisitChecklist: 1, sendVisitRecap: 1, sendVisitRecaps: 1 };
   // Pass 18 (M17): no call waits forever. A read gives up after 20 s, an upload (a photo, a video part, Finish) after 60 s; a mutation that
   // timed out goes again with the same opId (the server's op memo answers the first one's result). Tests shorten these.
   const TIMEOUTS = { read: 20000, upload: 60000 };
@@ -237,6 +239,9 @@
     let res;
     try { res = await call1(fn, args, opts); } finally { inflight--; }
     noteCall(fn, t0, res);
+    // pass 24b: a write that changed a client's own address replaced that client's page link (data.portal_link_replaced: true, never the link):
+    // one generic event for every call; app.js says so once (Owner / Office only)
+    if (res && res.ok && res.data && typeof res.data === 'object' && res.data.portal_link_replaced === true) emit('wwh:portallinkreplaced', { fn });
     // a pushDay / seasonAdjust dry run, and a mutation that changes no read (a video part, pass 17), keep the cache as it is
     if (res && res.ok && MUTATING[fn] && !(fn === 'pushDay' && args && args.dry === true) && !(fn === 'seasonAdjust' && args && args.dry_run === true) && !(fn === 'regeocode' && args && args.dry_run === true) && !(INVALIDATES[fn] && !INVALIDATES[fn].length)) await invalidate(fn);
     return res;
@@ -306,11 +311,13 @@
    * background (skipped when it is under FRESH_MS old). A successful mutation deletes the related keys (INVALIDATES), so
    * the screen it reloads asks the server. prime() lets the bootstrap call stand in for the calls it answers. */
   const FRESH_MS = 60e3, CACHE_DB = 'wwh-cache';
+  // pass 25: a visit change moves the waitlist (a scheduled item's visit done / cancelled), what fits a day, and the recaps ready to send
   const VISITS = ['bootstrap', 'getToday', 'getSchedule', 'getVisit', 'getClient', 'getProperty', 'listRules', 'myTimesheet', 'getDashboard', 'getCapacity', 'recommendDay',
-    'myScorecard', 'getScorecard', 'listTimesheets', 'listEquipment'];
+    'myScorecard', 'getScorecard', 'listTimesheets', 'listEquipment', 'listWaitlist', 'suggestWaitFill', 'listRecapReady', 'getVisitChecklist'];
   const P4P = ['listP4PRuns', 'getP4PRun', 'previewP4P'], TEAM = ['listEmployees', 'listTimesheets', 'bootstrap', 'getCapacity', 'getDashboard', 'myScorecard', 'getScorecard', 'previewP4P'];
   const INVOICES = ['bootstrap', 'getNavCounts', 'listApprovals', 'listInvoices', 'getInvoice', 'getBillingFlags', 'getClient', 'getSchedule', 'getToday', 'getVisit', 'getDashboard', 'getAnalysis'];
   const AGREEMENTS = ['listAgreements', 'getAgreement', 'getClient', 'getProperty', 'getVisit', 'listRules', 'getSchedule', 'getToday', 'bootstrap', 'getDashboard', 'getCapacity', 'recommendDay'];
+  const WAITLIST = ['listWaitlist', 'suggestWaitFill', 'getClient', 'getNavCounts', 'bootstrap', 'getSchedule'], RECAPS = ['listRecapReady', 'getDashboard', 'getVisit', 'buildVisitRecap'];
   const HUB = ['getNavCounts', 'listInbox', 'listPipeline', 'listTasks', 'listMyTasks', 'getDoNext', 'getDashboard', 'getClient', 'listSuggestions', 'listActivity', 'getToday', 'bootstrap'];
   const INVALIDATES = {
     postEvents: VISITS.concat(['getBillingFlags', 'listApprovals']), uploadPhoto: ['getVisit', 'getProperty', 'getToday', 'getPropertyMedia'],
@@ -348,7 +355,12 @@
     confirmFirstVisit: VISITS.concat(INVOICES),   // pass 14 F: releases a draft's hold (and may re-price it)
     // pass 24: a map position changes the property, every stop's has_position and the Settings counts; the account page email changes no read
     setPropertyPosition: VISITS.concat(['getProperty', 'getPropertyIntel', 'getGeoStatus', 'getSettings']), regeocode: VISITS.concat(['getProperty', 'getPropertyIntel', 'getGeoStatus', 'getSettings']),
-    emailPortalLink: []
+    emailPortalLink: [],
+    // pass 25: a waiting job shows on Schedule (Waiting button via nav_counts), the client page and the crew list; scheduling one makes a visit.
+    // A checklist answer changes the visit's checklist (the crew route copy is updated in place, no route reload); a sent recap leaves the list.
+    addWaitItem: WAITLIST, updateWaitItem: WAITLIST, cancelWaitItem: WAITLIST, scheduleWaitItem: VISITS.concat(WAITLIST),
+    saveChecklistTemplate: ['listChecklistTemplates', 'getVisitChecklist', 'getVisit', 'getToday'], saveVisitChecklist: ['getVisitChecklist', 'getVisit', 'listRecapReady'],
+    sendVisitRecap: RECAPS, sendVisitRecaps: RECAPS
   };   // a mutation not listed here (adminImport) clears everything
   let cdbp = null, forceUntil = 0;
   const pending = {};

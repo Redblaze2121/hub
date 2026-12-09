@@ -303,6 +303,8 @@
       !isCrew() && me.role === 'Owner' ? el('a', { href: '#/settings', class: 'btn btn-ghost', id: 'menu-settings' }, 'Settings') : null,
       // pass 22: Season (lengthen / shorten recurring work), Owner + Office, not in Crew view
       !crewUi() ? el('a', { href: '#/season', class: 'btn btn-ghost', id: 'menu-season' }, 'Season') : null,
+      // pass 25 (checklist.js): the visit checklist templates, Owner + Office (Settings is Owner only)
+      !crewUi() && U.officeScreens.checklists ? el('a', { href: '#/checklists', class: 'btn btn-ghost', id: 'menu-checklists' }, 'Checklists') : null,
       !isCrew() ? btn(crewView ? 'Back to office' : 'Crew view', () => setCrewView(!crewView), crewView ? 'btn-primary' : 'btn-ghost', { id: 'menu-crewview', 'aria-pressed': String(crewView) }) : null,
       link('Queue details', '#/sync', 'btn btn-ghost'), btn('Sign out', signOut, 'btn-ghost', { id: 'menu-signout' }));
   }
@@ -525,7 +527,7 @@
   const OFFICE_TABS = [['#/dashboard', 'Dashboard', '', 'dash'], ['#/inbox', 'Inbox', 'nav-wide', 'inbox'], ['#/schedule', 'Schedule'], ['#/clients', 'Clients'], ['#/estimates', 'Estimates'],
     ['#/invoices', 'Invoices'], ['#/approvals', 'Approvals', '', 'approvals'], ['#/team', 'Team']];
   const TAB_OF = { stop: 'job', photo: 'job', today: 'schedule', visit: 'schedule', client: 'clients', property: 'clients', measure: 'clients', estimate: 'estimates', invoice: 'invoices',
-    pipeline: 'inbox', tasks: 'inbox', recon: 'invoices', activity: 'team', season: 'schedule' };
+    pipeline: 'inbox', tasks: 'inbox', recon: 'invoices', activity: 'team', season: 'schedule', recaps: 'dashboard' };
   U.crewScreens = U.crewScreens || {};
   U.officeScreens = U.officeScreens || {};
   /* ---------- pass 16: nav badges from nav_counts (bootstrap on open; getNavCounts every NAV_TTL_MS on a timer, never on a screen open) ---------- */
@@ -595,6 +597,8 @@
     Promise.resolve(route(args)).catch(e => screen('Error', el('p', { class: 'error' }, e.message)));
   }
   window.addEventListener('hashchange', render);
+  // pass 24b (api.js 'wwh:portallinkreplaced'): any reply with portal_link_replaced: true -> one toast for Owner / Office; never for Crew
+  window.addEventListener('wwh:portallinkreplaced', () => { if (me && me.role !== 'Crew') toast('Client page link replaced; the next invoice email carries the new one.'); });
   // Pass 15 (Gemini f): feature files the first screen never needs. team.js loads when Team opens (or when the browser is idle);
   // voice.js (the mic button) loads once the first screen is on its way. The service worker still keeps both for offline use.
   const LAZY_SCREENS = { team: 'team.js' }, LAZY_IDLE = ['voice.js', 'team.js'], loaded = {};

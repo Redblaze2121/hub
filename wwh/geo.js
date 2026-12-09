@@ -162,14 +162,34 @@
       e => ok({ error: e && e.code === 1 ? 'Location is blocked for this app. Allow location in the phone’s settings, then tap again.' : 'Could not get a location fix. Step outside and tap again.' }),
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }));
   }
-  /** Set the property's position to where the phone is. say(text, kind) shows progress / outcome. Resolves {property} or null. */
-  async function setHere(propertyId, say) {
+  /* Pass 24b (T2): a spot far from where the address says the property is -> error too_far {distance_m, limit_m, reference: 'address'|'zip',
+   * confirm_allowed}. The words say how far; Owner / Office (confirm_allowed) get "Save anyway" = the same arguments + confirm_far: true; Crew
+   * only the message (the office confirms). */
+  const kmText = m => (Number(m) < 1000 ? Math.round(Number(m)) + ' m' : (Number(m) / 1000).toFixed(1) + ' km');
+  const farText = e => 'That spot is about ' + kmText(e.distance_m) + ' from the ' + (e.reference === 'zip' ? 'middle of its zip area' : 'address position') + '. ' +
+    (e.confirm_allowed && !U.isCrew() ? 'Check it; Save anyway keeps it.' : 'Ask the office to confirm the position.');
+  const canConfirm = e => !!e && e.code === 'too_far' && e.confirm_allowed === true && !U.isCrew();
+  /** Set the property's position to where the phone is. say(text, kind) shows progress / outcome. Resolves {property} or null. offerFar(retry):
+   * called on a too_far the person may confirm; retry() sends the same position with confirm_far: true and resolves {property} or null. */
+  async function setHere(propertyId, say, offerFar) {
     say('Finding where you are…', 'muted');
     const h = await readHere();
     if (h.error) { say(h.error, 'error'); return null; }
     if (!(h.acc <= MAX_ACC_M)) { say('Your location is only accurate to ±' + h.acc + ' m, so it was not saved (it needs ±' + MAX_ACC_M + ' m or better). Step outside, away from the house, and tap again.', 'error'); return null; }
     say('Saving (±' + h.acc + ' m)…', 'muted');
-    const r = await U.A.call('setPropertyPosition', { property_id: propertyId, lat: h.lat, lng: h.lng, accuracy_m: h.acc, source: 'device' });
+    const args = { property_id: propertyId, lat: h.lat, lng: h.lng, accuracy_m: h.acc, source: 'device' };
+    const r = await U.A.call('setPropertyPosition', args);
+    if (!r.ok && r.error && r.error.code === 'too_far') {
+      say(farText(r.error), 'error');
+      if (canConfirm(r.error) && offerFar) offerFar(async () => {
+        say('Saving anyway (±' + h.acc + ' m)…', 'muted');
+        const r2 = await U.A.call('setPropertyPosition', Object.assign({}, args, { confirm_far: true }));
+        if (!r2.ok) { say(U.errMsg(r2.error), 'error'); return null; }
+        say('Map position set to where you are standing (±' + h.acc + ' m), confirmed far from the address.', 'ok');
+        return r2.data.property || null;
+      });
+      return null;
+    }
     if (!r.ok) { say(U.errMsg(r.error), 'error'); return null; }
     say('Map position set to where you are standing (±' + h.acc + ' m).', 'ok');
     return r.data.property || null;
@@ -182,14 +202,22 @@
     const mapDiv = el('div', { class: 'measure-map', id: 'pos-map', role: 'application', 'aria-label': 'Satellite map. Tap the house to put it under the cross.' });
     const msg = el('p', { class: 'small', id: 'pos-map-msg', role: 'status', 'aria-live': 'polite' }, 'Tap the house (or drag the map) so the cross is on it.');
     const onHash = () => close(), close = () => { window.removeEventListener('hashchange', onHash); ov.remove(); document.body.classList.remove('measuring'); };
-    const use = btn('Use this spot', async () => {
-      const c = map.getCenter();
-      use.disabled = true; msg.textContent = 'Saving…';
-      const r = await U.A.call('setPropertyPosition', { property_id: p.property_id, lat: Math.round(c.lat() * 1e6) / 1e6, lng: Math.round(c.lng() * 1e6) / 1e6, source: 'manual' });
-      use.disabled = false;
-      if (!r.ok) { msg.textContent = U.errMsg(r.error); msg.className = 'small error'; return; }
+    const save = async (args, b) => {
+      b.disabled = true; msg.textContent = 'Saving…'; msg.className = 'small';
+      const r = await U.A.call('setPropertyPosition', args);
+      b.disabled = false;
+      if (!r.ok) {
+        msg.className = 'small error';
+        if (r.error && r.error.code === 'too_far') {   // pass 24b: say how far; Owner / Office may save anyway
+          msg.textContent = farText(r.error) + ' ';
+          if (canConfirm(r.error)) { const again = btn('Save anyway', () => save(Object.assign({}, args, { confirm_far: true }), again), 'btn-amber btn-sm', { id: 'pos-far-map' }); msg.append(again); }
+        } else msg.textContent = U.errMsg(r.error);
+        return;
+      }
       close(); U.toast('Map position saved'); done(r.data.property || null);
-    }, 'btn-sage', { id: 'pos-use' });
+    };
+    const use = btn('Use this spot', () => { const c = map.getCenter(); save({ property_id: p.property_id, lat: Math.round(c.lat() * 1e6) / 1e6, lng: Math.round(c.lng() * 1e6) / 1e6, source: 'manual' }, use); },
+      'btn-sage', { id: 'pos-use' });
     const ov = el('div', { class: 'measure-full pos-full', id: 'pos-pick', role: 'dialog', 'aria-label': 'Pick the map position' },
       el('div', { class: 'measure-top' }, el('strong', { class: 'measure-title' }, 'Map position · ' + (U.addr(p) || p.property_id)), use, btn('Cancel', close, 'btn-ghost', { id: 'pos-cancel' })),
       el('div', { class: 'pos-wrap' }, mapDiv, el('span', { class: 'pos-cross', 'aria-hidden': 'true' })), msg);
@@ -209,11 +237,16 @@
       const has = hasFlag === null ? hasPos(p) : hasFlag, sus = has && !!suspect;
       const out = el('p', { class: 'small', id: 'pos-msg', role: 'status', 'aria-live': 'polite' }, note || '');
       const say = (t, k) => { out.textContent = t; out.className = 'small' + (k === 'error' ? ' error' : k === 'ok' ? ' pos-ok' : ' muted'); };
+      const got = np => { if (np) { suspect = ''; hasFlag = true; draw(Object.assign({}, p, np), out.textContent); if (onChange) onChange(np); } };
+      // pass 24b: too far from the address -> "Save anyway" under the message (Owner / Office), the same position + confirm_far
+      const offerFar = retry => { const b = btn('Save anyway', async () => { b.disabled = true; const np = await retry(); b.disabled = false; if (np) got(np); }, 'btn-amber', { id: 'pos-far' });
+        out.after(b); };
       const here = btn('Set to where I’m standing', async () => {
         here.disabled = true;
-        const np = await setHere(p.property_id, say);
+        const old = document.getElementById('pos-far'); if (old) old.remove();
+        const np = await setHere(p.property_id, say, offerFar);
         here.disabled = false;
-        if (np) { suspect = ''; hasFlag = true; draw(Object.assign({}, p, np), out.textContent); if (onChange) onChange(np); }
+        got(np);
       }, has && !sus ? 'btn-ghost' : 'btn-primary', { id: 'pos-here' });
       const pick = U.CFG.MAPS_KEY && U.propIntel && U.propIntel.loadMaps ? btn('Pick on map', () => pickOnMap(p, np => { if (np) { suspect = ''; hasFlag = true; draw(Object.assign({}, p, np), 'Map position saved (picked on the map).'); if (onChange) onChange(np); } }), 'btn-ghost', { id: 'pos-pick-btn' }) : null;
       const src = GEO_SRC[p.geo_source] || p.geo_source || '';

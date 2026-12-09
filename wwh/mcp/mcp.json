@@ -1,7 +1,7 @@
 {
  "name": "Wright Way Hub",
  "description": "Wright Way Landscaping CRM (schedule, clients, visits, estimates, invoices, team). Calls run with an agent key: the key's role (ReadOnly, Office or Owner) and scopes decide which of these tools work. No tool approves, sends, bills, pays, voids or texts anything.",
- "schema_version": "2.15.0",
+ "schema_version": "2.16.0",
  "generated_by": "tools/gen_mcp.js from apps-script/Api.gs API_FNS (do not edit by hand)",
  "transport": "stdio (tools/mcp-bridge/index.js or docs/mcp/wwh-mcp.js), env WWH_API_URL + WWH_AGENT_KEY",
  "tools": [
@@ -123,6 +123,19 @@
    }
   },
   {
+   "name": "addWaitItem",
+   "description": "Add a waiting job (it is scheduled later by a person). {client_id, property_id, title, item_id?, est_minutes?, crew?, earliest?, latest?, priority? Low|Normal|High, notes?, agreement_id?, source?} [writes]",
+   "roles": [
+    "Office",
+    "Owner"
+   ],
+   "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "apiStats",
    "description": "Last 200 API call timings. Owner. [read only]",
    "roles": [
@@ -182,6 +195,20 @@
     "Owner"
    ],
    "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "buildVisitRecap",
+   "description": "Preview a post-visit recap email: subject, text (client-safe: no notes, no prices), photos to attach, masked address. {visit_id} [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
    "inputSchema": {
     "type": "object",
     "additionalProperties": true
@@ -630,6 +657,20 @@
    }
   },
   {
+   "name": "getVisitChecklist",
+   "description": "A visit's checklist: the matching template (item -> kind -> crew; none = null), answers, done_at, missing labels. {visit_id} [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "handleRobotEvent",
    "description": "Mark a robot problem handled. {event_id} [writes]",
    "roles": [
@@ -739,6 +780,20 @@
   {
    "name": "listApprovals",
    "description": "Invoice drafts waiting for approval (clean / held / needs info). [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "listChecklistTemplates",
+   "description": "Visit checklist templates (name, which items / kinds / crews they apply to, items, active). {} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -901,6 +956,20 @@
    }
   },
   {
+   "name": "listRecapReady",
+   "description": "Done visits of a day with photos or a crew note whose post-visit recap is not sent yet: client, masked address, photo_count, can_send / why_not. {date?} [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "listReminderBatches",
    "description": "Reminder / moved-visit / price-notice batches and the number of messages ready. {status?, date?} [read only]",
    "roles": [
@@ -973,6 +1042,20 @@
   {
    "name": "listTimesheets",
    "description": "Timesheet rows and minutes per person per day. {from, to, employee_id?} [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "listWaitlist",
+   "description": "Waiting jobs (owed work with no date yet): client, property, window earliest..latest, due_state none|ok|due_soon|overdue, days_left; counts {open, due_soon, overdue}. Crew: own crew, read-only. {status?=Open|Scheduled|Done|Cancelled|all, crew?, q?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -1144,7 +1227,7 @@
   },
   {
    "name": "pushDay",
-   "description": "Push every open stop of a day to the next work day (or to_date); dry:true only reports the target day's load (stops, budget minutes, crew capacity). {date, to_date?, dry?} [writes]",
+   "description": "Push every open stop of a day to the next work day (or to_date); dry:true only reports the target day's load (stops, budget minutes, crew capacity); a real push also reports wait_fill_count (waiting jobs that fit the freed day). {date, to_date?, dry?} [writes]",
    "roles": [
     "Office",
     "Owner"
@@ -1171,7 +1254,7 @@
   },
   {
    "name": "rainDay",
-   "description": "Skip a day for rain and make makeups. {date, crew?} [writes]",
+   "description": "Skip a day for rain and make makeups; the reply carries wait_fill_count (waiting jobs that fit the freed crews that day). {date, crew?} [writes]",
    "roles": [
     "Office",
     "Owner"
@@ -1368,6 +1451,20 @@
   {
    "name": "suggestAssignments",
    "description": "Propose a person for each Unassigned stop on a date by skill, free time and detour (nothing saved). {date} [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "suggestWaitFill",
+   "description": "Waiting jobs that fit a crew's minutes left on a day, overdue first, then due soon, then nearest to that day's stops. {date, crew?} -> {capacity_minutes_left, items: [{..., fit_minutes, near_stop_m?}]} [read only]",
    "roles": [
     "ReadOnly",
     "Office",

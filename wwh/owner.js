@@ -39,7 +39,9 @@
     const save = btn('Save photo', async () => {
       if (!blob) return;
       save.disabled = true;
-      if (!(await U.tap('photo', Object.assign({}, refs, { payload: Object.assign({ caption: cap.value.trim() }, vis ? { crew_visible: vis.input.checked } : {}) }), { blob }))) { save.disabled = false; return; }   // pass 19 (H9)
+      const ev = await U.tap('photo', Object.assign({}, refs, { payload: Object.assign({ caption: cap.value.trim() }, vis ? { crew_visible: vis.input.checked } : {}) }), { blob });
+      if (!ev) { save.disabled = false; return; }   // pass 19 (H9)
+      if (opts && opts.onSaved) await opts.onSaved(ev);   // pass 25: a checklist photo item learns its photo before the page reloads
       toast('Photo saved; it uploads now'); done();
     }, 'btn-primary', { id: 'vp-save', disabled: true });
     const input = el('input', { id: 'vp-file', type: 'file', accept: 'image/*', onchange: async e => {
@@ -49,7 +51,7 @@
       try { blob = U.downscale ? await U.downscale(f) : f; fill(prev, el('img', { src: URL.createObjectURL(blob), alt: 'Photo preview' }), el('p', { class: 'muted' }, Math.round(blob.size / 1024) + ' KB')); save.disabled = false; }
       catch (err) { fill(prev, el('p', { class: 'error' }, err.message)); }
     } });
-    fill(panel, el('h2', {}, 'Photo'), el('label', { for: 'vp-file' }, 'Pick a photo from this computer or phone'), input, prev, el('label', { for: 'vp-cap' }, 'Caption'), cap,
+    fill(panel, el('h2', {}, (opts && opts.title) || 'Photo'), el('label', { for: 'vp-file' }, 'Pick a photo from this computer or phone'), input, prev, el('label', { for: 'vp-cap' }, 'Caption'), cap,
       vis ? vis.node : null, el('div', { class: 'grid2' }, save, cancel));
     input.focus();
   }
@@ -249,7 +251,7 @@
         const t = el('div', { class: 'toast toast-act', role: 'status', id: 'rain-pastend' }, el('span', {}, pe.length + ' makeup(s) not created: past the season end. '),
           el('a', { href: '#/season', class: 'btn btn-sm toast-btn', id: 'rain-pastend-season', onclick: () => t.remove() }, 'Season'));
         document.body.append(t); setTimeout(() => t.remove(), 12000);
-      }
+      } else if (U.waitFillToast) setTimeout(() => U.waitFillToast(r.data.date || d.value, r.data.wait_fill_count), 2700);   // pass 25: the freed day can take waiting jobs (after the toast above)
     }, 'btn-amber', { id: 'rain-go' });
     panel.hidden = false;
     fill(panel, el('h2', {}, 'Rain day'), field('Date', d), field('Crew', c), el('div', { class: 'grid2' }, go, btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost')));
@@ -368,6 +370,9 @@
      * row (‹ date · N stops ›, More ▾); crew filter, List / Columns, Today, Rain / Push and the Add buttons live in the "More" sheet that
      * opens under it. From 600 px the More part is always shown (the button hides) and the bar looks as before. */
     const more = el('div', { class: 'sched-more', id: 'sched-more', role: 'group', 'aria-label': 'More schedule controls' },
+      // pass 25 (waitlist.js): Waiting (N) with its overdue / due-soon badge (nav_counts, no call); on a phone it sits under More ▾ (the More
+      // button then carries the overdue / due-soon number), so the first job still starts high on the screen
+      U.waitButton ? el('div', { class: 'sched-wait' }, U.waitButton(panel, { date, crew, reload })) : null,
       dayToggle,
       el('div', { class: 'grid2 tight' }, el('div', {}, el('label', { for: 'crew-filter', class: 'visually-hidden' }, 'Crew'), crewSel),
         link('Today', go(mode, today()), 'btn btn-ghost')),
@@ -382,6 +387,7 @@
         U.officeScreens.season ? el('a', { href: '#/season', class: 'btn btn-ghost', id: 'sched-season' }, 'Season…') : null));
     const moreBtn = btn('More ▾', () => { const open = !more.classList.contains('open'); more.classList.toggle('open', open); moreBtn.setAttribute('aria-expanded', String(open));
       moreBtn.firstChild.textContent = open ? 'Less ▴' : 'More ▾'; store.set('schedMore', open ? '1' : ''); }, 'btn-ghost btn-sm sched-more-btn', { id: 'sched-more-btn', 'aria-expanded': 'false', 'aria-controls': 'sched-more' });
+    if (U.waitMoreBadge) U.waitMoreBadge(moreBtn);
     if (store.get('schedMore') === '1') { more.classList.add('open'); moreBtn.setAttribute('aria-expanded', 'true'); moreBtn.firstChild.textContent = 'Less ▴'; }
     const top = [flagsBar(),
       el('div', { class: 'sched-bar', id: 'sched-bar' }, viewSeg(mode, date, go),
@@ -414,6 +420,8 @@
       panel.hidden = true;
       toast(res.data.moved + ' stop(s) moved to ' + nice(d.to_date || to) + (res.data.refused ? ' · ' + res.data.refused + ' stayed (started)' : ''));
       A.forceFresh(); reload();
+      if (U.waitFillToast) setTimeout(() => U.waitFillToast(date, res.data.wait_fill_count), 2700);   // pass 25: after the toast above
+
     }, over ? 'btn-amber' : 'btn-primary', { id: 'push-go' });
     fill(out, el('p', { id: 'push-summary' }, d.moved + ' stop' + (d.moved === 1 ? '' : 's') + ' move' + (d.moved === 1 ? 's' : '') + '; ' + nice(d.to_date || to) + ' would have ' + L.stops + ' stops / ' +
       h(L.budget_minutes) + ' h of ' + h(L.capacity_minutes) + ' h.'), d.refused ? el('p', { class: 'muted small' }, d.refused + ' started stop(s) stay on ' + nice(date) + '.') : null,
@@ -459,7 +467,10 @@
         dayView === 'columns' ? [suggestBar(date, reload), dayColumns(stops, team, crew, reload, date)]
           : Object.keys(groups).sort().map(k => el('section', { class: 'sched-group' }, el('h2', {}, k + ' (' + groups[k].length + ')'),
             el('ul', { class: 'stops' }, groups[k].map((s, i) => visitRow(s, s.visit.route_order || i + 1, { assign, move: reload }))))),
-        stops.length || dayView === 'columns' ? null : el('p', { class: 'muted' }, 'Nothing on this day.')];
+        stops.length || dayView === 'columns' ? null : el('p', { class: 'muted' }, 'Nothing on this day.'),
+        // pass 25: a quiet line under the day's stops, "3 waiting jobs fit today — show" (getSchedule.wait_fill_count covers every crew, so a crew
+        // filter shows the plain line); the fit list loads on the tap
+        U.waitDayLine ? U.waitDayLine({ date, crew, count: crew ? undefined : r.data.wait_fill_count, reload }) : null];
     } else {
       const days = []; for (let d = from; d <= to; d = ymdAdd(d, 1)) days.push(d);
       body = days.map(d => el('section', { class: 'week-day' }, el('h2', {}, link(nice(d) + ' (' + (byDay[d] || []).length + ')', go('day', d))),
@@ -679,14 +690,26 @@
       const mins = el('input', { id: 'md-min', type: 'number', min: '0', max: '1440', step: '5', inputmode: 'numeric', value: String(v.est_minutes || (d.budget && d.budget.budget_minutes) || '') });
       const dt = el('input', { id: 'md-date', type: 'date', value: v.date <= today() ? v.date : today() });
       const note = el('textarea', { id: 'md-note', rows: '2', maxlength: '500' });
+      const finish = async () => {
+        go.disabled = true;
+        const res = await A.call('completeVisit', Object.assign({ visit_id: v.visit_id, done_by_employee_id: who.value, date: dt.value }, m0 ? { minutes: m0 } : {}, note.value.trim() ? { note: note.value.trim() } : {}));
+        go.disabled = false;
+        if (!res.ok) return fill(out, errBox(res.error));
+        // pass 25: completeVisit names required checklist items left empty (it never blocks); then the one-tap way to the client recap
+        const miss = Array.isArray(res.data.checklist_missing) ? res.data.checklist_missing.length : 0;
+        const said = 'Done' + (m0 ? ' · ' + m0 + ' min on the timesheet' : '') + (miss ? ' · ' + miss + ' checklist item' + (miss === 1 ? '' : 's') + ' not done' : '');
+        A.forceFresh(); reload();
+        if (U.recapShortcut && !task) U.recapShortcut(v.visit_id, said); else toast(said);
+      };
+      let m0 = 0;
       const go = btn('Mark done', async () => {
         const m = mins.value === '' ? 0 : Number(mins.value);
         if (!(m >= 0 && m <= 1440)) { fill(out, el('p', { class: 'error', role: 'alert' }, 'Minutes: a number from 0 to 1440.')); return mins.focus(); }
-        go.disabled = true;
-        const res = await A.call('completeVisit', Object.assign({ visit_id: v.visit_id, done_by_employee_id: who.value, date: dt.value }, m ? { minutes: m } : {}, note.value.trim() ? { note: note.value.trim() } : {}));
-        go.disabled = false;
-        if (!res.ok) return fill(out, errBox(res.error));
-        toast('Done' + (m ? ' · ' + m + ' min on the timesheet' : '')); A.forceFresh(); reload();
+        m0 = m;
+        // pass 25: required checklist items still empty -> "N checklist items not done" (Finish anyway / Go back) before the call
+        if (U.checklistGate && d.checklist) return U.checklistGate({ visit_id: v.visit_id, data: d.checklist, proceed: finish,
+          back: () => { panel.hidden = true; const c = document.getElementById('ckl-card'); if (c) { c.scrollIntoView({ block: 'center' }); const f = c.querySelector('button, input, textarea'); if (f) f.focus(); } } });
+        return finish();
       }, 'btn-primary', { id: 'md-go' });
       panel.hidden = false;
       fill(panel, el('h2', {}, 'Mark done'), el('p', { class: 'muted small' }, 'Same as Done on a crew phone: the invoice draft, callbacks and P4P follow. The minutes go on that person\'s timesheet for that date.'),
@@ -741,10 +764,16 @@
       // pass 16: the office can finish a visit (Mark done…, Clock out) and add a photo or note from a PC
       el('div', { class: 'grid2', id: 'visit-acts' },
         finished ? null : btn('Mark done…', markDone, 'btn-primary', { id: 'visit-done' }),
+        // pass 25 (recap.js): a Done visit's client recap (photos + what was done), tap to send; once sent the row says when
+        !task && v.status === 'Done' && U.recapShortcut ? (v.recap_sent_at ? el('p', { class: 'muted small', id: 'visit-recap-sent' }, 'Recap sent ' + fmtWhen(v.recap_sent_at))
+          : el('a', { href: '#/recaps/visit/' + encodeURIComponent(v.visit_id), class: 'btn btn-sage', id: 'visit-recap' }, 'Send recap…')) : null,
         v.status === 'InProgress' && !paused ? btn('Clock out (not finished)', clockOutV, 'btn-ghost', { id: 'visit-clockout' }) : null,
         btn('Add photo…', addPhoto, 'btn-ghost', { id: 'visit-photo' }), U.videoPanel ? btn('Add video…', addVideo, 'btn-ghost', { id: 'visit-video' }) : null,
         btn('Add note…', addNote, 'btn-ghost', { id: 'visit-note' })),
       U.uploadBar ? U.uploadBar({ visit_id: v.visit_id }) : null,   // pass 17: a video on its way
+      // pass 25 (checklist.js): the visit checklist (getVisit.checklist; asked once when an older server does not send it); a photo item = Add photo
+      task || !U.checklistCard ? null : U.checklistCard({ visit_id: v.visit_id, data: d.checklist, office: true,
+        photo: (item, onSaved) => { panel.hidden = false; officePhotoPanel(panel, refs, afterQueue, closeBtn(), { crewVisible: crewDef, onSaved, title: 'Photo: ' + item.label }); } }),
       el('div', { class: 'grid2' },
         btn('Move…', move, 'btn-ghost', { disabled: !canMove }), btn('Skip…', skip, 'btn-amber', { disabled: !canSkip }),
         ASSIGNABLE.indexOf(v.status) >= 0 && d.team ? btn('Reassign…', reassign, 'btn-ghost', { id: 'visit-reassign' }) : null,
@@ -822,6 +851,8 @@
       el('h2', {}, 'Properties'), props.length ? el('ul', { class: 'stops' }, props.map(p => el('li', {}, el('a', { class: 'stop', href: '#/property/' + encodeURIComponent(p.property_id) },
         el('span', { class: 'stop-main' }, el('strong', {}, (p.label ? p.label + ' · ' : '') + addr(p)), el('span', { class: 'muted' }, [p.crew, p.route_day].filter(Boolean).join(' · '))), el('span', { 'aria-hidden': 'true' }, '›')))))
         : el('p', { class: 'muted' }, 'No properties.'),
+      // pass 25 (waitlist.js): this client's waiting jobs (getClient.waitlist) and "Add waiting job"
+      U.clientWaitBlock ? U.clientWaitBlock({ items: r.data.waitlist, client_id: id, client_name: c.display_name, properties: props, reload: () => clientPage([id]) }) : null,
       el('h2', {}, 'Estimates and agreements'), agList(r.data.agreements),
       billingBlock(c, r.data, () => clientPage([id])),
       U.clientNoticeBlock ? U.clientNoticeBlock(c, r.data, () => { A.forceFresh(); clientPage([id]); }) : null,   // pass 14 (notices.js): reminder opt-in
@@ -895,7 +926,8 @@
     // the address, is test-mode guarded and never returns the link). emailPortalLink {client_id} -> {sent, to_masked, blocked_reason?};
     // {code:'no_address'} when the client has no address on file. The outcome stays on the row in plain words.
     const MAIL_WHY = { test_mode: 'Not sent: test mode (only test addresses receive mail)', quota: 'Not sent: today\'s mail limit is used up. Try tomorrow.',
-      busy: 'Not sent: the server is busy. Try again in a minute.', just_sent: 'Just sent — wait a minute', failed: 'Not sent: the email failed. Try again.' };
+      busy: 'Not sent: the server is busy. Try again in a minute.', just_sent: 'Just sent — wait a minute', failed: 'Not sent: the email failed. Try again.',
+      do_not_contact: 'Not sent: the client is marked do not contact' };   // pass 25 (S follow-up): emailPortalLink refuses a do-not-contact client
     const said = el('span', { id: 'portal-email-msg', class: 'small', role: 'status', 'aria-live': 'polite' });
     const mail = btn('Email link to client', async () => {
       mail.disabled = true; said.className = 'small muted'; said.textContent = 'Sending…';
@@ -2254,7 +2286,9 @@
       const go = await A.call('regeocode', { scope, dry_run: false });
       b.disabled = false;
       if (!go.ok) return fill(msg, errBox(go.error));
-      fill(msg, el('p', { class: 'small pos-ok', id: 'geo-started' }, 'Started: looking up ' + n + ' propert' + (n === 1 ? 'y' : 'ies') + '. The counts update as it finishes.'));
+      // pass 24b (T5): the apply takes exactly the dry run's properties when it follows it within an hour; its own will_try is what started
+      const m = go.data.counts && go.data.counts.will_try !== undefined ? Number(go.data.counts.will_try) || 0 : n;
+      fill(msg, el('p', { class: 'small pos-ok', id: 'geo-started' }, 'Started: looking up ' + m + ' propert' + (m === 1 ? 'y' : 'ies') + '. The counts update as it finishes.'));
       load();
     };
     const load = async () => {
@@ -2316,6 +2350,7 @@
       isOwner() ? agentBlock() : null,   // pass 13
       sessionsBlock(),   // pass 16
       geoBlock(),   // pass 24
+      U.checklistSettingsBlock ? U.checklistSettingsBlock() : null,   // pass 25 (checklist.js): loads when opened
       shopBlock(r.data.shop || {}), marketingBlock(),
       U.propIntel ? U.propIntel.settingsBlock(r.data.property_intel) : null,
       U.chemExportBlock ? U.chemExportBlock() : null,   // pass 10
