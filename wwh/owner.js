@@ -845,7 +845,10 @@
         kv('Invoices by', c.delivery), c.tax_exempt ? kv('Tax', 'Exempt') : null,
         owner ? kv('Usual invoice', money(c.usual_invoice_cents)) : null, owner ? kv('Private note', c.private_note) : null,
         portalRow(c)),
-      link('New estimate', '#/estimate/new/' + encodeURIComponent(id), 'btn btn-primary'),
+      // pass 26 (booking.js): Book site visit = the estimator's next open times; one more tap books (two taps from here)
+      U.bookVisitSheet ? el('div', { class: 'grid2', id: 'client-top-acts' }, link('New estimate', '#/estimate/new/' + encodeURIComponent(id), 'btn btn-primary'),
+        btn('Book site visit', () => U.bookVisitSheet({ client_id: id, client_name: c.display_name, properties: props, onBooked: () => { A.forceFresh(); clientPage([id]); } }), 'btn-sage', { id: 'client-book' }))
+        : link('New estimate', '#/estimate/new/' + encodeURIComponent(id), 'btn btn-primary'),
       sourceBlock(c),
       el('h2', {}, 'Contacts'), el('ul', { class: 'plain' }, (r.data.contacts || []).map(k => el('li', {}, (k.name || '') + (k.role ? ' (' + k.role + ')' : '') + (k.phone ? ' · ' + k.phone : '') + (k.email ? ' · ' + k.email : '')))),
       el('h2', {}, 'Properties'), props.length ? el('ul', { class: 'stops' }, props.map(p => el('li', {}, el('a', { class: 'stop', href: '#/property/' + encodeURIComponent(p.property_id) },
@@ -1295,6 +1298,9 @@
         reload();
       }, 'btn-primary', { id: 'ag-activate' }) : null,
       (g.status === 'Active' || g.status === 'Accepted') && g.kind === 'OneOff' ? btn('Schedule visit…', oneOffVisit, 'btn-sage', { id: 'ag-visit' }) : null,
+      // pass 26 (booking.js): a site visit for this estimate's property in the estimator's next open time
+      U.bookVisitSheet && g.client_id && ['Draft', 'Sent', 'Viewed'].indexOf(g.status) >= 0 ? btn('Book site visit', () => U.bookVisitSheet({ client_id: g.client_id, client_name: d.client ? d.client.display_name : '',
+        property_id: g.property_id, onBooked: () => { A.forceFresh(); reload(); } }), 'btn-ghost', { id: 'ag-book' }) : null,
       can.cancel ? btn('Cancel estimate', async () => {
         if (!confirm('Cancel this draft? It stays in the list as Cancelled.')) return;
         const res = await A.call('deleteAgreement', { agreement_id: id });
@@ -2350,6 +2356,8 @@
       isOwner() ? agentBlock() : null,   // pass 13
       sessionsBlock(),   // pass 16
       geoBlock(),   // pass 24
+      U.estBookingBlock ? U.estBookingBlock() : null,   // pass 26 (booking.js): loads when opened
+      U.ybRefreshBlock ? U.ybRefreshBlock() : null,   // pass 26 (booking.js): Owner; no call until Dry run
       U.checklistSettingsBlock ? U.checklistSettingsBlock() : null,   // pass 25 (checklist.js): loads when opened
       shopBlock(r.data.shop || {}), marketingBlock(),
       U.propIntel ? U.propIntel.settingsBlock(r.data.property_intel) : null,

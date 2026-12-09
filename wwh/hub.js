@@ -105,7 +105,10 @@
       toast('Site visit booked' + (r.data.calendar === 'ok' ? ' (on the calendar)' : ''));
       if (done) done(r.data);
     }, 'btn-primary', { id: 'sv-go' });
-    openSheet('sitevisit', 'form-sheet', el('h2', {}, 'Site visit' + (preset.client_name ? ': ' + preset.client_name : '')), prop ? field('Property', prop) : null, field('Date', d), field('Time (optional)', t),
+    // pass 26: the open-times sheet (booking.js) from here too (Pipeline Book it, Schedule Add site visit…)
+    const slots = U.bookVisitSheet && preset.client_id ? btn('Show open times', () => U.bookVisitSheet({ client_id: preset.client_id, client_name: preset.client_name, properties: props.length ? props : undefined,
+      property_id: prop ? prop.value : preset.property_id, onBooked: done }), 'btn-sage', { id: 'sv-open' }) : null;
+    openSheet('sitevisit', 'form-sheet', el('h2', {}, 'Site visit' + (preset.client_name ? ': ' + preset.client_name : '')), slots, prop ? field('Property', prop) : null, field('Date', d), field('Time (optional)', t),
       field('What for', p), field('Who goes', who), el('p', { class: 'muted small' }, 'A sales visit: no charge, not billed. Nothing is sent to the client.'), out,
       el('div', { class: 'grid2' }, go, btn('Cancel', closeSheet, 'btn-ghost')));
   }
@@ -188,7 +191,9 @@
       btn('Handled', () => act('setInboxStatus', { status: 'Handled' }, 'Marked handled'), 'btn-primary'),
       btn('Not needed', () => act('setInboxStatus', { status: 'NotNeeded' }, 'Marked not needed'), 'btn-ghost'),
       btn('Make follow-up', fuPanel, 'btn-ghost'), btn('Make task', taskPanel, 'btn-ghost'),
-      it.client_id ? btn('Book site visit', () => siteVisitSheet({ client_id: it.client_id, client_name: it.client_name }, () => reloadInbox(st)), 'btn-ghost') : btn('Link client', linkPanel, 'btn-ghost'),
+      // pass 26: the estimator's next open times (booking.js); the hand-entry sheet stays one tap away inside it
+      it.client_id ? btn('Book site visit', () => (U.bookVisitSheet ? U.bookVisitSheet({ client_id: it.client_id, client_name: it.client_name, onBooked: () => reloadInbox(st) })
+        : siteVisitSheet({ client_id: it.client_id, client_name: it.client_name }, () => reloadInbox(st))), 'btn-ghost', { 'data-book': it.inbox_id }) : btn('Link client', linkPanel, 'btn-ghost'),
       ai ? btn('Draft reply (AI)', async () => { const r = await A.call('draftReply', { inbox_id: it.inbox_id }); if (!r.ok) return fill(out, errBox(r.error)); reloadInbox(st); }, 'btn-ghost') : null)
       : el('div', { class: 'row' }, btn('Reopen', () => act('setInboxStatus', { status: 'New' }, 'Back in New'), 'btn-ghost btn-sm'));
     return el('li', { class: 'card inbox-item', 'data-id': it.inbox_id },
@@ -335,7 +340,8 @@
         : el('p', { class: 'muted' }, 'None.'),
       el('h2', {}, 'Site visits'), svs.length ? el('ul', { class: 'plain', id: 'client-svs' }, svs.map(v => el('li', {}, el('a', { class: 'row between', href: '#/visit/' + encodeURIComponent(v.visit_id) },
         el('span', {}, v.date + (v.start_time ? ' ' + v.start_time : '') + ' · ' + (v.notes || v.title || 'Site visit')), chip(v.status))))) : el('p', { class: 'muted' }, 'None.'),
-      btn('Book site visit', () => siteVisitSheet({ client_id: c.client_id, client_name: c.display_name }, reload), 'btn-ghost', { id: 'client-sv' }),
+      btn('Book site visit', () => (U.bookVisitSheet ? U.bookVisitSheet({ client_id: c.client_id, client_name: c.display_name, properties: d.properties, onBooked: reload })
+        : siteVisitSheet({ client_id: c.client_id, client_name: c.display_name }, reload)), 'btn-ghost', { id: 'client-sv' }),
       el('h2', {}, 'Messages'), hist.length ? el('ul', { class: 'plain history', id: 'client-history' }, hist.slice(0, 25).map(h => el('li', {},
         el('div', { class: 'muted small' }, when(h.at) + ' · ' + h.type + (h.by ? ' · ' + h.by : '')), el('div', { class: 'small' }, String(h.text || '').slice(0, 300)))))
         : el('p', { class: 'muted' }, 'No texts or emails yet.')];

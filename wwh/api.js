@@ -30,7 +30,10 @@
     // pass 24: map positions (a set is audited + undoable; regeocode {dry_run:false} starts the job once) and the account page email (claim-protected)
     setPropertyPosition: 1, regeocode: 1, emailPortalLink: 1,
     // pass 25: waitlist (a person schedules / cancels), visit checklists (autosave), post-visit recaps (claim-protected sends: the same opId never mails twice)
-    addWaitItem: 1, updateWaitItem: 1, cancelWaitItem: 1, scheduleWaitItem: 1, saveChecklistTemplate: 1, saveVisitChecklist: 1, sendVisitRecap: 1, sendVisitRecaps: 1 };
+    addWaitItem: 1, updateWaitItem: 1, cancelWaitItem: 1, scheduleWaitItem: 1, saveChecklistTemplate: 1, saveVisitChecklist: 1, sendVisitRecap: 1, sendVisitRecaps: 1,
+    // pass 26: booking the estimator in an open slot (slot_check under the server lock), the Estimate booking settings, the Yardbook refresh
+    // (its dry run and {report: true} change nothing and keep the cache; the apply clears every saved reply: it is not in INVALIDATES)
+    bookSiteVisit: 1, setEstimateBooking: 1, importRefresh: 1 };
   // Pass 18 (M17): no call waits forever. A read gives up after 20 s, an upload (a photo, a video part, Finish) after 60 s; a mutation that
   // timed out goes again with the same opId (the server's op memo answers the first one's result). Tests shorten these.
   const TIMEOUTS = { read: 20000, upload: 60000 };
@@ -243,7 +246,7 @@
     // one generic event for every call; app.js says so once (Owner / Office only)
     if (res && res.ok && res.data && typeof res.data === 'object' && res.data.portal_link_replaced === true) emit('wwh:portallinkreplaced', { fn });
     // a pushDay / seasonAdjust dry run, and a mutation that changes no read (a video part, pass 17), keep the cache as it is
-    if (res && res.ok && MUTATING[fn] && !(fn === 'pushDay' && args && args.dry === true) && !(fn === 'seasonAdjust' && args && args.dry_run === true) && !(fn === 'regeocode' && args && args.dry_run === true) && !(INVALIDATES[fn] && !INVALIDATES[fn].length)) await invalidate(fn);
+    if (res && res.ok && MUTATING[fn] && !(fn === 'pushDay' && args && args.dry === true) && !(fn === 'seasonAdjust' && args && args.dry_run === true) && !(fn === 'regeocode' && args && args.dry_run === true) && !(fn === 'importRefresh' && args && (args.dry_run === true || args.report === true)) && !(INVALIDATES[fn] && !INVALIDATES[fn].length)) await invalidate(fn);
     return res;
   }
   /** Pass 16: trade the Google token for a Hub session once (after a good call made with it). Never throws. */
@@ -360,7 +363,9 @@
     // A checklist answer changes the visit's checklist (the crew route copy is updated in place, no route reload); a sent recap leaves the list.
     addWaitItem: WAITLIST, updateWaitItem: WAITLIST, cancelWaitItem: WAITLIST, scheduleWaitItem: VISITS.concat(WAITLIST),
     saveChecklistTemplate: ['listChecklistTemplates', 'getVisitChecklist', 'getVisit', 'getToday'], saveVisitChecklist: ['getVisitChecklist', 'getVisit', 'listRecapReady'],
-    sendVisitRecap: RECAPS, sendVisitRecaps: RECAPS
+    sendVisitRecap: RECAPS, sendVisitRecaps: RECAPS,
+    // pass 26: a booked site visit is a visit (Schedule, Today, client page site visits, Do-next); the booking settings change only their own read
+    bookSiteVisit: HUB.concat(VISITS), setEstimateBooking: ['getEstimateBooking']
   };   // a mutation not listed here (adminImport) clears everything
   let cdbp = null, forceUntil = 0;
   const pending = {};

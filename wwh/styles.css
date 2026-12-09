@@ -763,3 +763,26 @@ details.lazy[open] > summary { margin-bottom: 8px; }
 .wait-dot { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; margin-left: 6px; border-radius: 10px; color: var(--white); font-size: .75rem; font-weight: 700; }
 @media (min-width: 600px) { .wait-dot { display: none; } }
 .sched-more .sched-wait { grid-column: 1 / -1; }
+/* pass 26 (booking.js): open-slot site visit booking, Estimate booking + Yardbook refresh cards */
+.book-sheet .bk-head h2 { margin: 4px 0; }
+.book-sheet .bk-head .btn { width: auto; }
+.bk-fields { align-items: end; }
+.slot-day { margin: 10px 0 4px; }
+.slot-dh { font-size: 1rem; margin: 12px 0 6px; color: var(--green); }
+.slot-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
+@media (min-width: 560px) { .slot-grid { grid-template-columns: 1fr 1fr; } }
+.btn.slot-btn { flex-direction: column; align-items: flex-start; justify-content: center; text-align: left; min-height: 64px; margin: 0; padding: 8px 12px; }
+.slot-t { display: flex; align-items: center; gap: 8px; font-size: 1.2rem; font-weight: 700; }
+.slot-d { font-size: .85rem; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
+.slot-best { font-size: .72rem; }
+#bk-more { margin-top: 12px; }
+.eb-nums { align-items: end; }
+.yb-report .tbl td.yb-hit { font-weight: 700; color: var(--green); }
+.yb-detail li { margin: 4px 0; overflow-wrap: anywhere; }
+.yb-report .tbl .yb-n { text-align: right; white-space: nowrap; }
+.yb-tab { border-bottom: 1px solid var(--line); }
+.yb-tab > summary { min-height: 44px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; cursor: pointer; padding: 4px 0; }
+.yb-tab.yb-busy > summary .yb-tab-line { color: var(--green); font-weight: 600; }
+.yb-tab-body { padding: 0 0 8px 12px; overflow-wrap: anywhere; }
+.yb-kept li { margin: 4px 0; }
+#eb-cal-list li { margin: 2px 0; overflow-wrap: anywhere; }

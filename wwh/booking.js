@@ -1,0 +1,320 @@
+/* booking.js — pass 26 (BUILD_BRIEF_PASS26 Part 2 + Part 1, Builder A): booking the estimator for a site visit in an open slot, the Settings
+ * card for the booking rules, and the Settings card for the one final Yardbook refresh. Owner + Office only (the crew app never loads these).
+ *   U.bookVisitSheet(o)   "Book site visit" on the client page, the inbox item and the estimate editor (and "Show open times" in the hand-entry
+ *                         sheet). o = {client_id, client_name, property_id?, properties?, onBooked?}. The sheet opens straight on the next open times
+ *                         (SPEC Pass 26 contracts 2): findOpenTimes {property_id, from, to (+6), limit: 12, duration_min?} -> {employee_id, employee_name,
+ *                         duration_min, property_id, has_position, from, to, slots:[{start, end, date, time, drive_before_min, drive_after_min,
+ *                         added_drive_min, before:{title, ends}|null, after:{title, starts}|null, day_count}], more, notes}. Big buttons grouped by
+ *                         slot.date, labelled from slot.time (the ISO text as a fallback; never the browser's zone): "≈12 min drive after <previous
+ *                         stop>"; the reply's first slot (least added driving) carries "Best fit". has_position false -> "No map position: drive time
+ *                         is a rough guess". Duration and note fields (a duration change asks again); "More days" (only while `more` is not false)
+ *                         asks the window after the reply's `to` and adds it below. One tap books: bookSiteVisit {client_id, property_id, start,
+ *                         duration_min, note?, slot_check: true} -> {visit, calendar_event, calendar, slot}. Error slot_taken -> "That time was just
+ *                         taken. Here are the open times now." and the slots load again. Reply notes show quietly. Two taps from a client page.
+ *                         Nothing is sent to the client (the confirmation stays a person's tap in Reminders).
+ *   U.estBookingBlock()   Settings → Estimate booking (a details that loads when opened, so Settings stays at 2 calls): getEstimateBooking {} ->
+ *                         {estimator_employee_id ('' = the Owner), estimator, hours, default_min, buffer_min, lead_hours, max_per_day, calendar_ids,
+ *                         flat_drive_min, hours_error, calendars, employees}; hours_error shows under the hours; each calendar with readable / cannot
+ *                         be read. Save sends the changed fields only: setEstimateBooking {...} -> the same shape (Owner).
+ *   U.ybRefreshBlock()    Settings → Yardbook refresh (Owner only; no call until a tap): Dry run = importRefresh {dry_run: true} -> totals first, then
+ *                         one collapsible row per tab (changed columns, sample ids, kept_list "Hub: X · Yardbook: Y · why", removed_list,
+ *                         conflict_list, notes), client page links replaced, planned visits regenerated, warnings, the keep-list -> Apply (one confirm
+ *                         with the numbers) = importRefresh {dry_run: false} -> "Done" with the backup id, or a paused run {done: false, started: true,
+ *                         step} -> "Working… step <step>" and importRefresh {report: true} every 20 s until done.
+ * textContent only, never innerHTML with data. */
+(function () {
+  'use strict';
+  const U = window.WWHApp, { A, el, btn, toast, errMsg, kv, openSheet, closeSheet, ymdAdd, dow } = U;
+  const fill = (node, ...kids) => node.replaceChildren(...kids.flat(3).filter(k => k !== null && k !== undefined && k !== false && k !== ''));
+  const errBox = e => el('p', { class: 'error', role: 'alert' }, errMsg(e));
+  const field = (label, input) => el('div', { class: 'fld' }, el('label', { for: input.id }, label), input);
+  const sel = (id, opts, value) => el('select', { id }, opts.map(o => { const [v, t] = Array.isArray(o) ? o : [o, o]; return el('option', { value: v, selected: String(v) === String(value) || false }, t); }));
+  const today = () => U.me().today;
+  const isOwner = () => !!U.me() && U.me().role === 'Owner';
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  const WINDOW_DAYS = 7, LIMIT = 12, DURS = [30, 45, 60, 90, 120];
+
+  /* ---------- times: the server sends its own wall clock with the offset (2026-12-09T09:00:00-06:00); show that wall time as is ---------- */
+  const hm = iso => { const m = /T(\d{2}):(\d{2})/.exec(String(iso || '')); if (!m) return ''; const h = Number(m[1]); return (h % 12 || 12) + ':' + m[2] + ' ' + (h >= 12 ? 'PM' : 'AM'); };
+  const ymdOf = iso => String(iso || '').slice(0, 10);
+  const hm24 = t => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '')); if (!m) return ''; const h = Number(m[1]); return (h % 12 || 12) + ':' + m[2] + ' ' + (h >= 12 ? 'PM' : 'AM'); };
+  const slotDay = s => (/^\d{4}-\d{2}-\d{2}$/.test(String(s.date || '')) ? s.date : ymdOf(s.start));   // Builder S: slot.date / slot.time (HH:mm) beside the ISO start
+  const slotTime = s => hm24(s.time) || hm(s.start);
+  const short = d => new Date(d + 'T12:00:00Z').toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const dayName = d => (d === today() ? 'Today' : d === ymdAdd(today(), 1) ? 'Tomorrow · ' + dow(d) + ' ' + short(d) : dow(d) + ' ' + short(d));
+  const minsOf = s => { const a = Date.parse(s.start), b = Date.parse(s.end); return isFinite(a) && isFinite(b) && b > a ? Math.round((b - a) / 60000) : 0; };
+  function driveLine(s) {
+    const b = Number(s.drive_before_min) || 0, a = Number(s.drive_after_min) || 0;
+    const first = s.before && s.before.title ? '≈' + b + ' min drive after ' + s.before.title : b ? '≈' + b + ' min drive · first of the day' : 'First of the day';
+    return first + (s.after && s.after.title ? ' · then ' + s.after.title + (s.after.starts ? ' at ' + hm(s.after.starts) : '') + (a ? ' (≈' + a + ' min)' : '') : '');
+  }
+
+  /* ======================= Book site visit (open slots) ======================= */
+  async function bookVisitSheet(o) {
+    o = Object.assign({}, o || {});
+    await new Promise(r => setTimeout(r, 0));   // after the tap that opened it has passed the page's click-outside-closes-the-sheet handler
+    const who = o.client_name ? ': ' + o.client_name : '';
+    const manual = () => { if (U.siteVisitSheet) U.siteVisitSheet({ client_id: o.client_id, client_name: o.client_name, property_id: o.property_id, properties: o.properties }, o.onBooked); };
+    const handBtn = () => (U.siteVisitSheet ? btn('Pick a time myself', manual, 'btn-ghost', { id: 'bk-manual' }) : null);
+    if (!o.properties && !o.property_id) {   // the inbox item knows only the client: its properties first (usually from the saved getClient)
+      openSheet('booking', 'form-sheet book-sheet', el('h2', {}, 'Book site visit' + who), el('p', { class: 'muted', id: 'bk-loading' }, 'Loading…'));
+      const g = await A.fetchFor('getClient', { client_id: o.client_id });
+      if (document.getElementById('sheet').dataset.kind !== 'booking') return;
+      if (!g.ok) return openSheet('booking', 'form-sheet book-sheet', el('h2', {}, 'Book site visit' + who), errBox(g.error), btn('Close', closeSheet, 'btn-ghost', { id: 'bk-close' }));
+      o.properties = g.data.properties || [];
+      if (!o.client_name && g.data.client) o.client_name = g.data.client.display_name;
+    }
+    const props = o.properties || [];
+    if (!o.property_id && !props.length) {
+      return openSheet('booking', 'form-sheet book-sheet', el('h2', {}, 'Book site visit' + who),
+        el('p', { class: 'note', id: 'bk-noprop' }, 'This client has no property yet, so there is no place to drive to. Add the property on the client page, or pick a time yourself.'),
+        handBtn(), btn('Close', closeSheet, 'btn-ghost', { id: 'bk-close' }));
+    }
+    const prop = props.length > 1 ? sel('bk-prop', props.map(p => [p.property_id, (p.label ? p.label + ' · ' : '') + U.addr(p)]), o.property_id || props[0].property_id) : null;
+    const pid = () => (prop ? prop.value : o.property_id || props[0].property_id);
+    const dur = sel('bk-dur', [['', 'Usual']].concat(DURS.map(m => [String(m), m + ' min'])), o.duration_min ? String(o.duration_min) : '');
+    const note = el('input', { id: 'bk-note', type: 'text', maxlength: '300', placeholder: 'e.g. back beds', autocomplete: 'off' });
+    const who2 = el('p', { class: 'small bk-who', id: 'bk-who' });
+    const status = el('div', { id: 'bk-status', 'aria-live': 'polite' }), days = el('div', { id: 'bk-days' }), notes = el('div', { id: 'bk-notes' });
+    const more = btn('More days', () => load(false), 'btn-ghost', { id: 'bk-more', hidden: true });
+    let win = null, seq = 0, got = [], noteSet = [], busy = false, first = '', hasMore = true, noPos = false;
+    const lockAll = on => { busy = on; days.querySelectorAll('.slot-btn').forEach(b => { b.disabled = on; }); more.disabled = on; };
+
+    function draw() {
+      const byDay = {};
+      got.forEach(s => { (byDay[slotDay(s)] = byDay[slotDay(s)] || []).push(s); });
+      const ds = Object.keys(byDay).sort();
+      fill(days, ds.length ? ds.map(d => {
+        const list = byDay[d].sort((x, y) => String(x.start).localeCompare(String(y.start))), n = Number(list[0].day_count) || 0;
+        return el('section', { class: 'slot-day', 'data-day': d },
+          el('h3', { class: 'slot-dh' }, dayName(d), n ? el('span', { class: 'muted small' }, ' · ' + n + ' already booked') : null),
+          el('div', { class: 'slot-grid' }, list.map(s => btn([el('span', { class: 'slot-t' }, slotTime(s), s.start === first ? el('span', { class: 'chip chip-started slot-best' }, 'Best fit') : null),
+            el('span', { class: 'slot-d' }, driveLine(s))], () => book(s), 'btn-ghost slot-btn',
+            { 'data-start': s.start, 'aria-label': 'Book ' + dayName(d) + ' at ' + slotTime(s) + '. ' + driveLine(s) }))));
+      }) : el('p', { class: 'muted', id: 'bk-none' }, 'No open times ' + (win ? 'through ' + dow(win.to) + ' ' + short(win.to) : 'yet') + '. Try More days or a shorter visit.'));
+      fill(notes, noPos ? el('p', { class: 'note small', id: 'bk-nopos' }, 'No map position: drive time is a rough guess.') : null,
+        noteSet.length ? el('ul', { class: 'plain muted small', id: 'bk-note-list' }, noteSet.map(t => el('li', {}, t))) : null);
+      more.hidden = !win || !hasMore;
+    }
+    async function load(reset, said) {
+      if (busy && !reset) return;
+      const my = ++seq;
+      if (reset) { win = null; got = []; noteSet = []; first = ''; hasMore = true; noPos = false; fill(days, el('p', { class: 'muted', id: 'bk-loading' }, 'Finding open times…')); more.hidden = true; }
+      const from = win ? ymdAdd(win.to, 1) : today(), to = ymdAdd(from, WINDOW_DAYS - 1);
+      const args = Object.assign({ property_id: pid(), from, to, limit: LIMIT }, dur.value ? { duration_min: Number(dur.value) } : {});
+      more.disabled = true;
+      fill(status, said ? el('p', { class: 'note small', id: 'bk-said', role: 'status' }, said) : null);
+      const r = await A.call('findOpenTimes', args);
+      if (my !== seq || !days.isConnected) return;
+      more.disabled = false;
+      if (!r.ok) { if (reset) fill(days); fill(status, errBox(r.error), handBtn()); more.hidden = !win; return; }
+      const d = r.data || {}, slots = Array.isArray(d.slots) ? d.slots : [];
+      if (!got.length && slots.length) first = slots[0].start;   // the server lists the best fit first
+      got = got.concat(slots.filter(s => !got.some(x => x.start === s.start)));
+      (Array.isArray(d.notes) ? d.notes : []).forEach(t => { if (t && noteSet.indexOf(String(t)) < 0) noteSet.push(String(t)); });
+      win = { from, to: /^\d{4}-\d{2}-\d{2}$/.test(String(d.to || '')) && d.to >= from ? d.to : to };   // the server may cut the window: the next one starts after its own to
+      hasMore = d.more !== false;   // "More days" only while the server says there are more (an older reply without the field: always)
+      noPos = d.has_position === false;
+      if (d.employee_name) fill(who2, 'Open times for ' + d.employee_name + '.');
+      const used = Number(d.duration_min) || (slots.length ? minsOf(slots[0]) : 0);
+      if (!dur.value && used) {   // show the length the server used (the estimate booking default)
+        const m = String(used);
+        if (![...dur.options].some(x => x.value === m)) dur.insertBefore(el('option', { value: m }, m + ' min'), dur.options[1] || null);
+        dur.options[0].textContent = 'Usual (' + m + ' min)';
+      }
+      draw();
+      if (reset && !said) fill(status);
+    }
+    async function book(s) {
+      if (busy) return;
+      lockAll(true);
+      fill(status, el('p', { class: 'muted small', id: 'bk-booking' }, 'Booking ' + dayName(slotDay(s)) + ' at ' + slotTime(s) + '…'));
+      const m = Number(dur.value) || minsOf(s) || undefined;
+      const r = await A.call('bookSiteVisit', Object.assign({ client_id: o.client_id, property_id: pid(), start: s.start, slot_check: true }, m ? { duration_min: m } : {},
+        note.value.trim() ? { note: note.value.trim() } : {}));
+      lockAll(false);
+      if (!r.ok) {
+        if (r.error && r.error.code === 'slot_taken') return load(true, 'That time was just taken. Here are the open times now.');
+        return fill(status, errBox(r.error));
+      }
+      closeSheet();
+      const cal = r.data && (r.data.calendar_event === true || r.data.calendar === 'ok') ? ' · on the calendar' : r.data && r.data.calendar === 'calendar failed' ? ' · the calendar copy failed' : '';
+      toast('Site visit booked: ' + dayName(slotDay(s)) + ' at ' + slotTime(s) + cal);
+      if (o.onBooked) o.onBooked(r.data);
+    }
+    dur.addEventListener('change', () => load(true));
+    if (prop) prop.addEventListener('change', () => load(true));
+    openSheet('booking', 'form-sheet book-sheet', el('div', { class: 'row between bk-head' }, el('h2', {}, 'Book site visit' + who), btn('Close', closeSheet, 'btn-ghost btn-sm', { id: 'bk-close' })),
+      prop ? field('Property', prop) : null,
+      el('div', { class: 'grid2 bk-fields' }, field('How long', dur), field('Note (optional)', note)),
+      who2, el('p', { class: 'muted small', id: 'bk-hint' }, 'Tap a time to book it. Drive times are from the stop before. Nothing is sent to the client.'),
+      status, days, notes, more, handBtn());
+    load(true);
+  }
+
+  /* ======================= Settings → Estimate booking ======================= */
+  // Builder S (SPEC Pass 26 contracts 4): ranges as Booking.gs checks them
+  const EB_NUM = [['default_min', 'Usual visit length (min)', 15, 480], ['buffer_min', 'Buffer between stops (min)', 0, 120],
+    ['lead_hours', 'Earliest booking (hours from now)', 0, 336], ['max_per_day', 'Most site visits a day', 1, 20],
+    ['flat_drive_min', 'Drive minutes when a property has no map position', 0, 180]];
+  const HOURS_RE = /^\s*(Sun|Mon|Tue|Wed|Thu|Fri|Sat)(-(Sun|Mon|Tue|Wed|Thu|Fri|Sat))?\s+([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d\s*$/;
+  // calendars: [{id | calendar_id, name?, readable | ok, error?}] or plain ids; readable unknown -> no word
+  const calRow = c => { const o = c && typeof c === 'object' ? c : { id: String(c) }, id = o.id || o.calendar_id || '', rd = o.readable !== undefined ? o.readable : o.ok;
+    return el('li', { class: 'small', 'data-cal': id, 'data-readable': rd === undefined ? false : String(!!rd) }, (o.name && o.name !== id ? o.name + ' · ' : '') + id,
+      rd === true ? el('span', { class: 'pos-ok' }, ' · readable') : rd === false ? el('span', { class: 'error' }, ' · cannot be read' + (o.error ? ' (' + o.error + ')' : '') + '; its events are not counted') : null); };
+  function estBookingBlock() {
+    const box = el('div', { id: 'eb-box' }, el('p', { class: 'muted small' }, 'Loading…'));
+    const draw = d => {
+      const emps = Array.isArray(d.employees) ? d.employees.filter(e => e.active !== false) : [], cur = d.estimator_employee_id || '';
+      const est = sel('eb-est', [['', 'The Owner (default)']].concat(emps.map(e => [e.employee_id, e.name + (e.role ? ' (' + e.role + ')' : '')]),
+        cur && !emps.some(e => e.employee_id === cur) ? [[cur, (d.estimator && d.estimator.name) || cur]] : []), cur);
+      const hours = el('input', { id: 'eb-hours', type: 'text', value: d.hours || '', placeholder: 'Mon-Fri 08:00-17:00', autocomplete: 'off', 'aria-describedby': 'eb-hours-hint' });
+      const cals = el('input', { id: 'eb-cals', type: 'text', value: Array.isArray(d.calendar_ids) ? d.calendar_ids.join(', ') : d.calendar_ids || '', placeholder: 'name@gmail.com, …', autocomplete: 'off' });
+      const nums = EB_NUM.map(([k, , lo, hi]) => el('input', { id: 'eb-' + k.replace(/_/g, '-'), type: 'number', inputmode: 'numeric', min: String(lo), max: String(hi), step: '1', value: d[k] === undefined || d[k] === null ? '' : String(d[k]) }));
+      const msg = el('div', { id: 'eb-msg', 'aria-live': 'polite' }), calList = Array.isArray(d.calendars) ? d.calendars : [];
+      const calStr = v => String(v || '').split(',').map(x => x.trim()).filter(Boolean).join(', ');
+      const save = btn('Save', async () => {
+        const bad = (m, f) => { if (f) f.focus(); fill(msg, el('p', { class: 'error', role: 'alert' }, m)); };
+        const h = hours.value.trim();
+        if (!h || !h.split(',').every(x => HOURS_RE.test(x))) return bad('Hours: like "Mon-Fri 08:00-17:00" (more groups separated by commas).', hours);
+        const args = {};
+        if (String(est.value) !== String(cur)) args.estimator_employee_id = est.value;
+        if (h !== String(d.hours || '')) args.hours = h;
+        if (calStr(cals.value) !== calStr(Array.isArray(d.calendar_ids) ? d.calendar_ids.join(',') : d.calendar_ids)) args.calendar_ids = calStr(cals.value);
+        for (let i = 0; i < EB_NUM.length; i++) {
+          const [k, label, lo, hi] = EB_NUM[i], v = nums[i].value.trim(), n = Number(v);
+          if (v === '' && (d[k] === undefined || d[k] === null || d[k] === '')) continue;   // a field this server does not have
+          if (v === '' || !Number.isInteger(n) || n < lo || n > hi) return bad(label + ': a whole number from ' + lo + ' to ' + hi + '.', nums[i]);
+          if (n !== Number(d[k])) args[k] = n;
+        }
+        if (!Object.keys(args).length) return fill(msg, el('p', { class: 'muted small', id: 'eb-same' }, 'Nothing changed.'));
+        save.disabled = true;
+        const r = await A.call('setEstimateBooking', args);
+        save.disabled = false;
+        if (!r.ok) return fill(msg, errBox(r.error));
+        draw(r.data); toast('Estimate booking saved');
+      }, 'btn-primary', { id: 'eb-save', hidden: !isOwner() || undefined });
+      fill(box, field('Who does estimates', est), field('Hours for site visits', hours),
+        d.hours_error ? el('p', { class: 'error small', id: 'eb-hours-error', role: 'alert' }, String(d.hours_error)) : null,
+        el('p', { class: 'muted small', id: 'eb-hours-hint' }, 'Days and hours, e.g. Mon-Fri 08:00-17:00 or Mon-Fri 08:00-17:00, Sat 09:00-12:00.'),
+        el('div', { class: 'grid2 eb-nums' }, EB_NUM.slice(0, 4).map(([, label], i) => field(label, nums[i]))), field(EB_NUM[4][1], nums[4]),
+        field('Calendars to check (besides the business calendar)', cals),
+        calList.length ? el('ul', { class: 'plain', id: 'eb-cal-list' }, calList.map(calRow)) : null,
+        el('p', { class: 'muted small' }, 'Open times skip that person\'s visits, site visits and calendar events, and leave room to drive between stops.'), msg, save);
+    };
+    const wrap = el('details', { id: 'eb-details', class: 'lazy', ontoggle: async () => {
+      if (!wrap.open || box.dataset.loaded) return;
+      box.dataset.loaded = '1';
+      const r = await A.call('getEstimateBooking', {});
+      if (!r.ok) { delete box.dataset.loaded; return fill(box, errBox(r.error)); }
+      draw(r.data);
+    } }, el('summary', { id: 'eb-summary' }, 'Hours, length, buffer, calendars'), box);
+    return [el('h2', {}, 'Estimate booking'), el('div', { class: 'card', id: 'eb-card' }, wrap)];
+  }
+
+  /* ======================= Settings → Yardbook refresh (Owner) ======================= */
+  // Builder S (SPEC Pass 26 contracts 1): totals {new, changed, unchanged, removed, conflicts, kept_hub_edits}; per tab the same + top_columns,
+  // samples, removed_list, conflict_list, kept_list [{id, column, hub, yardbook, why}], notes. A paused apply {done:false, started:true, step} is
+  // followed with importRefresh {report: true} every 20 s until done.
+  const num = x => Number(x) || 0;
+  const pick = (o, ...ks) => { for (const k of ks) if (o && o[k] !== undefined && o[k] !== null && o[k] !== '') return num(o[k]); return 0; };
+  const tabT = x => ({ new: pick(x, 'new'), changed: pick(x, 'changed'), unchanged: pick(x, 'unchanged'), removed: pick(x, 'removed', 'gone'), conflicts: pick(x, 'conflicts'), kept: pick(x, 'kept_hub_edits', 'kept') });
+  function totals(d) {
+    const t = d && d.totals;
+    if (t && typeof t === 'object') return { new: pick(t, 'new'), changed: pick(t, 'changed'), unchanged: pick(t, 'unchanged'), removed: pick(t, 'removed', 'gone'), conflicts: pick(t, 'conflicts'), kept: pick(t, 'kept_hub_edits', 'kept') };
+    return ((d && d.tabs) || []).reduce((a, x) => { const y = tabT(x); Object.keys(y).forEach(k => { a[k] = (a[k] || 0) + y[k]; }); return a; }, { new: 0, changed: 0, unchanged: 0, removed: 0, conflicts: 0, kept: 0 });
+  }
+  const sumText = t => [t.new + ' new', t.changed + ' changed', t.removed + ' no longer in Yardbook', t.kept + ' Hub edits kept'].concat(t.conflicts ? [t.conflicts + ' to check'] : []).join(' · ');
+  const show = v => (v === undefined || v === null || v === '' ? '(blank)' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+  const keepText = k => (k && typeof k === 'object' ? [k.tab, k.column || k.name || k.field].filter(Boolean).join('.') + (k.why ? ' (' + k.why + ')' : '') : String(k));
+  function tabRow(x, id) {
+    const y = tabT(x), cols = x.top_columns || [], samples = x.samples || [], kept = x.kept_list || [], rem = x.removed_list || [], con = x.conflict_list || [], notes = x.notes || [];
+    const line = [y.new + ' new', y.changed + ' changed', y.removed + ' gone', y.kept + ' kept'].concat(y.conflicts ? [y.conflicts + ' to check'] : []).join(' · ') + ' · ' + y.unchanged + ' same';
+    const busy = y.new + y.changed + y.removed + y.kept + y.conflicts > 0;
+    return el('details', { class: 'yb-tab' + (busy ? ' yb-busy' : ''), 'data-tab': x.tab, id: id + '-tab-' + x.tab },
+      el('summary', {}, el('strong', {}, x.tab), el('span', { class: 'small yb-tab-line' }, ' ' + line)),
+      el('div', { class: 'yb-tab-body small' },
+        cols.length ? el('p', { class: 'yb-cols' }, 'Changed columns: ' + cols.map(c => (c.name || c.column) + ' (' + num(c.count) + ')').join(', ')) : null,
+        samples.length ? el('p', { class: 'muted yb-samples' }, 'e.g. ' + samples.slice(0, 10).join(', ')) : null,
+        kept.length ? [el('p', {}, el('strong', {}, 'Hub edits kept')), el('ul', { class: 'plain yb-kept' }, kept.map(k => el('li', { 'data-id': k.id },
+          el('strong', {}, (k.id || '') + (k.column ? ' · ' + k.column : '')), el('div', {}, 'Hub: ' + show(k.hub) + ' · Yardbook: ' + show(k.yardbook) + (k.why ? ' · ' + k.why : '')))))] : null,
+        rem.length ? [el('p', {}, el('strong', {}, 'No longer in Yardbook (listed, not deleted)')), el('ul', { class: 'plain yb-removed' }, rem.map(r => el('li', {}, [r.id, r.label || r.title, r.action].filter(Boolean).join(' · '))))] : null,
+        con.length ? [el('p', {}, el('strong', {}, 'To check')), el('ul', { class: 'plain yb-conflicts' }, con.map(r => el('li', {}, [r.id || r.key, r.why].filter(Boolean).join(' · '))))] : null,
+        num(x.emails_changed) ? el('p', {}, num(x.emails_changed) + ' email' + (num(x.emails_changed) === 1 ? '' : 's') + ' changed') : null,
+        num(x.rules_ended) ? el('p', {}, num(x.rules_ended) + ' recurring rule' + (num(x.rules_ended) === 1 ? '' : 's') + ' ended') : null,
+        notes.length ? el('ul', { class: 'plain muted' }, notes.map(n => el('li', {}, String(n)))) : null,
+        !busy && !cols.length ? el('p', { class: 'muted' }, 'Nothing changes here.') : null));
+  }
+  function report(d, id) {
+    const tabs = Array.isArray(d.tabs) ? d.tabs : [], t = totals(d), keep = Array.isArray(d.keep_list) ? d.keep_list : [], warns = Array.isArray(d.warnings) ? d.warnings : [];
+    const links = pick(d, 'portal_links_replaced', 'links_replaced'), backup = d.backup_file_id || (d.header && d.header.backup) || '', rg = d.regenerate || null;
+    return el('div', { id, class: 'yb-report' },
+      el('p', { id: id + '-sum' }, el('strong', {}, sumText(t)), ' · ' + t.unchanged + ' the same'),
+      backup ? kv('Backup of the data sheet', el('span', { id: id + '-backup' }, String(backup))) : el('p', { class: 'muted small' }, 'A full backup of the data sheet is taken before anything is applied.'),
+      d.header && d.header.last_import_stamp ? kv('Last import', isFinite(Date.parse(d.header.last_import_stamp)) ? U.fmtWhen(d.header.last_import_stamp) : String(d.header.last_import_stamp)) : null,
+      el('div', { id: id + '-tabs' }, tabs.map(x => tabRow(x, id))),
+      links ? el('p', { class: 'small', id: id + '-links' }, plural(links, 'client page link') + ' replaced: the email changed in Yardbook (the new link goes with the next invoice email).') : null,
+      rg && typeof rg === 'object' && (num(rg.rules) || num(rg.inserted) || num(rg.updated)) ? el('p', { class: 'small', id: id + '-regen' }, 'Planned visits: ' + num(rg.inserted) + ' added, ' + num(rg.updated) + ' changed, ' + num(rg.removed_planned) + ' removed for ' + plural(num(rg.rules), 'changed rule') + '; ' + num(rg.held_protected) + ' done or hand-edited kept.') : null,
+      warns.length ? el('ul', { class: 'plain', id: id + '-warn' }, warns.map(w => el('li', { class: 'note small' }, String(w)))) : null,
+      el('p', { class: 'muted small' }, 'Rows no longer in Yardbook are listed, never deleted. Hub edits kept: changed in the Hub by a person after the first import; the Hub value stays.'),
+      keep.length ? el('details', { id: id + '-keep' }, el('summary', {}, 'Never overwritten (' + keep.length + ' Hub-only fields)'), el('ul', { class: 'plain small' }, keep.map(k => el('li', {}, keepText(k))))) : null);
+  }
+  const ybPollMs = () => Number(window.WWH_YB_POLL_MS) || 20000;   // a test shortens it
+  function ybRefreshBlock() {
+    if (!isOwner()) return null;
+    const out = el('div', { id: 'yb-out', 'aria-live': 'polite' }), res = el('div', { id: 'yb-result', 'aria-live': 'polite' });
+    let last = null, timer = null;
+    const dry = btn('Dry run (changes nothing)', async () => {
+      clearTimeout(timer);
+      dry.disabled = true; fill(res); fill(out, el('p', { class: 'muted small', id: 'yb-reading' }, 'Reading the Yardbook files… (this can take a minute)'));
+      const r = await A.call('importRefresh', { dry_run: true });
+      dry.disabled = false;
+      if (!r.ok) return fill(out, errBox(r.error));
+      last = r.data || {};
+      const t = totals(last), any = t.new + t.changed + t.removed > 0 || pick(last, 'portal_links_replaced', 'links_replaced') > 0;
+      fill(out, report(last, 'yb-dry'), any ? btn('Apply the refresh…', apply, 'btn-amber', { id: 'yb-apply' })
+        : el('p', { class: 'small', id: 'yb-nothing' }, 'Nothing to apply: the Hub matches the Yardbook files.'));
+    }, 'btn-primary', { id: 'yb-dry' });
+    function drawDone(d) {
+      fill(res, el('p', { class: 'small pos-ok', id: 'yb-state', 'data-state': 'done' }, 'Done: the Hub now has Yardbook\'s rows. Double entry from here on.'),
+        d.backup_file_id || (d.header && d.header.backup) ? kv('Backup of the data sheet', el('span', { id: 'yb-backup' }, String(d.backup_file_id || d.header.backup))) : null,
+        Array.isArray(d.tabs) ? report(d, 'yb-done') : null,
+        btn('Check again (dry run)', () => dry.click(), 'btn-ghost', { id: 'yb-again' }));
+    }
+    function drawRunning(d, backup) {
+      fill(res, el('p', { class: 'note', id: 'yb-state', 'data-state': 'running', role: 'status' }, 'Working… step ' + (d.step || '—') + '. It goes on by itself in chunks; this updates every 20 seconds.'),
+        backup ? kv('Backup of the data sheet', el('span', { id: 'yb-backup' }, String(backup))) : null,
+        d.note ? el('p', { class: 'muted small', id: 'yb-note' }, String(d.note)) : null);
+    }
+    function follow(backup) {
+      timer = setTimeout(async () => {
+        if (!res.isConnected) return;
+        const r = await A.call('importRefresh', { report: true });
+        if (!res.isConnected) return;
+        if (!r.ok) { fill(res, errBox(r.error), btn('Check again', () => follow(backup), 'btn-ghost', { id: 'yb-poll-again' })); return; }
+        const d = r.data || {};
+        if (d.done === true || (d.started !== true && d.done !== false)) { drawDone(Object.assign({ backup_file_id: backup }, d)); toast('Yardbook refresh applied'); return; }
+        drawRunning(d, d.backup_file_id || backup); follow(d.backup_file_id || backup);
+      }, ybPollMs());
+    }
+    async function apply(e) {
+      const t = totals(last || {}), b = e.currentTarget;
+      if (!confirm('Apply the Yardbook refresh?\n\n' + t.new + ' new rows, ' + t.changed + ' changed, ' + t.removed + ' no longer in Yardbook (listed, not deleted), ' + t.kept +
+        ' Hub edits kept.\n\nA full backup of the data sheet is taken first. Nothing is billed, sent or pushed to clients.')) return;
+      b.disabled = true; dry.disabled = true;
+      fill(res, el('p', { class: 'muted small', id: 'yb-applying' }, 'Backing up, then applying…'));
+      const r = await A.call('importRefresh', { dry_run: false });
+      dry.disabled = false;
+      if (!r.ok) { b.disabled = false; return fill(res, errBox(r.error)); }
+      const d = r.data || {}, backup = d.backup_file_id || d.backup || '';
+      b.remove();
+      if (d.done === false) { drawRunning(d, backup); toast('Yardbook refresh started'); follow(backup); return; }
+      drawDone(d); toast('Yardbook refresh applied');
+    }
+    return [el('h2', {}, 'Yardbook refresh'), el('div', { class: 'card', id: 'yb-card' },
+      el('p', { class: 'small' }, 'The one final re-import from the full Yardbook backup in the WWH Migration folder. Yardbook wins on what it supplies; map positions, portal, newsletter, billing choices and other Hub-only fields are kept.'),
+      dry, out, res)];
+  }
+
+  Object.assign(U, { bookVisitSheet, estBookingBlock, ybRefreshBlock });
+})();
