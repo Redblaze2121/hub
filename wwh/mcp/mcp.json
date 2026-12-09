@@ -1,13 +1,13 @@
 {
  "name": "Wright Way Hub",
  "description": "Wright Way Landscaping CRM (schedule, clients, visits, estimates, invoices, team). Calls run with an agent key: the key's role (ReadOnly, Office or Owner) and scopes decide which of these tools work. No tool approves, sends, bills, pays, voids or texts anything.",
- "schema_version": "2.20.0",
+ "schema_version": "2.21.0",
  "generated_by": "tools/gen_mcp.js from apps-script/Api.gs API_FNS (do not edit by hand)",
  "transport": "stdio (tools/mcp-bridge/index.js or docs/mcp/wwh-mcp.js), env WWH_API_URL + WWH_AGENT_KEY",
  "tools": [
   {
    "name": "acceptSuggestion",
-   "description": "Accept a suggestion (creates Draft / Planned objects only). {sug_id} [writes]",
+   "description": "Accept a suggestion (creates Draft / Planned objects only). A \"Site visit to approve\" item is approved by a person, never an agent key. {sug_id, overrides?} [writes]",
    "roles": [
     "Office",
     "Owner"
@@ -334,7 +334,7 @@
   },
   {
    "name": "findOpenTimes",
-   "description": "Find times the estimator is free near a property: open site-visit slots (best fit = least added driving, then earliest) that respect the work hours, the buffer, the drive from the previous commitment and to the next, the lead time and the per-day cap; reads the Hub schedule and the Google Calendars the Hub can see. Each slot: start, end (ISO), date, time, drive_before_min, drive_after_min, before {title, ends} | null, after {title, starts} | null, day_count. Pass a slot's start to bookSiteVisit. For moving a booked site visit pass for_visit_id: that visit does not block its own slot and its property, length and estimator are the defaults (then rebookSiteVisit). {property_id? | address?, duration_min? (default 45), from? (yyyy-MM-dd), to? (<= 21 days on), employee_id?, limit? (<= 12), for_visit_id?} -> {employee_id, employee_name, duration_min, slots, more, notes} [read only]",
+   "description": "Find times the estimator is free near a property: open site-visit slots (best fit = least added driving, then earliest) that respect the work hours, the buffer, the drive from the previous commitment and to the next, the lead time and the per-day cap; reads the Hub schedule and the Google Calendars the Hub can see. Each slot: start, end (ISO), date, time, drive_before_min, drive_after_min, before {title, ends} | null, after {title, starts} | null, day_count. Pass a slot's start to bookSiteVisit. For moving a booked site visit pass for_visit_id: that visit does not block its own slot and its property, length and estimator are the defaults (then rebookSiteVisit). {property_id? | address?, duration_min? (default 45), from? (yyyy-MM-dd), to? (<= 21 days on), employee_id?, limit? (<= 12), for_visit_id?, availability? ({days: [{date, parts: Morning|Midday|Afternoon|Evening}]}: only slots inside a web-form lead's windows)} -> {employee_id, employee_name, duration_min, slots, more, notes} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -430,7 +430,7 @@
   },
   {
    "name": "getClient",
-   "description": "Client page: client, contacts, properties, open invoices, agreements, visits, follow-ups, tasks, message history (lists trimmed to 10 with more; full:true = all; section = one list), portal_url (people only; '' for agent keys). {client_id, full?, section?} [read only]",
+   "description": "Client page: client, contacts, properties, open invoices, agreements, visits, follow-ups, tasks, message history, payments (lists trimmed to 10 with more; full:true = all; section = one list), portal_url (people only; '' for agent keys). service: all | maintenance | other (only when sent) filters visits / invoices / payments (rows carry service_class; a mixed invoice is in both with service_cents; service_counts). {client_id, full?, section?, service?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -472,7 +472,7 @@
   },
   {
    "name": "getEstimateBooking",
-   "description": "Estimate booking settings: who the estimator is, bookable hours, usual length, buffer, lead time (earliest booking), most per day, extra calendars. {} [read only]",
+   "description": "Estimate booking settings: who the estimator is, bookable hours, usual length, buffer, lead time (earliest booking), most per day, extra calendars, prep minutes and the AI approval window (prep_min, agent_approval_hours). {} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -500,7 +500,7 @@
   },
   {
    "name": "getInvoice",
-   "description": "One invoice: lines, totals, visits, payments, timeline. {invoice_id} [read only]",
+   "description": "One invoice: lines, totals, visits, payments, timeline. {invoice_id, include_deleted?} (a Deleted invoice is not_found; include_deleted: true = Owner only, read-only, from the Deleted invoices list) [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -527,9 +527,11 @@
    }
   },
   {
-   "name": "getP4PRun",
-   "description": "One P4P run with lines. Owner. {run_id} [read only]",
+   "name": "getPrepaySettings",
+   "description": "Prepay rules: the discount (basis points), the payment methods it applies to, and the season visit counts per plan. {} [read only]",
    "roles": [
+    "ReadOnly",
+    "Office",
     "Owner"
    ],
    "mutates": false,
@@ -837,7 +839,7 @@
   },
   {
    "name": "listClients",
-   "description": "Search clients by name, phone, email or any property address. {q?, status?, limit?} [read only]",
+   "description": "Search clients by name, phone, email or any property address, with the Clients page tabs and filters in one call. tab: all (default: every status except Inactive and Merged) | active | leads | paused | archived; filters: {unpaid?: true, plan?: recurring|oneoff, service? (catalog category), city?, route_day? (Mon..Sat), no_visit_days? (e.g. 90), missing?: email|phone|any, test?: true}. Reply carries counts per tab and filter_options. {q?, tab?, status?, filters?, limit?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -892,6 +894,20 @@
    }
   },
   {
+   "name": "listHybridWeekly",
+   "description": "Hybrid clients still on weekly (the list behind the dashboard flag after HYBRID_REVIEW_DATE). {} [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "listInbox",
    "description": "Inbox items (texts, emails, calls); each with client_status (the linked client's status, '' if none) and ai_review (an AI-added lead to check). {status?, limit?} [read only]",
    "roles": [
@@ -907,7 +923,7 @@
   },
   {
    "name": "listInvoices",
-   "description": "Invoices by status / client / search, with AR aging. {status?, client_id?, q?, limit?} [read only]",
+   "description": "Invoices by status / client / search, with AR aging. status: a group (draft, approved, open, processing, pending_payment = Open + Processing, paid, other, yardbook) or a status list. {status?, client_id?, q?, limit?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -953,18 +969,6 @@
    "roles": [
     "ReadOnly",
     "Office",
-    "Owner"
-   ],
-   "mutates": false,
-   "inputSchema": {
-    "type": "object",
-    "additionalProperties": true
-   }
-  },
-  {
-   "name": "listP4PRuns",
-   "description": "P4P runs. Owner. [read only]",
-   "roles": [
     "Owner"
    ],
    "mutates": false,
@@ -1218,6 +1222,20 @@
    }
   },
   {
+   "name": "prepayQuote",
+   "description": "Season prepay numbers for a plan: visits (plan count by default), value, discount (only for a listed payment method) and the prepay amount. Writes nothing. {plan, price_cents, visits?, method?} [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "previewBudget",
    "description": "Budget minutes for unsaved estimate lines: per line, per month and a typical visit (no money). {lines, client_id?, kind?, billing_mode?, flat_monthly_cents?} [read only]",
    "roles": [
@@ -1237,18 +1255,6 @@
    "roles": [
     "ReadOnly",
     "Office",
-    "Owner"
-   ],
-   "mutates": false,
-   "inputSchema": {
-    "type": "object",
-    "additionalProperties": true
-   }
-  },
-  {
-   "name": "previewP4P",
-   "description": "Preview pay-for-performance for a period. Owner. [read only]",
-   "roles": [
     "Owner"
    ],
    "mutates": false,
