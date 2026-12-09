@@ -7,6 +7,11 @@
  *               chip, the photos — tap one to leave it out, 4 at most — and an optional line), Send (sendVisitRecap {visit_id, note?, media_ids?}).
  *               "Send N recaps" (one confirm): rows changed in their preview go one by one (sendVisitRecap with their photos / line), the rest in one
  *               sendVisitRecaps {visit_ids}. Every row keeps its outcome on screen: "Sent to j…@domain" or "Not sent: <why>" (test mode, …).
+ *   Pass 25b (Codex 12-08g U6 / U2 / U3): a row counts as REVIEWED once its preview has been opened (built and shown). "Send N recaps" counts and
+ *               sends only reviewed rows — sendVisitRecaps {items: [{visit_id, media_ids (the photos left in), note?, to_ref, reviewed: true}]}, in chunks of
+ *               25 — and with none reviewed it says "Open a recap to review it before sending". Every send carries the preview's to_ref; the server
+ *               answers recipient_changed / photos_changed when something changed since (the row then asks to open it again: its preview is
+ *               dropped), and uncertain when an earlier send was interrupted (held: "check the Sent folder").
  *   #/recaps/visit/<id>  one visit's recap (the "Send recap" shortcut after an Owner / Office Mark done, and "Send recap…" on a Done visit page).
  *   U.recapShortcut(visit_id, text)  the toast after Mark done with a "Send recap" button.
  * Every send goes through the server's sendMailOut_ (test mode blocks every address not on the test list); nothing is sent without a tap. */
@@ -25,8 +30,14 @@
     test_mode: 'Not sent: test mode (only test addresses receive mail)', already_sent: 'Already sent', just_sent: 'Already sent', no_address: 'Not sent: no email address on file',
     do_not_contact: 'Not sent: the client is marked do not contact', quota: 'Not sent: today\'s mail limit is used up. Try tomorrow.', busy: 'Not sent: the server is busy. Try again in a minute.',
     failed: 'Not sent: the email failed. Try again.', too_large: 'Not sent: the photos are too big together. Leave one out.', no_content: 'Not sent: no photos or crew note to send',
-    not_done: 'Not sent: the visit is not Done yet'
+    not_done: 'Not sent: the visit is not Done yet',
+    // pass 25b (Codex 12-08g)
+    recipient_changed: 'Not sent: the client\'s email address changed. Open the recap again to check who it goes to',
+    photos_changed: 'Not sent: the photos changed. Open the recap again to check them',
+    uncertain: 'Held: an earlier send of this recap was interrupted and may have gone out. Check the Sent folder (a task was made)',
+    review_required: 'Not sent: open the recap to review it first', duplicate: 'Not sent: listed twice'
   };
+  const AGAIN = ['recipient_changed', 'photos_changed'];   // the row's preview is out of date: dropped, so the person looks again before sending
   const whyText = (r, to) => (WHY[r] || 'Not sent: ' + String(r || 'unknown reason').replace(/_/g, ' ')) + (to ? ' · ' + to : '');
 
   /* ---------- Dashboard card ---------- */
@@ -59,8 +70,12 @@
   }
 
   /* ---------- one row ---------- */
-  // st = {preview, sel:[media_id], def:[media_id], note, outcome}; kept per visit while the page is open
-  const touched = st => !!st.preview && (st.note.trim() !== '' || st.sel.join(',') !== st.def.join(','));
+  // st = {preview, sel:[media_id], def:[media_id], note, outcome, reviewed}; kept per visit while the page is open
+  // pass 25b (U6): reviewed = the preview was opened (built and shown) since the last change the server reported
+  function outcomeSeen(st, r) {
+    st.outcome = r;
+    if (r && AGAIN.indexOf(r.blocked_reason) >= 0) { st.preview = null; st.reviewed = false; }
+  }
   function sayOutcome(out, r) {
     out.dataset.state = r.sent ? 'sent' : r.blocked_reason || (r.error ? 'error' : 'not_sent');
     out.className = 'small recap-out' + (r.sent ? ' ok' : ' error');
@@ -75,25 +90,29 @@
     const send = btn('Send', async () => {
       send.disabled = true; out.className = 'small recap-out muted'; out.textContent = 'Sending…'; out.dataset.state = 'sending';
       const r = await sendOne(v, st);
-      st.outcome = r; sayOutcome(out, r); send.disabled = sent(); if (opts.onSent) opts.onSent();
+      outcomeSeen(st, r); sayOutcome(out, r); send.disabled = sent();
+      if (r && AGAIN.indexOf(r.blocked_reason) >= 0 && !prevBox.hidden) { prevBox.hidden = true; prev.setAttribute('aria-expanded', 'false'); }
+      li.dataset.reviewed = String(!!st.reviewed);
+      if (opts.onSent) opts.onSent();
     }, 'btn-primary recap-send', { 'data-visit': id, 'aria-label': 'Send the recap to ' + v.client_name, disabled: v.can_send === false || sent() });
     const prev = btn('Preview', () => {
       if (!prevBox.hidden) { prevBox.hidden = true; prev.setAttribute('aria-expanded', 'false'); return; }
-      prevBox.hidden = false; prev.setAttribute('aria-expanded', 'true'); drawPreview(prevBox, v, st);
+      prevBox.hidden = false; prev.setAttribute('aria-expanded', 'true'); drawPreview(prevBox, v, st, opts.onReviewed);
     }, 'btn-ghost recap-prev', { 'data-visit': id, 'aria-expanded': 'false', 'aria-controls': prevBox.id });
-    const li = el('li', { class: 'recap-row card' + (v.can_send === false && !st.outcome ? ' recap-off' : ''), 'data-visit': id, id: 'rr-' + id },
+    const li = el('li', { class: 'recap-row card' + (v.can_send === false && !st.outcome ? ' recap-off' : ''), 'data-visit': id, id: 'rr-' + id, 'data-reviewed': String(!!st.reviewed) },
       el('div', { class: 'row between' }, el('strong', {}, v.client_name || ''), el('span', { class: 'muted small' }, v.done_at ? 'Done ' + fmtTime(v.done_at) : '')),
       el('div', { class: 'muted small' }, [U.cleanTitle ? U.cleanTitle(v.title) : v.title, v.property_label].filter(Boolean).join(' · ')),
       el('div', { class: 'small recap-meta' }, (Number(v.photo_count) ? plural(Number(v.photo_count), 'photo') : 'No photos · crew note') + (v.to_masked ? ' · to ' + v.to_masked : '')),
       v.can_send === false ? el('p', { class: 'note small recap-why' }, whyText(v.why_not)) : null,
       el('div', { class: 'grid2 recap-acts' }, prev, send), prevBox, out);
-    if (opts.open) { prevBox.hidden = false; prev.setAttribute('aria-expanded', 'true'); drawPreview(prevBox, v, st); }
+    if (opts.open) { prevBox.hidden = false; prev.setAttribute('aria-expanded', 'true'); drawPreview(prevBox, v, st, opts.onReviewed); }
     return li;
   }
-  async function drawPreview(box, v, st) {
+  async function drawPreview(box, v, st, onReviewed) {
     if (!st.preview) {
       fill(box, el('p', { class: 'muted small' }, 'Building the recap…'));
-      const r = await A.fetchFor('buildVisitRecap', { visit_id: v.visit_id });
+      // pass 25b: always the server's current preview (address, photos) — never a saved copy of an older one
+      const r = await A.call('buildVisitRecap', { visit_id: v.visit_id });
       if (!r.ok) return fill(box, errBox(r.error));
       setPreview(st, r.data);
     }
@@ -120,6 +139,11 @@
       U.msgPreview ? U.msgPreview(p.body_text) : el('pre', { class: 'msg-preview' }, p.body_text || ''),
       photos.length ? el('ul', { class: 'plain recap-photos', id: 'rph-' + v.visit_id }, ph) : null, count,
       el('div', { class: 'fld' }, el('label', { for: note.id }, 'Add a line (optional, goes above the sign-off)'), note));
+    // pass 25b (U6): shown = reviewed; the row may now go in "Send N recaps"
+    st.reviewed = true;
+    const li = box.closest ? box.closest('li.recap-row') : null;
+    if (li) li.dataset.reviewed = 'true';
+    if (onReviewed) onReviewed();
   }
   // the server marks its default choice (photos[].chosen, the first max_photos); an older reply without it: the first 4
   function setPreview(st, d) {
@@ -130,13 +154,15 @@
     const args = { visit_id: v.visit_id };
     if (st.preview) args.media_ids = st.sel.slice();
     if (st.note.trim()) args.note = st.note.trim();
+    if (st.preview && st.preview.to_ref) args.to_ref = st.preview.to_ref;   // pass 25b (U2): the address the person saw
     const r = await A.call('sendVisitRecap', args);
     return r.ok ? r.data : { sent: false, error: errMsg(r.error) };
   }
 
   /* ---------- #/recaps ---------- */
   const states = {};   // visit_id -> st, for this page load
-  const stOf = id => (states[id] = states[id] || { preview: null, sel: [], def: [], max: MAX_PHOTOS, note: '', outcome: null });
+  const stOf = id => (states[id] = states[id] || { preview: null, sel: [], def: [], max: MAX_PHOTOS, note: '', outcome: null, reviewed: false });
+  const BATCH = 25;   // pass 25b (U6): the server takes 25 rows per call
   window.addEventListener('wwh:principal', () => { Object.keys(states).forEach(k => delete states[k]); });
 
   async function recaps(args) {
@@ -154,30 +180,41 @@
     if (!r.ok) return screen('Recaps ready', nav, errBox(r.error), btn('Try again', () => recaps([date]), 'btn-primary'));
     const rows = r.data.visits || [], sum = el('p', { class: 'small', id: 'recap-sum', role: 'status', 'aria-live': 'polite' });
     const open = () => rows.filter(v => v.can_send !== false && !(stOf(v.visit_id).outcome && (stOf(v.visit_id).outcome.sent || stOf(v.visit_id).outcome.blocked_reason === 'already_sent')));
+    // pass 25b (U6): only REVIEWED rows (their preview was opened) go; in chunks of 25, each with the photos left in, its line and its to_ref
+    const reviewedRows = () => open().filter(v => stOf(v.visit_id).reviewed && stOf(v.visit_id).preview);
+    const hint = el('p', { class: 'small muted', id: 'recap-hint', role: 'status', 'aria-live': 'polite' });
     const all = btn('', async () => {
-      const go = open();
+      const go = reviewedRows();
       if (!go.length) return;
-      if (!confirm('Send ' + plural(go.length, 'recap email') + ' now?\n\nEach goes to that client\'s own address with the photos you left in.')) return;
+      if (!confirm('Send ' + plural(go.length, 'reviewed recap email') + ' now?\n\nEach goes to that client\'s own address with the photos you left in.')) return;
       all.disabled = true; fill(sum, 'Sending ' + plural(go.length, 'recap') + '…');
-      const one = go.filter(v => touched(stOf(v.visit_id))), rest = go.filter(v => one.indexOf(v) < 0);
-      for (const v of one) stOf(v.visit_id).outcome = await sendOne(v, stOf(v.visit_id));
-      if (rest.length) {
-        const res = await A.call('sendVisitRecaps', { visit_ids: rest.map(v => v.visit_id) });
-        if (!res.ok) rest.forEach(v => { stOf(v.visit_id).outcome = { sent: false, error: errMsg(res.error) }; });
-        else (res.data.results || []).forEach(x => { stOf(x.visit_id).outcome = x.error && !x.blocked_reason ? { sent: false, error: x.error } : x; });
+      for (let i = 0; i < go.length; i += BATCH) {
+        const part = go.slice(i, i + BATCH);
+        const items = part.map(v => { const st = stOf(v.visit_id), it = { visit_id: v.visit_id, media_ids: st.sel.slice(), reviewed: true };
+          if (st.note.trim()) it.note = st.note.trim(); if (st.preview && st.preview.to_ref) it.to_ref = st.preview.to_ref; return it; });
+        const res = await A.call('sendVisitRecaps', { items });
+        if (!res.ok) part.forEach(v => { outcomeSeen(stOf(v.visit_id), { sent: false, error: errMsg(res.error) }); });
+        else (res.data.results || []).forEach(x => { if (states[x.visit_id]) outcomeSeen(stOf(x.visit_id), x.error && !x.blocked_reason ? { sent: false, error: x.error } : x); });
       }
       go.forEach(v => { const out = document.getElementById('ro-' + v.visit_id), s = document.querySelector('.recap-send[data-visit="' + v.visit_id + '"]'), o = stOf(v.visit_id).outcome;
-        if (out && o) sayOutcome(out, o); if (s) s.disabled = !!(o && (o.sent || o.blocked_reason === 'already_sent')); });
+        if (out && o) sayOutcome(out, o); if (s) s.disabled = !!(o && (o.sent || o.blocked_reason === 'already_sent'));
+        const li = document.getElementById('rr-' + v.visit_id); if (li) li.dataset.reviewed = String(!!stOf(v.visit_id).reviewed);
+        if (!stOf(v.visit_id).preview) { const pb = document.getElementById('rp-' + v.visit_id), pr = document.querySelector('.recap-prev[data-visit="' + v.visit_id + '"]'); if (pb) pb.hidden = true; if (pr) pr.setAttribute('aria-expanded', 'false'); } });
       summary(go);
     }, 'btn-primary', { id: 'recap-all' });
-    const label = () => { const n = open().length; all.textContent = n ? 'Send ' + plural(n, 'recap') : 'All recaps sent'; all.disabled = !n; };
+    const label = () => {
+      const n = reviewedRows().length, left = open().length - n;
+      all.textContent = n ? 'Send ' + plural(n, 'recap') : left ? 'Open a recap to review it before sending' : 'All recaps sent';
+      all.disabled = !n;
+      hint.textContent = n && left ? plural(left, 'recap') + ' not reviewed yet: open ' + (left === 1 ? 'it' : 'each') + ' to include ' + (left === 1 ? 'it' : 'them') + '.' : '';
+    };
     const summary = list => { const s = list.filter(v => (stOf(v.visit_id).outcome || {}).sent).length, n = list.length - s;
       const why = [...new Set(list.map(v => stOf(v.visit_id).outcome).filter(o => o && !o.sent).map(o => (o.blocked_reason || 'error').replace(/_/g, ' ')))];
       fill(sum, el('strong', {}, s + ' sent'), n ? ' · ' + n + ' not sent (' + why.join(', ') + ')' : ''); label(); };
     label();
     screen('Recaps ready', nav,
-      el('p', { class: 'muted small' }, 'Done visits with photos or a crew note. Check each recap, leave out a photo with a tap, then send. Nothing goes until you tap Send.'),
-      rows.length ? [el('ul', { class: 'plain recap-list', id: 'recap-list' }, rows.map(v => rowEl(v, stOf(v.visit_id), { onSent: label }))), all, sum]
+      el('p', { class: 'muted small' }, 'Done visits with photos or a crew note. Open each recap to check it (leave out a photo with a tap), then send. Only recaps you opened go in "Send N recaps"; nothing goes until you tap Send.'),
+      rows.length ? [el('ul', { class: 'plain recap-list', id: 'recap-list' }, rows.map(v => rowEl(v, stOf(v.visit_id), { onSent: label, onReviewed: label }))), all, hint, sum]
         : el('p', { class: 'muted', id: 'recap-none' }, 'No recaps waiting for ' + (date === today() ? 'today' : nice(date)) + '.'),
       link('‹ Dashboard', '#/dashboard', 'btn btn-ghost'));
   }

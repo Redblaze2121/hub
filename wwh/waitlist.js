@@ -11,6 +11,9 @@
  *   U.clientWaitBlock(o)      client page: that client's waiting jobs (getClient.waitlist; else a "Show" tap -> listWaitlist {client_id}) and
  *                             "Add waiting job".
  *   U.crewWaitBlock()         crew Route: "Waiting for our crew", read-only, loaded when opened (listWaitlist {}: the server keeps it to their crew).
+ * Pass 25b (Codex 12-08g U5): two fields on the form, labelled apart: "Note for the crew" (crew_note: the crew see it, and it goes on the visit) and
+ *   "Office notes" (notes: the crew never see them; the server drops them from every Crew reply). The office rows show both, marked; the crew
+ *   list shows crew_note only (and the server lists a scheduled job for the crew of its visit, not the job's old crew).
  * Nothing here sends anything to a client. */
 (function () {
   'use strict';
@@ -94,7 +97,8 @@
       where ? el('div', { class: 'muted small' }, where) : null,
       el('div', { class: 'muted small wait-sub' }, subLine(it) + (it.status === 'Scheduled' && it.visit_id ? ' · ' : ''),
         it.status === 'Scheduled' && it.visit_id && isOffice() ? link('open visit', '#/visit/' + encodeURIComponent(it.visit_id)) : null),
-      it.notes && isOffice() ? el('div', { class: 'small wait-notes' }, it.notes) : null,
+      it.crew_note ? el('div', { class: 'small wait-crewnote' }, el('span', { class: 'muted' }, isOffice() ? 'For the crew: ' : 'Note: '), it.crew_note) : null,
+      it.notes && isOffice() ? el('div', { class: 'small wait-notes' }, el('span', { class: 'muted' }, 'Office: '), it.notes) : null,
       acts, box);
   }
 
@@ -129,7 +133,9 @@
     const mins = inp('wf-min', it ? it.est_minutes : '', 'number', { min: '1', max: '720', step: '5', inputmode: 'numeric', placeholder: 'e.g. 60' });
     const crew = sel('wf-crew', CREWS, it ? it.crew || 'Maintenance' : (p0 && p0.crew) || 'Maintenance');
     const early = inp('wf-early', it ? it.earliest : '', 'date'), late = inp('wf-late', it ? it.latest : '', 'date');
-    const notes = el('textarea', { id: 'wf-notes', rows: '2', maxlength: '1000', placeholder: 'What the crew needs to know' }, it ? it.notes || '' : '');
+    // pass 25b (U5): the crew line and the office notes are two fields; only the first ever reaches the crew
+    const crewNote = el('textarea', { id: 'wf-crewnote', rows: '2', maxlength: '500', placeholder: 'e.g. Gate on the left side; bring the long shovel' }, it ? it.crew_note || '' : '');
+    const notes = el('textarea', { id: 'wf-notes', rows: '2', maxlength: '1000', placeholder: 'e.g. Quoted on the phone; call before going' }, it ? it.notes || '' : '');
     let pri = it ? it.priority || 'Normal' : 'Normal';
     const priBtns = PRI.map(k => btn(k, () => { pri = k; priBtns.forEach(b => b.setAttribute('aria-pressed', String(b.textContent === k))); }, 'btn-toggle btn-sm', { id: 'wf-pri-' + k.toLowerCase(), 'aria-pressed': String(pri === k) }));
     if (prop) prop.addEventListener('change', () => { const p = props.find(x => x.property_id === prop.value); if (p && p.crew) crew.value = p.crew; });
@@ -138,12 +144,13 @@
       if (!title.value.trim()) return bad('Say what the job is.', title);
       if (mins.value !== '' && !(Number.isInteger(Number(mins.value)) && Number(mins.value) >= 1 && Number(mins.value) <= 720)) return bad('Minutes: a whole number from 1 to 720 (or leave it blank).', mins);
       if (early.value && late.value && early.value > late.value) return bad('"Not before" is after "Done by".', late);
-      const vals = { title: title.value.trim(), est_minutes: mins.value === '' ? '' : Math.round(Number(mins.value)), crew: crew.value, earliest: early.value, latest: late.value, priority: pri, notes: notes.value.trim() };
+      const vals = { title: title.value.trim(), est_minutes: mins.value === '' ? '' : Math.round(Number(mins.value)), crew: crew.value, earliest: early.value, latest: late.value, priority: pri,
+        crew_note: crewNote.value.trim(), notes: notes.value.trim() };
       let args;
       if (it) { args = { wait_id: it.wait_id }; Object.keys(vals).forEach(k => { if (String(vals[k]) !== String(it[k] === undefined || it[k] === null ? '' : it[k])) args[k] = vals[k]; });
         if (Object.keys(args).length === 1) { fill(host); host.dataset.kind = ''; return; } }
       else { args = Object.assign({ client_id: o.client_id, property_id: prop ? prop.value : (p0 || {}).property_id }, vals);
-        ['est_minutes', 'earliest', 'latest', 'notes'].forEach(k => { if (args[k] === '') delete args[k]; }); }
+        ['est_minutes', 'earliest', 'latest', 'notes', 'crew_note'].forEach(k => { if (args[k] === '') delete args[k]; }); }
       save.disabled = true;
       const r = await A.call(it ? 'updateWaitItem' : 'addWaitItem', args);
       save.disabled = false;
@@ -157,7 +164,8 @@
       el('div', { class: 'grid2 ws-pair' }, field('Minutes (about)', mins), field('Crew', crew)),
       el('div', { class: 'grid2 ws-pair' }, field('Not before (optional)', early), field('Done by (optional)', late)),
       el('p', { class: 'small wf-pri-l', id: 'wf-pri-label' }, 'Priority'), el('div', { class: 'seg', role: 'group', 'aria-labelledby': 'wf-pri-label' }, priBtns),
-      field('Notes (optional)', notes), msg, el('div', { class: 'grid2' }, save, close));
+      field('Note for the crew (optional — the crew see this)', crewNote),
+      field('Office notes (optional — the crew never see these)', notes), msg, el('div', { class: 'grid2' }, save, close));
     title.focus();
   }
 
@@ -305,7 +313,8 @@
       fill(box, items.length ? el('ul', { class: 'plain wait-list', id: 'crew-wait-list' }, items.map(it => el('li', { class: 'wait-row', 'data-wait': it.wait_id, 'data-due': it.due_state || 'none' },
         el('div', { class: 'row between wait-top' }, el('strong', { class: 'wait-t' }, it.title), dueChip(it)),
         el('div', { class: 'muted small' }, [it.client_name, it.property_label].filter(Boolean).join(' · ')),
-        el('div', { class: 'muted small' }, [it.est_minutes ? 'About ' + it.est_minutes + ' min' : '', windowText(it)].filter(Boolean).join(' · ')))))
+        el('div', { class: 'muted small' }, [it.est_minutes ? 'About ' + it.est_minutes + ' min' : '', windowText(it)].filter(Boolean).join(' · ')),
+        it.crew_note ? el('div', { class: 'small wait-crewnote' }, it.crew_note) : null)))   // pass 25b (U5): the crew line only (the server never sends the office notes)
         : el('p', { class: 'muted', id: 'crew-wait-empty' }, 'Nothing is waiting for your crew.'),
         el('p', { class: 'muted small' }, 'The office puts these on a day. Tell them if you have time for one.'));
     } }, el('summary', { id: 'crew-wait-sum' }, 'Waiting for our crew'), box);

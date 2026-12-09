@@ -2276,7 +2276,7 @@
 
   /* Pass 24 (BUILD_BRIEF_PASS24 Part 2): Settings → Map positions. getGeoStatus {} -> {total, with_position, missing, suspect, failed, provider,
    * key_present, google_used_today}; "Find missing positions" = regeocode {scope:'missing', dry_run:true} -> {counts:{missing, suspect, failed,
-   * will_try}} -> one confirm naming the number -> regeocode {scope:'missing', dry_run:false} -> {counts, started:true}. Suspect positions get the
+   * will_try}, preview_id} -> one confirm naming the number -> regeocode {scope:'missing', dry_run:false, preview_id} (pass 25b T5) -> {counts, started:true}. Suspect positions get the
    * same with scope 'suspect'. Positions set on site or picked on the map are never overwritten (server rule). The counts load when the card
    * is opened (the Settings screen stays at 2 calls). */
   function geoBlock() {
@@ -2289,8 +2289,11 @@
       const n = Number(dry.data.counts && dry.data.counts.will_try) || 0;
       if (!n) { b.disabled = false; return fill(msg, el('p', { class: 'small', id: 'geo-none' }, 'Nothing to look up: ' + (scope === 'suspect' ? 'no suspect positions.' : 'every property has a map position.'))); }
       if (!confirm(label + ': look up ' + n + ' propert' + (n === 1 ? 'y' : 'ies') + ' now?\n\nPositions set on site or picked on the map are kept.')) { b.disabled = false; return fill(msg); }
-      const go = await A.call('regeocode', { scope, dry_run: false });
+      // pass 25b (Codex 12-08g T5): the apply names the preview the person just confirmed (a newer preview, one over an hour old or one already
+      // used -> dry_run_needed: say so, and count again on the next tap)
+      const go = await A.call('regeocode', Object.assign({ scope, dry_run: false }, dry.data.preview_id ? { preview_id: dry.data.preview_id } : {}));
       b.disabled = false;
+      if (!go.ok && go.error && go.error.code === 'dry_run_needed') return fill(msg, el('p', { class: 'note small', id: 'geo-recount', role: 'alert' }, 'The count changed or is too old (' + A.errText(go.error) + '). Tap again to count again; nothing was started.'));
       if (!go.ok) return fill(msg, errBox(go.error));
       // pass 24b (T5): the apply takes exactly the dry run's properties when it follows it within an hour; its own will_try is what started
       const m = go.data.counts && go.data.counts.will_try !== undefined ? Number(go.data.counts.will_try) || 0 : n;

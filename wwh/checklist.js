@@ -9,6 +9,9 @@
  *   U.checklistGate(o)   before Done: required items still empty -> a sheet "2 checklist items not done" with Finish anyway / Go back. Never blocks
  *                        (owner principle: essential work is never blocked); with no checklist (or none loaded) Done goes straight through.
  *   U.checklistMissing   the labels still missing (server answers + this phone's unsent ones).
+ *   Pass 25b (Codex 12-08g U7): the drafts / pending saves on this phone are kept PER SIGNED-IN PERSON (kv 'ckl' = {v: 2, people: {<principal>:
+ *                        {date, map}}}; principal = WWHApi.principal()). After a sign-in change another person's drafts are neither shown nor sent
+ *                        (they stay for their owner, who gets them back on sign-in); a save timer of the last person never fires for the next one.
  *   Settings → Checklists (Owner, a details that loads when opened) and #/checklists (Owner + Office, avatar menu): the template editor
  *   (listChecklistTemplates; saveChecklistTemplate {template_id?, name, applies_item_ids, applies_kind, applies_crew, items, active}). */
 (function () {
@@ -19,18 +22,34 @@
   const isNet = e => !!e && (e.code === 'network' || /^network/.test(A.errText(e)));
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 
-  /* ---------- this phone's answers not yet saved on the server (kv 'ckl', per day) ---------- */
-  let store = null;
+  /* ---------- this phone's answers not yet saved on the server (kv 'ckl': per signed-in person, per day) ---------- */
+  // pass 25b (U7): {v: 2, people: {principal: {date, map}}}; store = the signed-in person's own {who, date, map}, never anyone else's
+  let store = null, all = null;
+  const sending = {}, timers = {}, cards = {};   // cards[visit_id] = {data, say()} for the card on screen
   const day = () => (U.me() && U.me().today) || '';
+  const who = () => String((A.principal && A.principal()) || (U.me() && U.me().email) || '').toLowerCase();
+  const OLD_DAYS = 7;
   async function loadStore() {
-    if (store && store.date === day()) return store;
+    const me = who();
+    if (store && store.date === day() && store.who === me) return store;
     let s = null; try { s = await Q.kvGet('ckl'); } catch (e) { s = null; }
-    store = s && s.date === day() && s.map ? s : { date: day(), map: {} };
+    // an older copy ({date, map}: nobody's name on it) is kept aside under 'unknown' and never loaded or sent
+    all = s && s.v === 2 && s.people ? s : { v: 2, people: s && s.map ? { unknown: { date: s.date || '', map: s.map } } : {} };
+    const cut = new Date(Date.now() - OLD_DAYS * 864e5).toISOString().slice(0, 10);
+    Object.keys(all.people).forEach(k => { if (k !== me && String(all.people[k].date || '') < cut) delete all.people[k]; });
+    const mine = me ? all.people[me] : null;
+    store = { who: me, date: day(), map: mine && mine.date === day() && mine.map ? mine.map : {} };
     return store;
   }
-  const persist = () => (store ? Q.kvSet('ckl', store).catch(() => {}) : Promise.resolve());
+  const persist = () => {
+    if (!store || !all || !store.who || store.who !== who()) return Promise.resolve();   // never write one person's drafts while another is signed in
+    all.people[store.who] = { date: store.date, map: store.map };
+    return Q.kvSet('ckl', all).catch(() => {});
+  };
   const rec = id => (store.map[id] = store.map[id] || { answers: {}, pending: {} });
-  U.onEnter(() => { store = null; });   // a sign-in (another person) starts from what this person saved
+  const forget = cardsToo => { store = null; all = null; Object.keys(timers).forEach(k => { clearTimeout(timers[k]); delete timers[k]; }); if (cardsToo) Object.keys(cards).forEach(k => delete cards[k]); };
+  U.onEnter(() => forget(false));   // a sign-in (another person) starts from what this person saved
+  window.addEventListener('wwh:principal', () => forget(true));   // pass 25b (U7): the moment the person changes, nothing of the last one is sent
 
   const PENDING = 'pending:';   // a photo taken on this phone whose upload has not landed yet (its event_id follows)
   const isPendingPhoto = x => typeof x === 'string' && x.indexOf(PENDING) === 0;
@@ -46,14 +65,16 @@
   const doneCount = (id, data) => { const t = data.template, ans = merged(id, data); return (t.items || []).filter(i => !isEmpty(i.type, ans[i.id])).length; };
 
   /* ---------- autosave ---------- */
-  const sending = {}, timers = {}, cards = {};   // cards[visit_id] = {data, say()} for the card on screen
+  // (sending / timers / cards are declared above with the store: forget() clears them)
   function setAnswer(id, data, itemId, value) {
+    if (!store || store.who !== who()) return;   // pass 25b (U7): a card of the last person still on screen
     const r = rec(id); r.answers[itemId] = value; r.pending[itemId] = true;
     persist(); clearTimeout(timers[id]); timers[id] = setTimeout(() => send(id, data), 350);
   }
   async function send(id, data) {
     if (sending[id]) { sending[id].again = true; return; }
-    const r = store && store.map[id];
+    if (!store || !store.who || store.who !== who()) return;   // pass 25b (U7): only the signed-in person's own drafts are ever sent
+    const mine = store, r = store.map[id];
     if (!r || !Object.keys(r.pending).length) return;
     const keys = Object.keys(r.pending).filter(k => !isPendingPhoto(r.answers[k])), patch = {};   // a photo still uploading waits for its Media id
     if (!keys.length) return;
@@ -64,6 +85,7 @@
     sending[id] = { again: false };
     const res = await A.call('saveVisitChecklist', Object.assign({ visit_id: id, answers: patch }, done ? { done: true } : {}));
     const again = sending[id].again; delete sending[id];
+    if (mine !== store) return;   // the person changed while this save was out: nothing more for the last person (their copy stays on the phone)
     if (!res.ok) {
       if (isNet(res.error)) say('Saved on this phone. It goes to the office when you have signal.', 'muted');
       else say('Not saved: ' + errMsg(res.error), 'error');
@@ -79,7 +101,7 @@
     if (again || Object.keys(r.pending).some(k => !isPendingPhoto(r.answers[k]))) send(id, data);
   }
   // back online: send what waited on this phone
-  window.addEventListener('online', () => { if (!store) return; Object.keys(store.map).forEach(id => { const c = cards[id]; send(id, c ? c.data : null); }); });
+  window.addEventListener('online', () => { if (!store || store.who !== who()) return; Object.keys(store.map).forEach(id => { const c = cards[id]; send(id, c ? c.data : null); }); });
   // a checklist photo that was waiting for its upload: its event_id becomes the Media id the server stored
   window.addEventListener('wwh:photo', async e => {
     const d = e.detail || {};

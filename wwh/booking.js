@@ -7,8 +7,9 @@
  *                         added_drive_min, before:{title, ends}|null, after:{title, starts}|null, day_count}], more, notes}. Big buttons grouped by
  *                         slot.date, labelled from slot.time (the ISO text as a fallback; never the browser's zone): "≈12 min drive after <previous
  *                         stop>"; the reply's first slot (least added driving) carries "Best fit". has_position false -> "No map position: drive time
- *                         is a rough guess". Duration and note fields (a duration change asks again); "More days" (only while `more` is not false)
- *                         asks the window after the reply's `to` and adds it below. One tap books: bookSiteVisit {client_id, property_id, start,
+ *                         is a rough guess". Duration and note fields (a duration change asks again); "More days" asks the window after the
+ *                         reply's `to` and adds it below; pass 26b (Codex 12-09a V9): it stays until the 21-day limit (the next window would start
+ *                         after today + 21, or the server says more_days: false), whatever `more` (more slots in this window) says. One tap books: bookSiteVisit {client_id, property_id, start,
  *                         duration_min, note?, slot_check: true} -> {visit, calendar_event, calendar, slot}. Error slot_taken -> "That time was just
  *                         taken. Here are the open times now." and the slots load again. Reply notes show quietly. Two taps from a client page.
  *                         Nothing is sent to the client (the confirmation stays a person's tap in Reminders).
@@ -21,6 +22,10 @@
  *                         conflict_list, notes), client page links replaced, planned visits regenerated, warnings, the keep-list -> Apply (one confirm
  *                         with the numbers) = importRefresh {dry_run: false} -> "Done" with the backup id, or a paused run {done: false, started: true,
  *                         step} -> "Working… step <step>" and importRefresh {report: true} every 20 s until done.
+ *                         Pass 26b (Codex 12-09a V3/V6): Apply sends the dry run's run_id ({dry_run: false, run_id}); the server applies exactly that
+ *                         plan or refuses plan_stale ("run the dry run again"). The poll asks {report: true, run_id: <the apply's run_id>} and shows
+ *                         Done ONLY on status apply_done (apply_failed -> the error + "Resume"; anything else -> still working). The dry report also
+ *                         lists the Planned visits the apply will delete (tabs[Visits].will_delete, totals.visits_deleted) and the confirm says how many.
  * textContent only, never innerHTML with data. */
 (function () {
   'use strict';
@@ -32,7 +37,7 @@
   const today = () => U.me().today;
   const isOwner = () => !!U.me() && U.me().role === 'Owner';
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
-  const WINDOW_DAYS = 7, LIMIT = 12, DURS = [30, 45, 60, 90, 120];
+  const WINDOW_DAYS = 7, LIMIT = 12, DURS = [30, 45, 60, 90, 120], AHEAD_DAYS = 21;   // pass 26b (V9): More days until today + 21
 
   /* ---------- times: the server sends its own wall clock with the offset (2026-12-09T09:00:00-06:00); show that wall time as is ---------- */
   const hm = iso => { const m = /T(\d{2}):(\d{2})/.exec(String(iso || '')); if (!m) return ''; const h = Number(m[1]); return (h % 12 || 12) + ':' + m[2] + ' ' + (h >= 12 ? 'PM' : 'AM'); };
@@ -113,7 +118,8 @@
       got = got.concat(slots.filter(s => !got.some(x => x.start === s.start)));
       (Array.isArray(d.notes) ? d.notes : []).forEach(t => { if (t && noteSet.indexOf(String(t)) < 0) noteSet.push(String(t)); });
       win = { from, to: /^\d{4}-\d{2}-\d{2}$/.test(String(d.to || '')) && d.to >= from ? d.to : to };   // the server may cut the window: the next one starts after its own to
-      hasMore = d.more !== false;   // "More days" only while the server says there are more (an older reply without the field: always)
+      // pass 26b (V9): "More days" until the 21-day limit; `more` only says this window had more slots than the limit (a full week said false)
+      hasMore = d.more_days !== false && ymdAdd(win.to, 1) <= ymdAdd(today(), AHEAD_DAYS);
       noPos = d.has_position === false;
       if (d.employee_name) fill(who2, 'Open times for ' + d.employee_name + '.');
       const used = Number(d.duration_min) || (slots.length ? minsOf(slots[0]) : 0);
@@ -245,8 +251,11 @@
         notes.length ? el('ul', { class: 'plain muted' }, notes.map(n => el('li', {}, String(n)))) : null,
         !busy && !cols.length ? el('p', { class: 'muted' }, 'Nothing changes here.') : null));
   }
+  const willDelete = d => { const v = (Array.isArray(d && d.tabs) ? d.tabs : []).find(x => x && x.tab === 'Visits'); return v && Array.isArray(v.will_delete) ? v.will_delete : []; };
+  const delCount = d => (d && d.totals && d.totals.visits_deleted !== undefined ? num(d.totals.visits_deleted) : willDelete(d).length);
   function report(d, id) {
     const tabs = Array.isArray(d.tabs) ? d.tabs : [], t = totals(d), keep = Array.isArray(d.keep_list) ? d.keep_list : [], warns = Array.isArray(d.warnings) ? d.warnings : [];
+    const wd = willDelete(d), nDel = delCount(d);
     const links = pick(d, 'portal_links_replaced', 'links_replaced'), backup = d.backup_file_id || (d.header && d.header.backup) || '', rg = d.regenerate || null;
     return el('div', { id, class: 'yb-report' },
       el('p', { id: id + '-sum' }, el('strong', {}, sumText(t)), ' · ' + t.unchanged + ' the same'),
@@ -254,6 +263,8 @@
       d.header && d.header.last_import_stamp ? kv('Last import', isFinite(Date.parse(d.header.last_import_stamp)) ? U.fmtWhen(d.header.last_import_stamp) : String(d.header.last_import_stamp)) : null,
       el('div', { id: id + '-tabs' }, tabs.map(x => tabRow(x, id))),
       links ? el('p', { class: 'small', id: id + '-links' }, plural(links, 'client page link') + ' replaced: the email changed in Yardbook (the new link goes with the next invoice email).') : null,
+      nDel || wd.length ? el('details', { id: id + '-del', class: 'yb-del' }, el('summary', {}, el('strong', {}, plural(nDel, 'planned visit') + (d.dry_run === false ? ' deleted' : ' will be deleted')),
+        ' (they no longer fit their rule)'), el('ul', { class: 'plain small' }, wd.map(v => el('li', { 'data-id': v.visit_id }, [v.date, v.client, v.title, v.visit_id].filter(Boolean).join(' · '))))) : null,
       rg && typeof rg === 'object' && (num(rg.rules) || num(rg.inserted) || num(rg.updated)) ? el('p', { class: 'small', id: id + '-regen' }, 'Planned visits: ' + num(rg.inserted) + ' added, ' + num(rg.updated) + ' changed, ' + num(rg.removed_planned) + ' removed for ' + plural(num(rg.rules), 'changed rule') + '; ' + num(rg.held_protected) + ' done or hand-edited kept.') : null,
       warns.length ? el('ul', { class: 'plain', id: id + '-warn' }, warns.map(w => el('li', { class: 'note small' }, String(w)))) : null,
       el('p', { class: 'muted small' }, 'Rows no longer in Yardbook are listed, never deleted. Hub edits kept: changed in the Hub by a person after the first import; the Hub value stays.'),
@@ -286,30 +297,52 @@
         backup ? kv('Backup of the data sheet', el('span', { id: 'yb-backup' }, String(backup))) : null,
         d.note ? el('p', { class: 'muted small', id: 'yb-note' }, String(d.note)) : null);
     }
-    function follow(backup) {
+    // pass 26b (V3): the apply stopped (a failed backup, a changed file, a crash): its error, and Resume = apply the same dry run again (its saved plan)
+    function drawFailed(d, backup) {
+      fill(res, el('p', { class: 'error', id: 'yb-state', 'data-state': 'failed', role: 'alert' }, 'The refresh stopped at step ' + (d.step || '—') + ': ' + String(d.error || 'unknown error')),
+        backup ? kv('Backup of the data sheet', el('span', { id: 'yb-backup' }, String(backup))) : null,
+        el('p', { class: 'muted small' }, String(d.note || 'Resume continues from the saved plan; nothing is done twice.')),
+        d.dry_run_id ? btn('Resume', () => apply(null, d.dry_run_id), 'btn-amber', { id: 'yb-resume' }) : null);
+    }
+    // Done ONLY on status apply_done (a dry report, or an older reply without a status, is never shown as the applied result)
+    function settle(d, backup) {
+      const st = d && d.status;
+      if (st === 'apply_done') { drawDone(Object.assign({ backup_file_id: backup }, d)); toast('Yardbook refresh applied'); return; }
+      if (st === 'apply_failed') { drawFailed(d, d.backup_file_id || backup); return; }
+      drawRunning(d || {}, (d && d.backup_file_id) || backup); follow(d && d.run_id && st !== 'dry_done' ? d.run_id : runId, (d && d.backup_file_id) || backup);
+    }
+    let runId = '';
+    function follow(id, backup) {
+      runId = id || runId;
       timer = setTimeout(async () => {
         if (!res.isConnected) return;
-        const r = await A.call('importRefresh', { report: true });
+        const r = await A.call('importRefresh', { report: true, run_id: runId });
         if (!res.isConnected) return;
-        if (!r.ok) { fill(res, errBox(r.error), btn('Check again', () => follow(backup), 'btn-ghost', { id: 'yb-poll-again' })); return; }
-        const d = r.data || {};
-        if (d.done === true || (d.started !== true && d.done !== false)) { drawDone(Object.assign({ backup_file_id: backup }, d)); toast('Yardbook refresh applied'); return; }
-        drawRunning(d, d.backup_file_id || backup); follow(d.backup_file_id || backup);
+        if (!r.ok) { fill(res, errBox(r.error), btn('Check again', () => follow(runId, backup), 'btn-ghost', { id: 'yb-poll-again' })); return; }
+        settle(r.data || {}, backup);
       }, ybPollMs());
     }
-    async function apply(e) {
-      const t = totals(last || {}), b = e.currentTarget;
-      if (!confirm('Apply the Yardbook refresh?\n\n' + t.new + ' new rows, ' + t.changed + ' changed, ' + t.removed + ' no longer in Yardbook (listed, not deleted), ' + t.kept +
-        ' Hub edits kept.\n\nA full backup of the data sheet is taken first. Nothing is billed, sent or pushed to clients.')) return;
-      b.disabled = true; dry.disabled = true;
-      fill(res, el('p', { class: 'muted small', id: 'yb-applying' }, 'Backing up, then applying…'));
-      const r = await A.call('importRefresh', { dry_run: false });
+    async function apply(e, resumeId) {
+      const t = totals(last || {}), b = e && e.currentTarget, nDel = delCount(last || {}), dryId = resumeId || (last && last.run_id) || '';
+      if (!resumeId && !confirm('Apply the Yardbook refresh?\n\n' + t.new + ' new rows, ' + t.changed + ' changed, ' + t.removed + ' no longer in Yardbook (listed, not deleted), ' + t.kept +
+        ' Hub edits kept, ' + plural(nDel, 'planned visit') + ' deleted (listed in the report).\n\nA full backup of the data sheet is taken first. Nothing is billed, sent or pushed to clients.')) return;
+      if (b) b.disabled = true;
+      dry.disabled = true;
+      fill(res, el('p', { class: 'muted small', id: 'yb-applying' }, resumeId ? 'Resuming…' : 'Backing up, then applying…'));
+      const r = await A.call('importRefresh', { dry_run: false, run_id: dryId });   // pass 26b: exactly the plan of the dry run read above
       dry.disabled = false;
-      if (!r.ok) { b.disabled = false; return fill(res, errBox(r.error)); }
+      if (!r.ok) {
+        if (b) b.disabled = false;
+        if (r.error && r.error.code === 'plan_stale') {
+          if (b) b.remove();
+          return fill(res, el('p', { class: 'error', id: 'yb-stale', role: 'alert' }, 'Not applied: ' + errMsg(r.error)), btn('Dry run again', () => dry.click(), 'btn-primary', { id: 'yb-redry' }));
+        }
+        return fill(res, errBox(r.error));
+      }
       const d = r.data || {}, backup = d.backup_file_id || d.backup || '';
-      b.remove();
-      if (d.done === false) { drawRunning(d, backup); toast('Yardbook refresh started'); follow(backup); return; }
-      drawDone(d); toast('Yardbook refresh applied');
+      if (b) b.remove();
+      if (d.status !== 'apply_done' && d.status !== 'apply_failed') toast(resumeId ? 'Yardbook refresh resumed' : 'Yardbook refresh started');
+      settle(d, backup);
     }
     return [el('h2', {}, 'Yardbook refresh'), el('div', { class: 'card', id: 'yb-card' },
       el('p', { class: 'small' }, 'The one final re-import from the full Yardbook backup in the WWH Migration folder. Yardbook wins on what it supplies; map positions, portal, newsletter, billing choices and other Hub-only fields are kept.'),

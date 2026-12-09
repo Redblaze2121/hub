@@ -679,7 +679,7 @@ details.lazy[open] > summary { margin-bottom: 8px; }
 .wait-top { align-items: flex-start; gap: 8px; }
 .wait-t { min-width: 0; overflow-wrap: anywhere; }
 .wait-chips { gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
-.wait-notes { margin: 4px 0 0; overflow-wrap: anywhere; }
+.wait-notes, .wait-crewnote { margin: 4px 0 0; overflow-wrap: anywhere; }
 .wait-btns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0 0; }
 .wait-btns .btn { width: 100%; margin: 0; padding: 6px 8px; }
 .wait-act:empty { display: none; }

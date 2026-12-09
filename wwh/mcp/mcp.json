@@ -1,7 +1,7 @@
 {
  "name": "Wright Way Hub",
  "description": "Wright Way Landscaping CRM (schedule, clients, visits, estimates, invoices, team). Calls run with an agent key: the key's role (ReadOnly, Office or Owner) and scopes decide which of these tools work. No tool approves, sends, bills, pays, voids or texts anything.",
- "schema_version": "2.17.0",
+ "schema_version": "2.18.0",
  "generated_by": "tools/gen_mcp.js from apps-script/Api.gs API_FNS (do not edit by hand)",
  "transport": "stdio (tools/mcp-bridge/index.js or docs/mcp/wwh-mcp.js), env WWH_API_URL + WWH_AGENT_KEY",
  "tools": [
@@ -84,19 +84,6 @@
    }
   },
   {
-   "name": "addSiteVisit",
-   "description": "Book a site visit (and calendar event). {client_id | name, date, start_time?, notes?} [writes]",
-   "roles": [
-    "Office",
-    "Owner"
-   ],
-   "mutates": true,
-   "inputSchema": {
-    "type": "object",
-    "additionalProperties": true
-   }
-  },
-  {
    "name": "addTask",
    "description": "Add a Task visit (non-revenue crew work). {date, title, crew, est_minutes?} [writes]",
    "roles": [
@@ -124,7 +111,7 @@
   },
   {
    "name": "addWaitItem",
-   "description": "Add a waiting job (it is scheduled later by a person). {client_id, property_id, title, item_id?, est_minutes?, crew?, earliest?, latest?, priority? Low|Normal|High, notes?, agreement_id?, source?} [writes]",
+   "description": "Add a waiting job (it is scheduled later by a person). {client_id, property_id, title, item_id?, est_minutes?, crew?, earliest?, latest?, priority? Low|Normal|High, notes? (office only), crew_note? (the crew see it), agreement_id?, source?} [writes]",
    "roles": [
     "Office",
     "Owner"
@@ -215,7 +202,7 @@
   },
   {
    "name": "buildVisitRecap",
-   "description": "Preview a post-visit recap email: subject, text (client-safe: no notes, no prices), photos to attach, masked address. {visit_id} [read only]",
+   "description": "Preview a post-visit recap email: subject, text (client-safe: no notes, no prices), photos to attach (only this client's), masked address, to_ref (pass it to the send). {visit_id} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -1096,7 +1083,7 @@
   },
   {
    "name": "listWaitlist",
-   "description": "Waiting jobs (owed work with no date yet): client, property, window earliest..latest, due_state none|ok|due_soon|overdue, days_left; counts {open, due_soon, overdue}. Crew: own crew, read-only. {status?=Open|Scheduled|Done|Cancelled|all, crew?, q?} [read only]",
+   "description": "Waiting jobs (owed work with no date yet): client, property, window earliest..latest, due_state none|ok|due_soon|overdue, days_left; counts {open, due_soon, overdue}. Crew: read-only; Open items of their crew, Scheduled ones whose visit is theirs; crew_note, never the office notes. {status?=Open|Scheduled|Done|Cancelled|all, crew?, q?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",

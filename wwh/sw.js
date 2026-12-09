@@ -7,7 +7,7 @@
  * first (falling back to the cached copy), never to the app's index.html.
  * Bump VERSION on every deploy that changes a shell file: install re-downloads every shell file past the browser's
  * HTTP cache (cache: 'reload') and activate deletes the old version's cache. */
-const VERSION = 'wwh-shell-v43';   // pass 26 (open-slot site visit booking, Estimate booking + Yardbook refresh cards: booking.js)
+const VERSION = 'wwh-shell-v44';   // pass 25b (Codex 12-08g: waitlist crew note, reviewed-only recap batch, checklist drafts per person, regeocode preview_id)
 const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'crew.js', 'geo.js', 'media.js', 'owner.js', 'propcalc.js', 'property.js', 'team.js', 'hub.js', 'voice.js', 'chem.js', 'robots.js', 'notices.js', 'quality.js', 'season.js', 'waitlist.js', 'checklist.js', 'recap.js', 'booking.js', 'manifest.webmanifest',
   'accept/index.html', 'accept/accept.js', 'accept/accept.css', 'portal/index.html', 'portal/portal.js', 'portal/portal.css',
   'assets/wrightway_logo_sage_transparent.png', 'assets/icon_192.png', 'assets/icon_512.png', 'assets/icon_512_maskable.png',
