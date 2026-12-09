@@ -49,6 +49,9 @@ self.addEventListener('fetch', e => {
       .catch(() => caches.match(page)));
     return;
   }
+  // Files people download (the MCP bridge under mcp/) are never the app: straight to the network, also on a navigation (12-09: opening
+  // mcp/wwh-mcp.js in a tab showed the app shell's "Loading…" instead of the file).
+  if (/\/mcp\//.test(url.pathname)) return;
   // Offline navigation: the shell loads, and app.js shows the cached Today from IndexedDB.
   if (req.mode === 'navigate') {
     e.respondWith(caches.match('index.html').then(hit => hit || fetch(req)));
