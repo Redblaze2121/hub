@@ -1,7 +1,7 @@
 {
  "name": "Wright Way Hub",
  "description": "Wright Way Landscaping CRM (schedule, clients, visits, estimates, invoices, team). Calls run with an agent key: the key's role (ReadOnly, Office or Owner) and scopes decide which of these tools work. No tool approves, sends, bills, pays, voids or texts anything.",
- "schema_version": "2.21.0",
+ "schema_version": "2.22.0",
  "generated_by": "tools/gen_mcp.js from apps-script/Api.gs API_FNS (do not edit by hand)",
  "transport": "stdio (tools/mcp-bridge/index.js or docs/mcp/wwh-mcp.js), env WWH_API_URL + WWH_AGENT_KEY",
  "tools": [
@@ -500,7 +500,7 @@
   },
   {
    "name": "getInvoice",
-   "description": "One invoice: lines, totals, visits, payments, timeline. {invoice_id, include_deleted?} (a Deleted invoice is not_found; include_deleted: true = Owner only, read-only, from the Deleted invoices list) [read only]",
+   "description": "One invoice: lines, totals, visits, payments, timeline. {invoice_id, include_deleted?} (a Deleted invoice is not_found; include_deleted: true = Owner only, read-only, from the Deleted invoices list). Also refund_pending_cents, payable_online / not_payable_online_why, discount_eligible_methods [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -756,7 +756,7 @@
   },
   {
    "name": "linkInboxClient",
-   "description": "Link an Inbox item to a client. {inbox_id, client_id} [writes]",
+   "description": "Link an Inbox item to a client (also confirms a quote-form \"possible match\"; only then may Recommend a time use it). {inbox_id, client_id} [writes]",
    "roles": [
     "Office",
     "Owner"
