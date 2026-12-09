@@ -272,7 +272,7 @@
         ok.disabled = false;
         if (!res.ok) return fill(out, errBox(res.error));
         toast('Confirmed: ' + v.title); reload();
-      }, 'btn-primary', { 'data-confirm': v.visit_id, 'aria-label': 'Confirm: ' + v.title });
+      }, 'btn-primary', { 'data-confirm': v.visit_id, 'aria-label': 'Confirm: ' + v.title, hidden: !priced && !U.can('edit_prices') });   // pass 28: pricing needs Change prices
       return el('li', { class: 'card cj-row', 'data-vid': v.visit_id },
         el('div', { class: 'row between' }, el('strong', {}, v.title), el('span', { class: 'muted small' }, dayWord(v.date))),
         el('div', { class: 'muted small' }, [v.client_name, v.address].filter(Boolean).join(' · ')),

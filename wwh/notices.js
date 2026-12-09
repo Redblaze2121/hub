@@ -62,7 +62,7 @@
       reload();
     }, 'btn-ghost btn-sm') : null;
     return el('li', { class: 'rem-item', 'data-item': it.item_id },
-      el('div', { class: 'row between' }, el('strong', {}, it.client_name), el('span', {}, chip(it.status), toggle)),
+      el('div', { class: 'row between' }, el('strong', {}, it.client_name, ' ', U.testChip(it)), el('span', {}, chip(it.status), toggle)),   // pass 28: TEST
       el('div', { class: 'muted small' }, (KIND[it.kind] || it.kind) + ' · ' + it.channel + (it.to_email && it.channel !== 'Text' ? ' · ' + it.to_email : '') + (it.to_phone && it.channel !== 'Email' ? ' · ' + phone(it.to_phone) : '') +
         (it.result ? ' · ' + it.result : '')),
       blockedHint(it),
@@ -91,7 +91,7 @@
     const text = it.channel !== 'Email' && it.text ? el('li', { class: 'coll-ch', 'data-ch': 'text' }, el('span', {}, 'Text to ' + (phone(it.to_phone) || 'no number')),
       el('details', {}, el('summary', { id: 'coll-prev-t-' + it.item_id }, 'Preview text'), preview(it.text))) : null;
     return el('li', { class: 'rem-item coll-item', 'data-item': it.item_id },
-      el('div', { class: 'row between' }, el('label', { class: 'check-mini', for: cid }, cb, el('strong', {}, it.client_name)), chip(it.status)),
+      el('div', { class: 'row between' }, el('label', { class: 'check-mini', for: cid }, cb, el('strong', {}, it.client_name)), el('span', {}, U.testChip(it), chip(it.status))),
       el('div', { class: 'muted small' }, what + (it.result ? ' · ' + it.result : '')),
       blockedHint(it),
       el('ul', { class: 'plain coll-chs', 'aria-label': 'Messages for ' + it.client_name }, email, text));

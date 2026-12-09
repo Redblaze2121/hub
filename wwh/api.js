@@ -35,7 +35,9 @@
     // (its dry run and {report: true} change nothing and keep the cache; the apply clears every saved reply: it is not in INVALIDATES)
     bookSiteVisit: 1, setEstimateBooking: 1, importRefresh: 1,
     // pass 27: Tech+ jobs and start / end places (need a connection; never queued), the office's Confirm, leads (add / make client / merge)
-    crewAddVisit: 1, setMyRoutePlaces: 1, confirmCrewVisit: 1, addLead: 1, confirmLead: 1, mergeLead: 1 };
+    crewAddVisit: 1, setMyRoutePlaces: 1, confirmCrewVisit: 1, addLead: 1, confirmLead: 1, mergeLead: 1,
+    // pass 28: delete an invoice, refunds (a Stripe one carries its own op_id, so a double tap refunds once), test accounts
+    deleteInvoice: 1, refundPayment: 1, recordManualRefund: 1, setClientTest: 1, seedTestData: 1, removeTestData: 1 };
   // Pass 18 (M17): no call waits forever. A read gives up after 20 s, an upload (a photo, a video part, Finish) after 60 s; a mutation that
   // timed out goes again with the same opId (the server's op memo answers the first one's result). Tests shorten these.
   const TIMEOUTS = { read: 20000, upload: 60000 };
@@ -371,7 +373,11 @@
     // pass 27: a crew-made job is a visit (Route, Schedule, the office's Crew-created list); a start / end place changes the person (bootstrap) and
     // the Team list; a lead is a client + an inbox item + a follow-up (Make client / Merge move the client's rows: the client reads too)
     crewAddVisit: VISITS.concat(['listCrewCreated']), confirmCrewVisit: VISITS.concat(['listCrewCreated']), setMyRoutePlaces: ['bootstrap', 'getToday', 'listEmployees'],
-    addLead: HUB.concat(['listClients']), confirmLead: HUB.concat(['listClients']), mergeLead: HUB.concat(VISITS, ['listClients'])
+    addLead: HUB.concat(['listClients']), confirmLead: HUB.concat(['listClients']), mergeLead: HUB.concat(VISITS, ['listClients']),
+    // pass 28: a deleted invoice leaves every list, total and client page (its visits are billable again); a refund changes the invoice, the
+    // client balance and the revenue; a test flag changes the client rows, its invoices / visits (TEST chip) and the money numbers
+    deleteInvoice: INVOICES.concat(VISITS, ['listDeletedInvoices', 'getAnalysis']), refundPayment: INVOICES.concat(['listDeletedInvoices']), recordManualRefund: INVOICES,
+    setClientTest: INVOICES.concat(VISITS, ['listClients', 'getAnalysis', 'listReminderBatches', 'getReminderBatch', 'listRecapReady'])
   };   // a mutation not listed here (adminImport) clears everything
   let cdbp = null, forceUntil = 0;
   const pending = {};

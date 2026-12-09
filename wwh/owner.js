@@ -115,10 +115,10 @@
     return U.vrow({ id: v.visit_id, href: '#/visit/' + encodeURIComponent(v.visit_id), num: n, cls: task ? 'stop-task' : '', title: rowTitle(s), sub: rowSub(s),
       extra: s.who ? el('span', { class: 'who' }, s.who) : null, pill: pill(v),
       acts: [stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-maps') : null,
-        canAssign ? btn(s.col ? 'Reassign ▾' : 'Assign ▾', () => { if (host.querySelector('.move-menu')) fill(host); assignMenu(s, opts.assign.team, host, opts.assign.reload); }, 'btn-ghost row-assign',
-          { 'aria-haspopup': 'true', 'aria-label': (s.col ? 'Reassign: ' : 'Assign: ') + t }) : null,
-        canMove ? btn('Move ▾', () => { if (host.querySelector('[role=menu]:not(.move-menu)')) fill(host); U.moveMenu(v, t, host, opts.move); }, 'btn-ghost row-move',
-          { 'aria-haspopup': 'true', 'aria-label': 'Move: ' + t, 'data-vid': v.visit_id }) : null],
+        canAssign ? U.tip(btn(s.col ? 'Reassign ▾' : 'Assign ▾', () => { if (host.querySelector('.move-menu')) fill(host); assignMenu(s, opts.assign.team, host, opts.assign.reload); }, 'btn-ghost row-assign',
+          { 'aria-haspopup': 'true', 'aria-label': (s.col ? 'Reassign: ' : 'Assign: ') + t }), 'Give this stop to another person (one tap)') : null,
+        canMove ? U.tip(btn('Move ▾', () => { if (host.querySelector('[role=menu]:not(.move-menu)')) fill(host); U.moveMenu(v, t, host, opts.move); }, 'btn-ghost row-move',
+          { 'aria-haspopup': 'true', 'aria-label': 'Move: ' + t, 'data-vid': v.visit_id }), 'Move this stop to tomorrow, the next work day or a date you pick') : null],
       after: host });
   }
 
@@ -170,7 +170,7 @@
   }
   function suggestBar(date, reload) {
     const sg = SUGG && SUGG.date === date ? SUGG.data : null;
-    const ask = btn(sg ? 'Suggest again' : 'Suggest assignments', () => suggestFor(date, reload), sg ? 'btn-ghost' : 'btn-primary', { id: 'sugg-btn' });
+    const ask = U.tip(btn(sg ? 'Suggest again' : 'Suggest assignments', () => suggestFor(date, reload), sg ? 'btn-ghost' : 'btn-primary', { id: 'sugg-btn' }), 'Suggests who takes each unassigned stop (skills, free hours, drive time); nothing changes until you tap a suggestion');
     if (!sg) return el('div', { class: 'sugg-bar', id: 'sugg-bar' }, ask);
     return el('div', { class: 'sugg-bar card', id: 'sugg-bar', role: 'status' },
       sg.summary_ai ? el('p', { class: 'sugg-ai', id: 'sugg-ai' }, el('span', { class: 'chip' }, 'AI'), ' ', sg.summary_ai) : null,
@@ -219,7 +219,7 @@
             el('span', { class: 'stop-sub' }, isTask(v) ? 'Task' + (v.est_minutes ? ' · ' + v.est_minutes + ' min' : '') : stopSub(s) || 'No address'),
             el('span', {}, pill(v)), s.who ? el('span', { class: 'who' }, s.who) : null, sl,
             el('div', { class: 'dcard-acts' }, stopMaps(s) ? ext('Maps', stopMaps(s), 'btn btn-ghost btn-sm') : null,
-              can ? btn(s.col ? 'Reassign ▾' : 'Assign ▾', () => { if (host.querySelector('.move-menu')) fill(host); assignMenu(s, team, host, reload); }, 'btn-ghost btn-sm', { 'aria-haspopup': 'true', 'aria-label': (s.col ? 'Reassign: ' : 'Assign: ') + stopTitle(s) }) : null,
+              can ? U.tip(btn(s.col ? 'Reassign ▾' : 'Assign ▾', () => { if (host.querySelector('.move-menu')) fill(host); assignMenu(s, team, host, reload); }, 'btn-ghost btn-sm', { 'aria-haspopup': 'true', 'aria-label': (s.col ? 'Reassign: ' : 'Assign: ') + stopTitle(s) }), 'Give this stop to another person (one tap)') : null,
               U.MOVABLE.indexOf(v.status) >= 0 ? btn('Move ▾', () => { if (host.querySelector('[role=menu]:not(.move-menu)')) fill(host); U.moveMenu(v, stopTitle(s), host, reload); }, 'btn-ghost btn-sm row-move',
                 { 'aria-haspopup': 'true', 'aria-label': 'Move: ' + stopTitle(s), 'data-vid': v.visit_id }) : null),
             host);
@@ -364,38 +364,38 @@
     // pass 12: Day as crew Columns (default on a laptop) or the List (default on a phone); the choice is remembered on this device
     const dayView = ['list', 'columns'].indexOf(store.get('dayView')) >= 0 ? store.get('dayView') : (window.matchMedia('(max-width: 700px)').matches ? 'list' : 'columns');
     const dayToggle = mode === 'day' ? el('div', { class: 'seg', role: 'group', 'aria-label': 'Day as', id: 'day-view' },
-      btn('List', () => { store.set('dayView', 'list'); reload(); }, 'btn-toggle', { 'aria-pressed': String(dayView === 'list') }),
-      btn('Columns', () => { store.set('dayView', 'columns'); reload(); }, 'btn-toggle', { 'aria-pressed': String(dayView === 'columns') })) : null;
+      U.tip(btn('One list', () => { store.set('dayView', 'list'); reload(); }, 'btn-toggle', { 'aria-pressed': String(dayView === 'list'), 'data-view': 'list' }), 'Every stop of the day in one list, in route order'),
+      U.tip(btn('By crew', () => { store.set('dayView', 'columns'); reload(); }, 'btn-toggle', { 'aria-pressed': String(dayView === 'columns'), 'data-view': 'columns' }), 'One column per person, so you can drag a stop from one to another')) : null;   // pass 28: was List / Columns
     /* Pass 17 (owner 12-03: ~600 px of controls before the first job on a phone): under 600 px the toolbar is the view switch and one date
      * row (‹ date · N stops ›, More ▾); crew filter, List / Columns, Today, Rain / Push and the Add buttons live in the "More" sheet that
      * opens under it. From 600 px the More part is always shown (the button hides) and the bar looks as before. */
     const more = el('div', { class: 'sched-more', id: 'sched-more', role: 'group', 'aria-label': 'More schedule controls' },
       // pass 25 (waitlist.js): Waiting (N) with its overdue / due-soon badge (nav_counts, no call); on a phone it sits under More ▾ (the More
       // button then carries the overdue / due-soon number), so the first job still starts high on the screen
-      U.waitButton ? el('div', { class: 'sched-wait' }, U.waitButton(panel, { date, crew, reload })) : null,
+      U.waitButton ? el('div', { class: 'sched-wait' }, U.tip(U.waitButton(panel, { date, crew, reload }), 'Jobs waiting for a day: see what fits today and schedule them')) : null,
       dayToggle,
-      el('div', { class: 'grid2 tight' }, el('div', {}, el('label', { for: 'crew-filter', class: 'visually-hidden' }, 'Crew'), crewSel),
-        link('Today', go(mode, today()), 'btn btn-ghost')),
+      el('div', { class: 'grid2 tight sched-today-crew' }, el('div', { class: 'sched-crew' }, el('label', { for: 'crew-filter', class: 'visually-hidden' }, 'Crew'), crewSel),
+        U.tip(link('Today', go(mode, today()), 'btn btn-ghost sched-today'), 'Back to today')),
       // pass 16: a rain day's other answer on the Day view: push every unfinished stop to the next work day (a dry run first shows the load there)
-      el('div', { class: mode === 'day' ? 'grid2 day-acts' : 'grid3 day-acts' }, btn('Rain day…', () => rainPanel(panel, date, reload), 'btn-amber', { id: 'rain-day' }),
-        mode === 'day' ? btn('Push day → ' + dow(U.nextWorkDay(date)) + '…', () => pushPanel(panel, date, reload), 'btn-ghost', { id: 'push-day' }) : null,
+      el('div', { class: mode === 'day' ? 'grid2 day-acts' : 'grid3 day-acts' }, U.tip(btn('Rain day…', () => rainPanel(panel, date, reload), 'btn-amber', { id: 'rain-day' }), 'Mark this day\'s open stops skipped for rain and add a makeup visit for each on the next work day'),
+        mode === 'day' ? U.tip(btn('Push day → ' + dow(U.nextWorkDay(date)) + '…', () => pushPanel(panel, date, reload), 'btn-ghost', { id: 'push-day' }), 'Move every open stop on this day to the next work day') : null,
         btn('Add visit…', () => visitPanel(panel, date, reload), 'btn-primary', { id: 'add-visit' }), btn('Add task…', () => taskPanel(panel, date, crew, reload), 'btn-sage', { id: 'add-task' }),
         // pass 17 (contract 7): a site visit (client -> property -> date / time -> purpose -> who) from the same Add row
         // (stopPropagation: the sheet opens inside this click; the page's click-outside handler must not close it straight away)
         U.siteVisitSheet ? btn('Add site visit…', e => e.stopPropagation() || U.siteVisitSheet({ pick: true, date: date >= today() ? date : today(), purpose: 'Estimate / look at the property' }, () => { A.forceFresh(); reload(); }), 'btn-ghost', { id: 'add-sitevisit' }) : null,
         // pass 22 (season.js): lengthen / shorten recurring work for a service, a crew or one client
-        U.officeScreens.season ? el('a', { href: '#/season', class: 'btn btn-ghost', id: 'sched-season' }, 'Season…') : null));
+        U.officeScreens.season && U.can('season_tools') ? U.tip(el('a', { href: '#/season', class: 'btn btn-ghost', id: 'sched-season' }, 'Season…'), 'Lengthen or shorten recurring work (mowing, leaf cleanups) for a service, a crew or one client') : null));
     const moreBtn = btn('More ▾', () => { const open = !more.classList.contains('open'); more.classList.toggle('open', open); moreBtn.setAttribute('aria-expanded', String(open));
       moreBtn.firstChild.textContent = open ? 'Less ▴' : 'More ▾'; store.set('schedMore', open ? '1' : ''); }, 'btn-ghost btn-sm sched-more-btn', { id: 'sched-more-btn', 'aria-expanded': 'false', 'aria-controls': 'sched-more' });
     if (U.waitMoreBadge) U.waitMoreBadge(moreBtn);
     if (store.get('schedMore') === '1') { more.classList.add('open'); moreBtn.setAttribute('aria-expanded', 'true'); moreBtn.firstChild.textContent = 'Less ▴'; }
-    const top = [flagsBar(),
+    // pass 28: at 900 px and wider the header is two compact rows (CSS): date, Day / Week / Month, Today, crew; then the actions
+    const top = [flagsBar(), el('div', { class: 'sched-head', id: 'sched-head' },
       el('div', { class: 'sched-bar', id: 'sched-bar' }, viewSeg(mode, date, go),
         el('div', { class: 'row sched-date' }, el('a', { href: go(mode, prevD), class: 'btn btn-ghost btn-sm', 'aria-label': 'Previous ' + mode, id: 'sched-prev' }, '‹'),
           el('strong', { class: 'sched-title' }, mode === 'day' ? nice(date) : mode === 'week' ? 'Week of ' + nice(mondayOf(date)) : monthName(date), el('span', { class: 'sched-n muted', id: 'sched-n' })),
           el('a', { href: go(mode, nextD), class: 'btn btn-ghost btn-sm', 'aria-label': 'Next ' + mode, id: 'sched-next' }, '›'), moreBtn)),
-      more,
-      panel];
+      el('span', { class: 'sched-break', 'aria-hidden': 'true' }), more), panel];
     screen('Schedule', top, el('p', { class: 'muted' }, 'Loading…'));
     const { from, to } = scheduleWindow([mode, date]);
     // pass 16 (contract 5): Month asks for counts per day by category only (no visit rows): a small reply for six weeks
@@ -665,11 +665,12 @@
     };
     const skip = () => {
       panel.hidden = false;
-      fill(panel, el('h2', {}, 'Skip — why?'), el('div', { class: 'grid2' }, SKIP_REASONS.map(([k, label]) => btn(label, async () => {
-        const res = await A.call('skipVisit', { visit_id: v.visit_id, reason: k });
+      // pass 28 (C): the server's reasons, one tap, optional note, this person's last reason today first
+      fill(panel, el('h2', {}, 'Skip — why?'), U.skipPicker('vs', async (k, note) => {
+        const res = await A.call('skipVisit', Object.assign({ visit_id: v.visit_id, reason: k }, note ? { note } : {}));
         if (!res.ok) return fill(out, errBox(res.error));
-        toast('Skipped: ' + label); reload();
-      }, 'btn-amber'))), out, closeBtn());
+        toast('Skipped: ' + ((U.skipReasons().find(x => x[0] === k) || [0, k])[1])); reload();
+      }), out, closeBtn());
     };
     const linkAg = () => {
       const s = sel('link-ag', [['', 'No agreement']].concat(d.client_agreements.map(g => [g.agreement_id, estLabel(g.agreement_id) + ' · ' + (KIND_LABEL[g.kind] || g.kind) + ' · ' + g.status])), v.agreement_id || '');
@@ -740,8 +741,9 @@
     };
     const tl = d.timeline || [];
     const title = cleanTitle(v.title), ruleT = d.rule ? cleanTitle(d.rule.title) : '';
+    if (U.setBack && v.date) U.setBack('#/schedule/day/' + v.date);   // pass 28: the back arrow, opened cold, lands on the visit's day
     screen(title || (task ? 'Task' : 'Visit'),
-      el('div', { class: 'row between' }, pill(v), el('span', { class: 'muted' }, (task ? 'Task' : v.kind) + ' · ' + v.visit_id)),
+      el('div', { class: 'row between' }, el('span', { class: 'row' }, pill(v), U.testChip(d.is_test ? d : v, 'visit-test')), el('span', { class: 'muted' }, (task ? 'Task' : v.kind) + ' · ' + v.visit_id)),
       el('div', { class: 'card' },
         task ? kv('Client', 'None (task)') : kv('Client', v.client_id ? link(d.client_name || v.client_id, '#/client/' + encodeURIComponent(v.client_id)) : '—'),
         p ? kv('Property', link(addr(p) || p.property_id, '#/property/' + encodeURIComponent(p.property_id))) : null,
@@ -776,7 +778,7 @@
         photo: (item, onSaved) => { panel.hidden = false; officePhotoPanel(panel, refs, afterQueue, closeBtn(), { crewVisible: crewDef, onSaved, title: 'Photo: ' + item.label }); } }),
       el('div', { class: 'grid2' },
         btn('Move…', move, 'btn-ghost', { disabled: !canMove }), btn('Skip…', skip, 'btn-amber', { disabled: !canSkip }),
-        ASSIGNABLE.indexOf(v.status) >= 0 && d.team ? btn('Reassign…', reassign, 'btn-ghost', { id: 'visit-reassign' }) : null,
+        ASSIGNABLE.indexOf(v.status) >= 0 && d.team ? U.tip(btn('Reassign…', reassign, 'btn-ghost', { id: 'visit-reassign' }), 'Give this visit to another person') : null,
         task ? null : btn('Link to agreement…', linkAg, 'btn-ghost'),
         d.maps_url ? ext('Open in Maps', d.maps_url, 'btn btn-ghost') : null),
       panel,
@@ -840,16 +842,17 @@
     if (!r.ok) return screen('Client', errBox(r.error), link('‹ Clients', '#/clients', 'btn btn-ghost'));
     const c = r.data.client || {}, owner = isOwner(), rules = rr.ok ? rr.data.rules : [], inv = r.data.open_invoices || [], props = r.data.properties || [];
     const propName = pid => { const p = props.find(x => x.property_id === pid); return p ? addr(p) : pid; };
-    screen(c.display_name || id, chip(c.status),
+    if (U.setBack) U.setBack(c.status === 'Lead' || c.status === 'Prospect' ? '#/pipeline' : '#/clients');   // pass 28: a lead's back arrow goes to Pipeline
+    screen(c.display_name || id, el('span', { class: 'row', id: 'client-chips' }, chip(c.status), U.testChip(c, 'client-test')),
       el('div', { class: 'card' }, c.phone ? el('a', { href: 'tel:' + String(c.phone).replace(/[^\d+]/g, ''), class: 'btn btn-ghost' }, 'Call ' + c.phone) : null,
         kv('Email', c.billing_email), kv('Billing address', [c.billing_address1, c.billing_city].filter(Boolean).join(', ')), kv('Payment terms', c.payment_terms),
         kv('Invoices by', c.delivery), c.tax_exempt ? kv('Tax', 'Exempt') : null,
         owner ? kv('Usual invoice', money(c.usual_invoice_cents)) : null, owner ? kv('Private note', c.private_note) : null,
         portalRow(c)),
       // pass 26 (booking.js): Book site visit = the estimator's next open times; one more tap books (two taps from here)
-      U.bookVisitSheet ? el('div', { class: 'grid2', id: 'client-top-acts' }, link('New estimate', '#/estimate/new/' + encodeURIComponent(id), 'btn btn-primary'),
+      U.bookVisitSheet ? el('div', { class: 'grid2', id: 'client-top-acts' }, (U.can('edit_prices') ? link('New estimate', '#/estimate/new/' + encodeURIComponent(id), 'btn btn-primary') : null),
         btn('Book site visit', () => U.bookVisitSheet({ client_id: id, client_name: c.display_name, properties: props, onBooked: () => { A.forceFresh(); clientPage([id]); } }), 'btn-sage', { id: 'client-book' }))
-        : link('New estimate', '#/estimate/new/' + encodeURIComponent(id), 'btn btn-primary'),
+        : (U.can('edit_prices') ? link('New estimate', '#/estimate/new/' + encodeURIComponent(id), 'btn btn-primary') : null),
       sourceBlock(c),
       el('h2', {}, 'Contacts'), el('ul', { class: 'plain' }, (r.data.contacts || []).map(k => el('li', {}, (k.name || '') + (k.role ? ' (' + k.role + ')' : '') + (k.phone ? ' · ' + k.phone : '') + (k.email ? ' · ' + k.email : '')))),
       el('h2', {}, 'Properties'), props.length ? el('ul', { class: 'stops' }, props.map(p => el('li', {}, el('a', { class: 'stop', href: '#/property/' + encodeURIComponent(p.property_id) },
@@ -883,7 +886,29 @@
         if (!f.ok) return toast(errMsg(f.error));
         if (location.hash.indexOf('#/client/') === 0) drawClient(f, rr, id);
       }, 'btn-ghost btn-sm', { id: 'client-full' }) : null,
+      clientMore(c, () => { A.forceFresh(); clientPage([id]); }),
       link('‹ Clients', '#/clients', 'btn btn-ghost'));
+  }
+
+  /* Pass 28 (Part 4): the client's "More" section (collapsed): the Test account switch, Owner only (setClientTest {client_id, is_test});
+   * Office sees the TEST chip but no switch. A test account is left out of every business number as soon as it is on. */
+  function clientMore(c, reload) {
+    if (!isOwner() || !c.client_id) return null;
+    const box = el('input', { id: 'client-test-sw', type: 'checkbox', checked: c.is_test === true || false, role: 'switch', 'aria-checked': String(c.is_test === true) });
+    const out = el('p', { class: 'muted small', id: 'client-test-msg', 'aria-live': 'polite' });
+    box.addEventListener('change', async () => {
+      const on = box.checked;
+      box.disabled = true;
+      const r = await A.call('setClientTest', { client_id: c.client_id, is_test: on });
+      box.disabled = false;
+      if (!r.ok) { box.checked = !on; out.textContent = errMsg(r.error); return; }
+      toast((c.display_name || 'Client') + (on ? ' is a test account now' : ' is a real client again'));
+      reload();
+    });
+    return el('details', { class: 'card perm-adv', id: 'client-more' }, el('summary', {}, 'More'),
+      el('label', { class: 'check', for: 'client-test-sw' }, box, el('span', {}, el('strong', {}, 'Test account'))),
+      el('p', { class: 'muted small' }, 'Works as usual (schedule, visits, invoices) but is left out of revenue, money owed, KPIs, P4P and the other business numbers as soon as it is on, in test mode or live. Its emails and texts only go to the test list.'),
+      out);
   }
 
   // Pass 23: the client's account page link (Owner / Office). With no link: "Create link"; with one: Copy and "New link" (after a confirm,
@@ -983,6 +1008,7 @@
   function drawProperty(r, id) {
     if (!r.ok) return screen('Property', errBox(r.error), link('‹ Clients', '#/clients', 'btn btn-ghost'));
     const p = r.data.property, c = r.data.client;
+    if (U.setBack && c) U.setBack('#/client/' + encodeURIComponent(c.client_id));   // pass 28
     // property intelligence (1.9.0, property.js): measurement card, AI analysis, calculators
     const intelBox = el('div', { id: 'prop-intel' }), chemPanel = el('div', { class: 'panel', hidden: true });   // pass 10: Log application
     if (U.propIntel) U.propIntel.section(intelBox, p.property_id);
@@ -1018,7 +1044,7 @@
         kv('Crew', p.crew), kv('Route day', p.route_day), kv('Status', p.status)),
       U.positionCard ? U.positionCard(p, { suspect: r.data.geo_suspect || '', has: r.data.has_position }) : null,   // pass 24 (geo.js): Map position, from this reply (no extra call)
       el('div', { class: 'grid2' }, link('Measure', '#/measure/' + encodeURIComponent(p.property_id), 'btn btn-ghost', ),
-        link('New estimate', '#/estimate/new/' + encodeURIComponent(p.client_id) + '/' + encodeURIComponent(p.property_id), 'btn btn-primary')),
+        U.can('edit_prices') ? link('New estimate', '#/estimate/new/' + encodeURIComponent(p.client_id) + '/' + encodeURIComponent(p.property_id), 'btn btn-primary') : null),
       mediaBlock,
       intelBox,
       r.data.budget ? [el('h2', {}, 'Budget vs actual'), el('div', { class: 'card', id: 'prop-budget' }, el('p', { class: 'small' }, r.data.budget.text),   // pass 13 (Budget.gs)
@@ -1048,8 +1074,8 @@
     const filters = el('div', { class: 'filters', role: 'group', 'aria-label': 'Status' }, [['', 'All']].concat(AG_STATUSES.map(s => [s, s])).map(([s, t]) =>
       el('a', { href: '#/estimates' + (s ? '/' + s : ''), class: 'btn btn-sm btn-toggle' + (s === status ? ' on' : ''), 'aria-current': s === status ? 'true' : false },
         t + (r.ok && s && r.data.counts[s] ? ' ' + r.data.counts[s] : ''))));
-    if (!r.ok) return screen('Estimates', link('New estimate', '#/estimate/new', 'btn btn-primary'), filters, errBox(r.error));
-    screen('Estimates', link('New estimate', '#/estimate/new', 'btn btn-primary'), filters,
+    if (!r.ok) return screen('Estimates', U.can('edit_prices') ? link('New estimate', '#/estimate/new', 'btn btn-primary') : null, filters, errBox(r.error));
+    screen('Estimates', U.can('edit_prices') ? link('New estimate', '#/estimate/new', 'btn btn-primary') : null, filters,
       el('p', { class: 'muted' }, r.data.total + (status ? ' ' + status.toLowerCase() : '') + ' estimate(s)'),
       el('ul', { class: 'stops' }, r.data.agreements.map(g => el('li', {}, el('a', { class: 'stop', href: '#/estimate/' + encodeURIComponent(g.agreement_id) },
         el('span', { class: 'stop-main' }, el('strong', {}, g.client_name), el('span', { class: 'muted' }, (KIND_LABEL[g.kind] || g.kind) + ' · ' + g.address),
@@ -1334,8 +1360,8 @@
   const pct = (a, b) => (b ? Math.round((a - b) / b * 100) : null);
   const isYmd = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
 
-  const dashTabs = cur => (isOwner() ? el('div', { class: 'seg', role: 'group', 'aria-label': 'Dashboard view', id: 'dash-tabs' },
-    [['', 'Overview'], ['analysis', 'Analysis']].map(([k, t]) => el('a', { href: '#/dashboard' + (k ? '/' + k : ''), class: 'btn btn-toggle' + (k === cur ? ' on' : ''), 'aria-current': k === cur ? 'true' : false }, t))) : null);
+  const dashTabs = cur => (U.me() && (U.me().role === 'Owner' || U.me().role === 'Office') ? el('div', { class: 'seg', role: 'group', 'aria-label': 'Dashboard view', id: 'dash-tabs' },
+    [['', 'Dashboard'], ['analysis', 'Analysis']].map(([k, t]) => el('a', { href: '#/dashboard' + (k ? '/' + k : ''), class: 'btn btn-toggle' + (k === cur ? ' on' : ''), 'aria-current': k === cur ? 'true' : false }, t))) : null);
 
   async function dashboard(args) {
     if (args[0] === 'analysis') return analysis(args.slice(1));
@@ -1394,7 +1420,7 @@
       f.unassigned_today >= UNASSIGNED_WARN ? fcard(f.unassigned_today, 'Unassigned today: ' + f.unassigned_today, 'nobody is on these stops yet', '#/schedule/day/' + day,
         f.unassigned_today >= UNASSIGNED_BAD ? 'bad' : 'warn', 'flag-unassigned') : null,
       // pass 13 (Budget.gs): properties over 130% of budget on their last 3 visits -> Analysis
-      f.over_budget ? fcard(f.over_budget, 'Over budget: ' + f.over_budget + ' propert' + (f.over_budget === 1 ? 'y' : 'ies'), 'underpriced or overworked', owner ? '#/dashboard/analysis' : '#/schedule', 'warn', 'flag-overbudget') : null,
+      f.over_budget ? fcard(f.over_budget, 'Over budget: ' + f.over_budget + ' propert' + (f.over_budget === 1 ? 'y' : 'ies'), 'underpriced or overworked', '#/dashboard/analysis/jobs', 'warn', 'flag-overbudget') : null,
       // pass 11: robots with an open problem / due a blade change (Robots.gs robotFlags_) -> #/robots
       f.robots && (f.robots.errors || f.robots.blade_due) ? fcard(f.robots.errors + f.robots.blade_due, 'Robots', f.robots.errors + ' error' + (f.robots.errors === 1 ? '' : 's') + ' / ' + f.robots.blade_due + ' blade-change due', '#/robots', f.robots.errors ? 'bad' : 'warn', 'flag-robots') : null,
       // pass 12: three job states, same words as the Schedule banner. Not yet run = amber and informational; Failed / Late = red.
@@ -1433,102 +1459,133 @@
       el('p', { class: 'muted small' }, 'As of ' + fmtWhen(d.generated_at) + (d.cached ? ' (refreshes every 2 minutes)' : '') + '.'));
   }
 
-  function revenueChart(rows) {
-    const n = Math.max(1, rows.length), col = 44, W = n * col, base = 102, full = 86, max = Math.max(1, ...rows.map(r => Math.max(r.total_cents, r.ly_cents)));
-    return svg('svg', { viewBox: '0 0 ' + W + ' 120', class: 'revchart', role: 'img', id: 'rev-chart', preserveAspectRatio: 'xMinYMid meet',
-      'aria-label': 'Revenue by month: ' + rows.map(r => monthShort(r.month) + ' ' + money(r.total_cents) + ' (last year ' + money(r.ly_cents) + ')').join(', ') },
-      rows.map((r, i) => {
-        const x = i * col, h = Math.round(r.total_cents / max * full), hl = Math.round(r.ly_cents / max * full);
-        return svg('g', {}, svg('title', {}, monthShort(r.month) + ': ' + money(r.total_cents) + ' · last year ' + money(r.ly_cents)),
-          hl ? svg('rect', { x: x + 6, y: base - hl, width: 12, height: hl, rx: 2, class: 'bar-ly' }) : null,
-          h ? svg('rect', { x: x + 16, y: base - h, width: 22, height: h, rx: 3, class: 'bar' }) : null,
-          svg('text', { x: x + col / 2, y: 116, class: 'bar-lab', 'text-anchor': 'middle' }, monthShort(r.month)));
-      }));
-  }
-
   // A plain table; cols = [[header, cell(row), numeric?]]. Wide tables scroll inside their box, never the page.
   const table = (id, cols, rows, foot) => el('div', { class: 'tablewrap' }, el('table', { class: 'tbl', id },
     el('thead', {}, el('tr', {}, cols.map(c => el('th', { scope: 'col', class: c[2] ? 'num' : false }, c[0])))),
     el('tbody', {}, rows.map(r => el('tr', {}, cols.map(c => el('td', { class: c[2] ? 'num' : false }, c[1](r)))))),
     foot ? el('tfoot', {}, el('tr', {}, cols.map(c => el('td', { class: c[2] ? 'num' : false }, c[1](foot))))) : null));
 
-  // Profitability table, sortable by any column (header buttons; aria-sort on the sorted one). Lowest $/hr first to start.
-  function profitTable(pr) {
-    const box = el('div', {}), PCOLS = [['Property', r => r.address || r.property_id || '—', 'address'], ['Visits', r => String(r.visits), 'visits'],
-      ['$/hr', r => (r.dollars_per_hour_cents === null ? '—' : money(r.dollars_per_hour_cents)), 'dollars_per_hour_cents'], ['Margin', r => money(r.margin_cents), 'margin_cents']];
-    let key = 'dollars_per_hour_cents', dir = 1;
-    const val = (r, k) => (k === 'address' ? String(r.address || r.property_id) : r[k] === null ? Infinity : Number(r[k]));
-    const draw = () => {
-      const rows = pr.properties.slice().sort((a, b) => { const x = val(a, key), y = val(b, key); return (x < y ? -1 : x > y ? 1 : 0) * dir; }).slice(0, 60);
-      fill(box, el('div', { class: 'tablewrap' }, el('table', { class: 'tbl', id: 'profit-table' },
-        el('thead', {}, el('tr', {}, PCOLS.map(c => el('th', { scope: 'col', class: c[2] !== 'address' ? 'num' : false, 'aria-sort': c[2] === key ? (dir > 0 ? 'ascending' : 'descending') : false },
-          btn(c[0] + (c[2] === key ? (dir > 0 ? ' ▲' : ' ▼') : ''), () => { if (key === c[2]) dir = -dir; else { key = c[2]; dir = 1; } draw(); }, 'sortbtn', { 'data-key': c[2] }))).concat([el('th', { scope: 'col' }, 'Flag')]))),
-        el('tbody', {}, rows.map(r => el('tr', { class: r.below_floor ? 'low' : false }, PCOLS.map(c => el('td', { class: c[2] !== 'address' ? 'num' : false },
-          c[2] === 'address' && r.property_id ? link(c[1](r), '#/property/' + encodeURIComponent(r.property_id)) : c[1](r))).concat([el('td', {}, r.below_floor ? chip('Low') : '')])))))));
-    };
-    draw();
-    return box;
+  /* Pass 28 (owner walk-through 2026-12-09): Analysis is four sub-tabs, one page each, one call each (getAnalysis {page, from, to}; the saved copy
+   * draws first): Overview (revenue by month this year vs last, revenue by year, one "Owed" line), Jobs (job profitability + budget hours as one
+   * sortable list), Sales (KPIs, cost per lead, marketing spend), Visits (done / skipped / still open, why visits were skipped). No bubble, circle
+   * or scatter charts: horizontal bars with the label left and the $ amount right, readable at 390 and 1280; an empty-state sentence everywhere.
+   * Owner and Office (pay_visible false: the labour / $-per-hour columns are left out entirely, not shown blank). Crew never. */
+  const AN_PAGES = [['overview', 'Overview'], ['jobs', 'Jobs'], ['sales', 'Sales'], ['visits', 'Visits']];
+  const dollars0 = c => (c === null || c === undefined || c === '' || !isFinite(Number(c)) ? '—' : '$' + Math.round(Number(c) / 100).toLocaleString('en-US'));
+  const pctTxt = p => (p === null || p === undefined ? '—' : (Math.round(Number(p) * 10) / 10) + '%');
+  // one horizontal bar row: label | bar (share of max) | amount; o.cls colours the bar, o.sub a second thin bar (last year)
+  function hbar(label, val, max, o) {
+    o = o || {};
+    const w = v => (v && max > 0 ? Math.max(1, Math.round(Number(v) / max * 1000) / 10) : 0);
+    return el('div', Object.assign({ class: 'hbar' + (o.rowCls ? ' ' + o.rowCls : ''), role: 'listitem' }, o.attrs || {}),
+      el('span', { class: 'hbar-l' }, label, o.tag ? el('span', { class: 'hbar-tag' }, o.tag) : null),
+      el('span', { class: 'hbar-track', 'aria-hidden': 'true' }, val ? el('span', { class: 'hbar-fill ' + (o.cls || ''), style: 'width:' + w(val) + '%' }) : null,
+        o.sub !== undefined && o.sub !== null && o.sub > 0 ? el('span', { class: 'hbar-fill hbar-ly', style: 'width:' + w(o.sub) + '%' }) : null),
+      el('span', { class: 'hbar-v' }, o.text !== undefined ? o.text : dollars0(val), o.subText ? el('span', { class: 'hbar-vs' }, o.subText) : null));
   }
-
   async function analysis(args) {
-    if (!isOwner()) return screen('Dashboard', el('p', { class: 'muted' }, 'Analysis is Owner only.'), link('‹ Dashboard', '#/dashboard', 'btn btn-ghost'));
+    const me = U.me();
+    if (me.role !== 'Owner' && me.role !== 'Office') return screen('Analysis', el('p', { class: 'muted' }, 'Analysis is for the office.'), link('‹ Dashboard', '#/dashboard', 'btn btn-ghost'));
+    const page = AN_PAGES.some(x => x[0] === args[0]) ? args[0] : 'overview', rest = AN_PAGES.some(x => x[0] === args[0]) ? args.slice(1) : args;
     const t = today(), y0 = t.slice(0, 4) + '-01-01';
-    const from = isYmd(args[0]) ? args[0] : y0, to = isYmd(args[1]) && args[1] >= from ? args[1] : t;
-    const go = (a, b) => '#/dashboard/analysis/' + a + '/' + b;
+    const from = isYmd(rest[0]) ? rest[0] : y0, to = isYmd(rest[1]) && rest[1] >= from ? rest[1] : t;
+    const go = (pg, a, b) => '#/dashboard/analysis/' + pg + (a === y0 && b === t ? '' : '/' + a + '/' + b);
     const fi = el('input', { id: 'an-from', type: 'date', value: from }), ti = el('input', { id: 'an-to', type: 'date', value: to });
-    const top = [dashTabs('analysis'), el('div', { class: 'grid2 tight' }, el('div', {}, ...field('From', fi)), el('div', {}, ...field('To', ti))),
-      el('div', { class: 'grid3' }, link('This year', go(y0, t), 'btn btn-ghost'), link('12 months', go(ymdAdd(t, -364), t), 'btn btn-ghost'), link('90 days', go(ymdAdd(t, -89), t), 'btn btn-ghost')),
-      btn('Show', () => { if (isYmd(fi.value) && isYmd(ti.value)) location.hash = go(fi.value, ti.value); }, 'btn-primary', { id: 'an-go' })];
-    screen('Dashboard', top, el('p', { class: 'muted' }, 'Loading…'));
-    return U.swr([['getAnalysis', { from, to }]], ([r]) => drawAnalysis(r, top), ADMIN);
+    const subTabs = el('div', { class: 'seg seg4 an-tabs', role: 'group', 'aria-label': 'Analysis page', id: 'an-tabs' },
+      AN_PAGES.map(([k, l]) => el('a', { href: go(k, from, to), class: 'btn btn-toggle' + (k === page ? ' on' : ''), 'aria-current': k === page ? 'page' : false, 'data-page': k }, l)));
+    const range = el('details', { class: 'an-range', id: 'an-range' }, el('summary', {}, 'Dates: ' + niceRange(from, to)),
+      el('div', { class: 'grid2 tight' }, el('div', {}, ...field('From', fi)), el('div', {}, ...field('To', ti))),
+      el('div', { class: 'grid3' }, link('This year', go(page, y0, t), 'btn btn-ghost btn-sm'), link('12 months', go(page, ymdAdd(t, -364), t), 'btn btn-ghost btn-sm'), link('90 days', go(page, ymdAdd(t, -89), t), 'btn btn-ghost btn-sm')),
+      btn('Show', () => { if (isYmd(fi.value) && isYmd(ti.value)) location.hash = go(page, fi.value, ti.value); }, 'btn-primary btn-sm', { id: 'an-go' }));
+    const top = [dashTabs('analysis'), subTabs, range];
+    screen('Analysis', top, el('p', { class: 'muted' }, 'Loading…'));
+    return U.swr([['getAnalysis', { page, from, to }]], ([r]) => drawAnalysis(r, top, page), ADMIN);
   }
-
-  function drawAnalysis(r, top) {
-    if (!r.ok) return screen('Dashboard', top, errBox(r.error));
-    const a = r.data, rv = a.revenue, pr = a.profit, mk = a.marketing, ch = pct(rv.total_cents, rv.ly_total_cents);
-    const catTot = rv.categories.map((c, i) => [c, rv.rows.reduce((t, m) => t + m.by_category[i], 0)]);
-    const weeks = a.crew_weeks.slice().sort((x, y) => (x.week < y.week ? 1 : x.week > y.week ? -1 : x.crew.localeCompare(y.crew))).slice(0, 24);
-    const money0 = c => (c === null || c === undefined ? '—' : money(c));
-    screen('Dashboard', top,
-      el('p', { class: 'muted small' }, a.from + ' to ' + a.to + ' · last year ' + a.ly_from + ' to ' + a.ly_to),
-      el('h2', {}, 'Revenue by month'),
-      el('div', { class: 'card' }, kv('Total', money(rv.total_cents)), kv('Last year, same months', money(rv.ly_total_cents) + (ch === null ? '' : ' (' + (ch >= 0 ? '+' : '') + ch + '%)')),
-        rv.ly_yardbook_cents ? kv('of which from Yardbook invoices', money(rv.ly_yardbook_cents)) : null),
-      el('div', { class: 'chartwrap' }, revenueChart(rv.rows)),
-      el('p', { class: 'legend muted small' }, el('span', { class: 'key key-cur' }), ' this period ', el('span', { class: 'key key-ly' }), ' last year'),
-      catTot.length ? el('ul', { class: 'plain', id: 'rev-cats' }, catTot.map(([c, v]) => el('li', { class: 'row between' }, el('span', {}, c), el('span', {}, money(v))))) : el('p', { class: 'muted' }, 'No finished visits in this range.'),
-      // pass 9: Yardbook history (imported closed invoices + open AR, ex tax) per calendar year
-      (rv.yardbook_years || []).length ? [el('h2', {}, 'Yardbook revenue by year'), table('yb-years', [['Year', y => y.year], ['Invoices', y => String(y.invoices), true], ['Revenue (ex tax)', y => money(y.cents), true]], rv.yardbook_years),
-        el('p', { class: 'muted small' }, 'From the imported Yardbook invoices (Invoices → Yardbook). Last year above uses these by invoice month.')] : null,
-      el('h2', {}, 'Money owed (AR)'), agingStrip(a.ar.aging),
-      el('h2', {}, 'Visits done vs planned'),
-      weeks.length ? table('crew-weeks', [['Week of', w => nice(w.week)], ['Crew', w => w.crew], ['Done', w => w.done + ' / ' + w.planned, true], ['Skipped', w => String(w.skipped), true]], weeks) : el('p', { class: 'muted' }, 'No visits in this range.'),
-      a.budget ? [el('h2', {}, 'Budget hours'),   // pass 13 (Budget.gs)
-        el('p', { class: 'muted small' }, 'Over ' + a.budget.over_pct + '% of budget on the last ' + a.budget.run + ' visits: underpriced or overworked.'),
-        a.budget.over.length ? el('ul', { class: 'plain', id: 'over-budget' }, a.budget.over.map(x => el('li', { class: 'row between' },
-          link((x.client_name || x.property_id) + (x.address ? ' · ' + x.address : ''), '#/property/' + encodeURIComponent(x.property_id)), el('span', { class: 'over-budget' }, x.pcts.join('% · ') + '%'))))
-          : el('p', { class: 'muted', id: 'over-budget' }, 'No property is over budget 3 visits in a row.'),
-        a.budget.crews.length ? table('budget-weeks', [['Week of', w => nice(w.week)], ['Crew', w => w.crew], ['Budget h', w => (Math.round(w.budget_minutes / 6) / 10).toString(), true],
-          ['Actual h', w => (Math.round(w.actual_minutes / 6) / 10).toString(), true], ['Attainment', w => w.attainment_pct + '%', true]],
-          a.budget.crews.slice().sort((x, y) => (x.week < y.week ? 1 : x.week > y.week ? -1 : x.crew.localeCompare(y.crew))).slice(0, 24)) : null] : null,
-      a.overtime ? [el('h2', {}, 'Overtime'),   // pass 14 (P4P.gs): FLSA premium per workweek, "if W-2" when not paid
-        el('p', { class: 'muted small' }, 'Hours over ' + a.overtime.threshold_hours + ' in a workweek (starting ' + a.overtime.workweek_start + '), last 8 weeks. Premium = half the regular rate x OT hours. ' +
-          (a.overtime.enabled ? 'OT_ENABLED is on: added to pay for W-2 people.' : 'OT_ENABLED is off: shown as what it would cost if the crew were W-2.')),
-        a.overtime.weeks.length ? table('ot-weeks', [['Week of', w => nice(w.week_start)], ['People', w => String(w.people), true], ['OT h', w => String(w.ot_hours), true],
-          ['Premium', w => money(w.ot_premium_cents), true], ['Added to pay', w => money(w.ot_paid_cents), true]], a.overtime.weeks.slice().reverse())
-          : el('p', { class: 'muted', id: 'ot-weeks' }, 'Nobody went over ' + a.overtime.threshold_hours + ' h in a workweek.')] : null,
-      U.kpiAnalysis ? U.kpiAnalysis(a) : null,   // pass 14 (quality.js): KPI 12-month trend
-      el('h2', {}, 'Job profitability'),
-      el('p', { class: 'muted small' }, 'Labor at ' + money(pr.loaded_rate_cents_per_hour) + '/h loaded; flagged under ' + money(pr.floor_cents_per_hour) + '/h. ' + pr.below_floor + ' propert' + (pr.below_floor === 1 ? 'y' : 'ies') + ' flagged. Tap a column to sort.'),
-      pr.properties.length ? profitTable(pr) : el('p', { class: 'muted' }, 'No finished visits in this range.'),
-      el('div', { class: 'card' }, kv('Revenue', money(pr.totals.price_cents)), kv('Labor', money(pr.totals.labor_cents)), kv('Materials', money(pr.totals.material_cents)), kv('Margin', money(pr.totals.margin_cents))),
-      el('h2', {}, 'Cost per lead / per customer'),
-      mk.rows.length ? table('cpl-table', [['Channel', x => x.channel], ['Spend', x => money(x.spend_cents), true], ['Leads', x => String(x.leads), true], ['Per lead', x => money0(x.cpl_cents), true],
-        ['Won', x => String(x.customers), true], ['Per customer', x => money0(x.cac_cents), true]], mk.rows, Object.assign({ channel: 'All' }, mk.totals))
-        : el('p', { class: 'muted' }, 'No marketing spend or new leads in this range. Add spend under Settings → Marketing spend.'),
-      el('h2', {}, 'Prepay balances'),
-      el('div', { class: 'card', id: 'prepay-card' }, kv('Owed in service (liability)', money(a.prepay.total_cents)),
-        a.prepay.clients.slice(0, 10).map(c => kv(c.display_name, money(c.balance_cents)))));
+  const niceRange = (a, b) => a + ' to ' + b;
+  function drawAnalysis(r, top, page) {
+    if (r.loading) return screen('Analysis', top, el('p', { class: 'muted' }, 'Loading…'));
+    if (!r.ok) return screen('Analysis', top, errBox(r.error));
+    const a = r.data, body = (page === 'jobs' ? anJobs(a) : page === 'sales' ? anSales(a) : page === 'visits' ? anVisits(a) : anOverview(a)).flat(4);
+    screen('Analysis', top, el('div', { id: 'an-page', 'data-page': page }, body), el('p', { class: 'muted small' }, 'As of ' + fmtWhen(a.generated_at) + '.'));
+  }
+  function anOverview(a) {
+    const rv = a.revenue || {}, months = rv.months || [], years = (rv.years || []).slice().sort((x, y) => String(y.year).localeCompare(String(x.year)));
+    const max = Math.max(0, ...months.map(m => Math.max(Number(m.this_year_cents) || 0, Number(m.last_year_cents) || 0)));
+    const ch = rv.ly_total_cents ? pct(rv.total_cents, rv.ly_total_cents) : null;
+    const ymax = Math.max(0, ...years.map(x => Number(x.revenue_cents) || 0));
+    const ar = a.ar || {}, owed = (ar.aging || []).reduce((t, b) => t + (Number(b.cents) || 0), 0), owedN = (ar.aging || []).reduce((t, b) => t + (Number(b.count) || 0), 0);
+    const SRC = { yardbook: 'Yardbook', hub: 'Hub', mixed: 'Yardbook + Hub' };
+    return [el('h2', {}, 'Revenue by month'),
+      el('p', { class: 'small', id: 'an-rev-total' }, el('strong', {}, dollars0(rv.total_cents)), ' this period' + (rv.ly_total_cents !== null && rv.ly_total_cents !== undefined ? ' · last year ' + dollars0(rv.ly_total_cents) + (ch === null ? '' : ' (' + (ch >= 0 ? '+' : '') + ch + '%)') : '')),
+      max > 0 ? [el('div', { class: 'hbars', role: 'list', id: 'an-months', 'aria-label': 'Revenue by month, this year and last year' }, months.map(m => hbar(monthShort(m.month), m.this_year_cents, max,
+        { sub: m.last_year_cents, cls: 'hbar-cur', text: m.this_year_cents === null ? 'to come' : dollars0(m.this_year_cents), subText: m.last_year_cents !== null && m.last_year_cents !== undefined ? 'last yr ' + dollars0(m.last_year_cents) : '', attrs: { 'data-month': m.month } }))),
+        el('p', { class: 'legend muted small' }, el('span', { class: 'key key-cur' }), ' this year ', el('span', { class: 'key key-ly' }), ' last year')]
+        : el('p', { class: 'muted', id: 'an-months-none' }, 'No revenue recorded in this period yet.'),
+      el('h2', {}, 'Revenue by year'),
+      years.length && ymax > 0 ? el('div', { class: 'hbars', role: 'list', id: 'an-years', 'aria-label': 'Revenue by year' }, years.map(x => hbar(String(x.year), x.revenue_cents, ymax,
+        { cls: x.source === 'hub' ? 'hbar-hub' : 'hbar-yb', tag: SRC[x.source] || '', subText: x.invoices ? Number(x.invoices).toLocaleString('en-US') + ' invoices' : '', attrs: { 'data-year': x.year } })))
+        : el('p', { class: 'muted', id: 'an-years-none' }, 'No earlier years imported yet.'),
+      el('p', { class: 'an-owed' }, owedN ? link('Owed: ' + money(owed) + ' across ' + owedN + ' invoice' + (owedN === 1 ? '' : 's') + ' ›', '#/invoices/open', 'an-owed-link') : el('span', { class: 'muted' }, 'Nothing owed right now.'))];
+  }
+  function anJobs(a) {
+    const pay = a.pay_visible !== false, all = (a.jobs || []).slice(), over = a.budget_over_pct || 130, run = a.run || 3;
+    const box = el('div', { id: 'an-jobs-box' });
+    let key = 'flag', dir = -1;
+    const hrsTxt = m => (m === null || m === undefined ? '—' : (Math.round(Number(m) / 6) / 10) + ' h');
+    const val = (j, k) => (k === 'flag' ? (j.flags || []).length * 1000 + (Number(j.pct_of_budget) || 0) : k === 'client' ? String(j.client_name || '').toLowerCase() : k === 'pct' ? Number(j.pct_of_budget) || 0 : k === 'dph' ? (j.dollars_per_hour_cents === null ? Infinity : Number(j.dollars_per_hour_cents)) : 0);
+    const COLS = [['Client · property', 'client'], ['Service', ''], ['Budget', ''], ['Last ' + run + ' visits', ''], ['% of budget', 'pct']].concat(pay ? [['$/hour', 'dph']] : []).concat([['Flag', 'flag']]);
+    const draw = () => {
+      const rows = all.slice().sort((x, y) => { const p = val(x, key), q = val(y, key); return (p < q ? -1 : p > q ? 1 : 0) * dir; });
+      fill(box, el('div', { class: 'tablewrap' }, el('table', { class: 'tbl an-jobs', id: 'an-jobs' },
+        el('thead', {}, el('tr', {}, COLS.map(([h, k]) => el('th', { scope: 'col', 'aria-sort': k && k === key ? (dir > 0 ? 'ascending' : 'descending') : false },
+          k ? btn(h + (k === key ? (dir > 0 ? ' ▲' : ' ▼') : ''), () => { if (key === k) dir = -dir; else { key = k; dir = k === 'client' ? 1 : -1; } draw(); }, 'sortbtn', { 'data-key': k }) : h)))),
+        el('tbody', {}, rows.map(j => el('tr', { class: (j.flags || []).length ? 'flagged' : false, 'data-job': j.rule_id || j.visit_id },
+          el('td', {}, link(j.client_name || j.client_id, '#/client/' + encodeURIComponent(j.client_id)), el('div', { class: 'muted small' }, j.property_id ? link(j.address || j.property_id, '#/property/' + encodeURIComponent(j.property_id)) : (j.address || ''))),
+          el('td', {}, j.service || ''),
+          el('td', { class: 'num' }, hrsTxt(j.budget_minutes)),
+          el('td', { class: 'an-recent' }, (j.recent || []).length ? (j.recent || []).map(v => link(String(v.date).slice(5) + ' ' + hrsTxt(v.actual_minutes), '#/visit/' + encodeURIComponent(v.visit_id), 'an-visit' + (v.pct_of_budget > over ? ' over-budget' : ''))) : el('span', { class: 'muted' }, 'none yet')),
+          el('td', { class: 'num' + (j.pct_of_budget > over ? ' over-budget' : '') }, pctTxt(j.pct_of_budget)),
+          pay ? el('td', { class: 'num' }, j.dollars_per_hour_cents === null || j.dollars_per_hour_cents === undefined ? '—' : money(j.dollars_per_hour_cents)) : null,
+          el('td', {}, (j.flags || []).map(f => el('span', { class: 'chip chip-skipped an-flag', title: j.flag_reason || '' }, f)))))))));
+    };
+    if (all.length) draw();
+    return [el('h2', {}, 'Jobs'), el('p', { class: 'small', id: 'an-jobs-what' }, 'Jobs where the last ' + run + ' visits ran over ' + over + '% of budget are flagged.' +
+      (pay && a.floor_cents_per_hour ? ' Also flagged: under ' + money(a.floor_cents_per_hour) + ' an hour.' : '') + ' Tap a column to sort; tap a visit to open it.'),
+      all.length ? box : el('p', { class: 'muted', id: 'an-jobs-none' }, 'No finished visits in this period yet.')];
+  }
+  function anSales(a) {
+    const rows = a.cost_per_lead || [], tot = a.cost_totals || {}, ms = a.marketing_spend || {}, LBL = { GoogleAds: 'Google Ads', YardSigns: 'Yard signs' }, nm = c => LBL[c] || c;
+    const cplCell = x => (x.cpl_cents !== null && x.cpl_cents !== undefined ? money(x.cpl_cents) : x.leads ? 'no spend' : '—');
+    return [U.kpiBlock && a.kpis ? U.kpiBlock({ kpis: a.kpis }) : [el('h2', {}, 'Sales'), el('p', { class: 'muted', id: 'an-kpi-none' }, 'No estimates sent in this period yet.')],
+      U.kpiAnalysis && a.kpi_trend ? U.kpiAnalysis(a) : null,
+      el('h2', {}, 'Cost per lead'),
+      rows.length ? el('div', { class: 'tablewrap' }, el('table', { class: 'tbl', id: 'an-cpl' },
+        el('thead', {}, el('tr', {}, ['Source', 'Spend', 'Leads', 'Per lead', 'Won', 'Per customer'].map((h, i) => el('th', { scope: 'col', class: i ? 'num' : false }, h)))),
+        el('tbody', {}, rows.map(x => el('tr', { 'data-channel': x.channel }, el('td', {}, nm(x.channel), !x.leads ? el('div', { class: 'muted small' }, 'No leads from ' + nm(x.channel) + ' recorded yet') : null),
+          el('td', { class: 'num' }, dollars0(x.spend_cents)), el('td', { class: 'num' }, String(x.leads)), el('td', { class: 'num' }, cplCell(x)), el('td', { class: 'num' }, String(x.customers)),
+          el('td', { class: 'num' }, x.cac_cents !== null && x.cac_cents !== undefined ? money(x.cac_cents) : '—')))),
+        el('tfoot', {}, el('tr', {}, el('td', {}, 'All'), el('td', { class: 'num' }, dollars0(tot.spend_cents)), el('td', { class: 'num' }, String(tot.leads || 0)), el('td', { class: 'num' }, cplCell(tot)),
+          el('td', { class: 'num' }, String(tot.customers || 0)), el('td', { class: 'num' }, tot.cac_cents !== null && tot.cac_cents !== undefined ? money(tot.cac_cents) : '—')))))
+        : el('p', { class: 'muted', id: 'an-cpl-none' }, 'No leads or marketing spend recorded in this period yet.'),
+      el('p', { class: 'muted small', id: 'an-calls' }, 'Calls by source: coming with the phone system (Quo) counts.'),
+      el('h2', {}, 'Marketing spend'),
+      (ms.rows || []).length ? el('ul', { class: 'plain', id: 'an-spend' }, ms.rows.slice().sort((x, y) => String(y.date).localeCompare(String(x.date))).slice(0, 20).map(x => el('li', { class: 'row between' },
+        el('span', {}, nice(x.date) + ' · ' + nm(x.channel) + (x.note ? ' · ' + x.note : '')), el('span', {}, money(x.amount_cents)))))
+        : el('p', { class: 'muted', id: 'an-spend-none' }, 'No marketing spend recorded. Add it under Settings → Marketing spend.'),
+      ms.total_cents ? el('p', { class: 'small' }, 'Total ' + money(ms.total_cents)) : null];
+  }
+  function anVisits(a) {
+    const o = a.visit_outcomes || {}, planned = Number(o.planned) || 0, rs = o.by_reason || [], rmax = Math.max(0, ...rs.map(x => Number(x.count) || 0));
+    const line = (label, n, p, cls, id) => hbar(label, n, planned, { cls, text: (Number(n) || 0).toLocaleString('en-US'), subText: p !== null && p !== undefined ? pctTxt(p) + ' of planned' : '', attrs: { id } });
+    return [el('h2', {}, 'Visits'), el('p', { class: 'small' }, 'What happened to the visits planned in this period, and why visits were skipped.'),
+      planned ? el('div', { class: 'hbars', role: 'list', id: 'an-outcomes' },
+        line('Done', o.done, o.done_pct, 'hbar-done', 'an-done'), line('Skipped', o.skipped, o.skipped_pct, 'hbar-skip', 'an-skipped'),
+        line('Still open', o.open, o.open_pct, 'hbar-open', 'an-open'), o.upcoming ? line('Still to come', o.upcoming, o.upcoming_pct, 'hbar-cur', 'an-upcoming') : null)
+        : el('p', { class: 'muted', id: 'an-outcomes-none' }, 'No visits planned in this period.'),
+      planned ? el('p', { class: 'muted small' }, (planned).toLocaleString('en-US') + ' planned' + (o.cancelled ? ' · ' + o.cancelled + ' cancelled (not counted)' : '') + '. Still open = the day has passed and it is neither done nor skipped.') : null,
+      el('h2', {}, 'Why visits were skipped'),
+      rs.length ? el('div', { class: 'hbars', role: 'list', id: 'an-reasons' }, rs.map(x => hbar(x.label || x.reason, x.count, rmax, { cls: 'hbar-skip', text: (Number(x.count) || 0).toLocaleString('en-US'), subText: pctTxt(x.pct_of_planned) + ' of planned', attrs: { 'data-reason': x.reason } })))
+        : el('p', { class: 'muted', id: 'an-reasons-none' }, 'No visits skipped in this period.')];
   }
 
   /* ======================= Billing: flags, Approvals, Invoices, invoice detail (session 4) ======================= */
@@ -1593,7 +1650,7 @@
       const res = await A.call('approveAllClean', {});
       if (!res.ok) { all.disabled = false; return toast(errMsg(res.error)); }
       toast(res.data.approved + ' approved' + (res.data.skipped.length ? ' · ' + res.data.skipped.length + ' skipped' : '')); approvals();
-    }, 'btn-primary', { id: 'approve-all', disabled: !clean.length });
+    }, 'btn-primary', { id: 'approve-all', disabled: !clean.length, hidden: !U.can('send_invoices') });   // pass 28: Send invoices switch
     const section = (title, rows, note) => [el('h2', {}, title + ' (' + rows.length + ')'), note ? el('p', { class: 'muted small' }, note) : null,
       rows.length ? el('ul', { class: 'stops', id: 'grp-' + title.replace(/\s/g, '') }, rows.map(approvalRowEl)) : el('p', { class: 'muted' }, 'None.')];
     // pass 18 (C1): invoices the autopilot approved are NOT emailed by themselves; they wait here until someone taps Send
@@ -1601,7 +1658,7 @@
     const readyBlock = ready.length ? [el('h2', { id: 'rts-h' }, 'Ready to send (' + ready.length + ')'),
       el('p', { class: 'muted small' }, 'Approved by the autopilot (AUTO_SEND). Nothing is emailed until you tap Send.'),
       el('ul', { class: 'stops', id: 'grp-ReadyToSend', 'aria-labelledby': 'rts-h' }, ready.map(readyRowEl)),
-      btn('Send ' + ready.length + ' approved…', () => readySheet(ready, d.ready_total_cents, approvals), 'btn-primary', { id: 'rts-open' })] : null;
+      U.can('send_invoices') ? btn('Send ' + ready.length + ' approved…', () => readySheet(ready, d.ready_total_cents, approvals), 'btn-primary', { id: 'rts-open' }) : null] : null;
     /* Pass 19 (Codex Critical): overdue-payment reminders and service-paused notices are drafts now; they wait in a Collections batch
      * (Reminders) until someone ticks and taps Send there. */
     const collBlock = coll ? [el('h2', { id: 'coll-h' }, 'Collections to send (' + coll.count + ')'),
@@ -1714,7 +1771,8 @@
   }
 
   function agingStrip(aging) {
-    return el('div', { class: 'aging', id: 'aging', role: 'list', 'aria-label': 'Money owed by age' }, (aging || []).map(b => el('div', { class: 'aging-cell', role: 'listitem' },
+    // pass 28: each age bucket opens the unpaid invoices of that age (listInvoices {status:'open', age_bucket})
+    return el('div', { class: 'aging', id: 'aging', role: 'list', 'aria-label': 'Money owed by age' }, (aging || []).map(b => el('a', { class: 'aging-cell', role: 'listitem', href: '#/invoices/open/' + encodeURIComponent(b.bucket), 'data-bucket': b.bucket, 'aria-label': money(b.cents) + ' owed ' + b.bucket + ' days, ' + b.count + ' invoices: open the list' },
       el('span', { class: 'muted small' }, b.bucket + ' days'), el('strong', {}, money(b.cents)), el('span', { class: 'muted small' }, b.count + ' inv.'))));
   }
 
@@ -1725,20 +1783,40 @@
           (i.source === 'yardbook_history' ? (i.yb_invoice_date ? ' · ' + i.yb_invoice_date : '') : (i.due_date ? ' · due ' + i.due_date : '')) + (i.days_past_due ? ' · ' + i.days_past_due + ' d late' : '')),
         i.hold_reason ? el('span', { class: 'reasons' }, i.hold_reason) : null, i.last_error ? el('span', { class: 'error small' }, i.last_error) : null,
         i.status === 'Approved' && i.approved_by === 'auto' && !i.sent_by_hub_at && ['Sent', 'Blocked'].indexOf(chStates(i).email) < 0 ? el('span', { class: 'muted small waiting-send' }, WAITING_TEXT) : null,   // pass 18 (C1)
-        chLines(chStates(i), 'inv')), chip(i.status)));   // pass 20: email and text apart
+        chLines(chStates(i), 'inv')), el('span', { class: 'row' }, U.testChip(i), chip(i.status))));   // pass 20: email and text apart; pass 28: TEST
   }
   const UNPAID = ['Open', 'Processing', 'Returned'];
 
+  /* Pass 28 (Part 3): Invoices → Deleted invoices (Owner): the last 90 days (listDeletedInvoices). Each row opens the invoice (read-only, chip
+   * Deleted). No restore in this pass. */
+  async function deletedInvoices() {
+    const back = link('‹ Invoices', '#/invoices', 'btn btn-ghost');
+    if (!isOwner()) return screen('Deleted invoices', el('p', { class: 'muted' }, 'Owner only.'), back);
+    screen('Deleted invoices', el('p', { class: 'muted' }, 'Loading…'));
+    return U.swr([['listDeletedInvoices', { days: 90 }]], ([r]) => {
+      if (!r.ok) return screen('Deleted invoices', errBox(r.error), back);
+      const rows = r.data.invoices || [];
+      screen('Deleted invoices', el('p', { class: 'muted small' }, 'Deleted in the last ' + (r.data.days || 90) + ' days. They are left out of every list, total and client page. Numbers are never used again.'),
+        rows.length ? el('ul', { class: 'stops', id: 'del-list' }, rows.map(x => el('li', { 'data-invoice': x.invoice_id }, el('a', { class: 'stop', href: '#/invoice/' + encodeURIComponent(x.invoice_id) },
+          el('span', { class: 'stop-main' }, el('strong', {}, x.client_name || x.client_id), el('span', { class: 'muted' }, invTitle(x.label) + ' · ' + money(x.total_cents) + (x.status_before ? ' · was ' + x.status_before : '')),
+            el('span', { class: 'muted small' }, 'Deleted ' + fmtWhen(x.deleted_at) + (x.deleted_by ? ' by ' + x.deleted_by : '') + (x.reason ? ' · ' + x.reason : ''))), chip('Deleted')))))
+          : el('p', { class: 'muted', id: 'del-none' }, 'No invoice deleted in the last 90 days.'), back);
+    }, ADMIN);
+  }
+
   async function invoices(args) {
-    const tab = INV_TABS.some(x => x[0] === args[0]) ? args[0] : 'draft', q = el('input', { id: 'inv-q', type: 'search', placeholder: 'Client or invoice #', autocomplete: 'off', value: store.get('invQ') });
+    if (args[0] === 'deleted') return deletedInvoices();
+    const tab = INV_TABS.some(x => x[0] === args[0]) ? args[0] : 'draft', bucket = tab === 'open' && ['0-30', '31-60', '61-90', '90+'].indexOf(args[1]) >= 0 ? args[1] : '', q = el('input', { id: 'inv-q', type: 'search', placeholder: 'Client or invoice #', autocomplete: 'off', value: store.get('invQ') });
     const out = el('div', {});
-    const head = r => [el('a', { href: '#/invoice/new', class: 'btn btn-primary', id: 'inv-new' }, 'New invoice'),
+    const head = r => [U.can('edit_prices') ? el('a', { href: '#/invoice/new', class: 'btn btn-primary', id: 'inv-new' }, 'New invoice') : null,
       isOwner() ? el('a', { href: '#/recon', class: 'btn btn-ghost', id: 'inv-recon' }, 'Compare with Yardbook') : null,
+      isOwner() ? el('a', { href: '#/invoices/deleted', class: 'btn btn-ghost btn-sm', id: 'inv-deleted' }, 'Deleted invoices') : null,
       el('div', { class: 'filters', role: 'group', 'aria-label': 'Status' }, INV_TABS.map(([k, t]) => el('a', { href: '#/invoices/' + k,
       class: 'btn btn-sm btn-toggle' + (k === tab ? ' on' : ''), 'aria-current': k === tab ? 'true' : false }, t + (r && r.counts[k] ? ' ' + r.counts[k] : '')))),
-      r ? agingStrip(r.aging) : null, el('label', { for: 'inv-q', class: 'visually-hidden' }, 'Search'), q];
+      r ? agingStrip(r.aging) : null, bucket ? el('p', { class: 'small', id: 'inv-bucket' }, 'Owed ' + bucket + ' days only · ', link('Show all open', '#/invoices/open')) : null,
+      el('label', { for: 'inv-q', class: 'visually-hidden' }, 'Search'), q];
     let t = null;
-    const run = () => U.swr([['listInvoices', { status: tab, q: q.value.trim() }]], ([r]) => {
+    const run = () => U.swr([['listInvoices', Object.assign({ status: tab, q: q.value.trim() }, bucket ? { age_bucket: bucket } : {})]], ([r]) => {
       if (!r.ok) return screen('Invoices', head(null), errBox(r.error));
       // pass 16: the search box keeps focus only while someone is typing in it (it never takes focus when the screen opens: the phone keyboard jumped up)
       const typing = document.activeElement === q;
@@ -1922,34 +2000,127 @@
     screen('Invoice', el('p', { class: 'muted' }, 'Loading…'));
     return U.swr([['getInvoice', { invoice_id: id }]], ([r]) => drawInvoice(r, id), ADMIN);
   }
+  /* Pass 28 (Part 3): the Owner's three invoice actions, apart from the everyday ones. Each opens a panel with what it does in one line and a
+   * two-tap confirm that names the client, the invoice number and the amount ("Yes, …"). Office never sees them (the server refuses too).
+   *   Cancel invoice  = voidInvoice (the client can no longer pay it; kept in history) + "Bill these visits again later" (release_visits).
+   *   Delete          = deleteInvoice {invoice_id, confirm:true, reason?}: only with no payment of any kind; else greyed with can.delete_why.
+   *   Refund          = refundPayment {payment_id, amount_cents?, reason, confirm:true, op_id} for a Stripe card / bank payment (full or part,
+   *                     never more than what is left); a check / cash / Zelle payment -> recordManualRefund {payment_id, amount_cents, method,
+   *                     note, confirm:true} (only writes the refund row). op_id is made once per panel, so a double tap refunds once. */
+  const REFUND_METHODS = ['Check', 'Cash', 'Zelle', 'Other'];
+  function ownerInvoiceActs(d, panel, reload) {
+    const i = d.invoice, can = d.can || {}, cname = (d.client && d.client.display_name) || i.client_id, num = invTitle(d.label);
+    const amt = money(i.total_cents), what = cname + ' · ' + num + ' · ' + amt;
+    const close = () => btn('Keep it', () => { panel.hidden = true; }, 'btn-ghost', { id: 'oa-close' });
+    // the second tap: a box that says exactly what will happen, then "Yes, …"
+    const twoTap = (host, line, yesLabel, run, cls) => {
+      const yes = btn(yesLabel, async () => { yes.disabled = true; no.disabled = true; const ok = await run(); if (!ok) { yes.disabled = false; no.disabled = false; } }, cls || 'btn-amber', { id: 'oa-yes' });
+      const no = btn('No, go back', () => fill(host), 'btn-ghost', { id: 'oa-no' });
+      fill(host, el('div', { class: 'confirm-box', role: 'alertdialog', 'aria-labelledby': 'oa-what', id: 'oa-confirm' }, el('p', { class: 'confirm-what', id: 'oa-what' }, line), el('div', { class: 'grid2' }, yes, no)));
+      yes.focus();
+    };
+    const out = () => el('div', { 'aria-live': 'polite', id: 'oa-out' });
+    const cancelP = () => {
+      const rb = el('input', { id: 'void-rebill', type: 'checkbox' }), o = out(), conf = el('div', {});
+      panel.hidden = false;
+      fill(panel, el('h2', {}, 'Cancel ' + num + '?'), el('p', { class: 'small', id: 'cancel-what' }, 'Client can no longer pay it. Kept in history.'),
+        i.stripe_invoice_id ? el('p', { class: 'muted small' }, 'Stripe is told too (the pay link stops working).') : null,
+        el('label', { class: 'check', for: 'void-rebill' }, rb, el('span', {}, 'Bill these visits again later')), conf, o,
+        el('div', { class: 'grid2' }, btn('Cancel invoice…', () => twoTap(conf, 'Cancel ' + what + '?', 'Yes, cancel ' + amt, async () => {
+          const res = await A.call('voidInvoice', { invoice_id: i.invoice_id, reason: 'cancelled in the app', release_visits: rb.checked });
+          if (!res.ok) { fill(o, errBox(res.error)); return false; }
+          toast('Cancelled ' + num + (rb.checked ? ' · its visits will be billed again' : '')); reload(); return true;
+        }), 'btn-amber', { id: 'void-go' }), close()));
+    };
+    const deleteP = () => {
+      const why = el('input', { id: 'del-why', type: 'text', maxlength: '200', placeholder: 'Why (optional, kept with it)' }), o = out(), conf = el('div', {});
+      panel.hidden = false;
+      fill(panel, el('h2', {}, 'Delete ' + num + '?'),
+        el('p', { class: 'small', id: 'del-what' }, 'It disappears from every list, total and the client\'s page. Its visits go back to be billed. ' +
+          (i.invoice_num ? 'Number ' + i.invoice_num + ' is never used again. ' : '') + 'You can still look it up under Invoices → Deleted invoices for 90 days.'),
+        i.stripe_invoice_id && i.source !== 'yardbook_open' ? el('p', { class: 'muted small' }, 'Stripe is told first (the pay link stops working).') : null,
+        field('Why', why), conf, o,
+        el('div', { class: 'grid2' }, btn('Delete…', () => twoTap(conf, 'Delete ' + what + '?', 'Yes, delete it', async () => {
+          const res = await A.call('deleteInvoice', Object.assign({ invoice_id: i.invoice_id, confirm: true }, why.value.trim() ? { reason: why.value.trim() } : {}));
+          if (!res.ok) { fill(o, errBox(res.error)); return false; }
+          const n = Number(res.data.visits_released) || 0;
+          toast('Deleted ' + num + (n ? ' · ' + n + ' visit' + (n === 1 ? '' : 's') + ' back to be billed' : ''));
+          A.forceFresh(); location.replace(location.href.split('#')[0] + '#/client/' + encodeURIComponent(i.client_id)); return true;
+        }, 'btn-danger'), 'btn-amber', { id: 'del-go' }), close()));
+    };
+    const refundP = () => {
+      const rows = (d.refundable || []).filter(x => x.remaining_cents > 0), op = 'rf-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      const o = out(), conf = el('div', {}), body = el('div', {});
+      panel.hidden = false;
+      const pickP = el('select', { id: 'rf-pay' }, rows.map(x => el('option', { value: x.payment_id }, x.date + ' · ' + x.method + ' · ' + money(x.amount_cents) + (x.refunded_cents ? ' (' + money(x.remaining_cents) + ' left)' : ''))));
+      const drawFor = () => {
+        const p = rows.find(x => x.payment_id === pickP.value) || rows[0];
+        const amtIn = el('input', { id: 'rf-amt', type: 'text', inputmode: 'decimal', value: dollars(p.remaining_cents) });
+        const note = el('input', { id: 'rf-why', type: 'text', maxlength: '200', placeholder: p.stripe ? 'Why (kept with the refund)' : 'Note (e.g. check #1050 mailed back)' });
+        const meth = p.stripe ? null : sel('rf-method', REFUND_METHODS, REFUND_METHODS.indexOf(p.method) >= 0 ? p.method : 'Check');
+        fill(conf); fill(o);
+        const go = () => {
+          const c = cents(amtIn.value);
+          if (!(c > 0)) { fill(o, el('p', { class: 'error', role: 'alert' }, 'Enter the amount to give back.')); return amtIn.focus(); }
+          if (c > p.remaining_cents) { fill(o, el('p', { class: 'error', role: 'alert' }, 'Only ' + money(p.remaining_cents) + ' of this payment is left to refund.')); return amtIn.focus(); }
+          if (p.stripe && !note.value.trim()) { fill(o, el('p', { class: 'error', role: 'alert' }, 'Say why (it is kept with the refund).')); return note.focus(); }
+          fill(o);
+          const line = p.stripe ? 'Refund ' + money(c) + ' to ' + cname + '\'s ' + (p.method === 'ACH' ? 'bank account' : 'card') + '? ' + num + ' · paid ' + money(p.amount_cents) + ' on ' + p.date + '.'
+            : 'Record ' + money(c) + ' given back to ' + cname + ' by ' + meth.value + '? ' + num + '. This only writes it down: no money moves from here.';
+          twoTap(conf, line, p.stripe ? 'Yes, refund ' + money(c) : 'Yes, record it', async () => {
+            const full = c === p.remaining_cents;
+            const res = p.stripe ? await A.call('refundPayment', Object.assign({ payment_id: p.payment_id, reason: note.value.trim(), confirm: true, op_id: op }, full ? {} : { amount_cents: c }))
+              : await A.call('recordManualRefund', { payment_id: p.payment_id, amount_cents: c, method: meth.value, note: note.value.trim(), confirm: true });
+            if (!res.ok && res.error && res.error.code === 'use_manual_refund') { p.stripe = false; drawFor(); fill(o, el('p', { class: 'error', role: 'alert' }, 'Record a manual refund instead.')); return false; }
+            if (!res.ok) { fill(o, errBox(res.error)); return false; }
+            toast((p.stripe ? 'Refunded ' : 'Refund recorded: ') + money(-Number(res.data.refund.amount_cents)) + (res.data.replayed ? ' (already done)' : '') + (p.stripe ? ' · Stripe sends its own receipt if it is set to' : ''));
+            reload(); return true;
+          }, 'btn-amber');
+        };
+        fill(body, p.stripe ? el('p', { class: 'small', id: 'rf-what' }, 'Gives the money back to the client\'s ' + (p.method === 'ACH' ? 'bank account' : 'card') + ' through Stripe (5–10 days). The invoice stays in history; nothing is billed again.')
+          : el('p', { class: 'small', id: 'rf-what' }, 'This was paid by ' + p.method + ', so Stripe cannot send it back. Give the money back yourself, then record it here.'),
+          field('Amount ($)', amtIn), meth ? field('Given back by', meth) : null, field(p.stripe ? 'Why' : 'Note', note), conf, o,
+          el('div', { class: 'grid2' }, btn(p.stripe ? 'Refund…' : 'Record refund…', go, 'btn-amber', { id: 'rf-go' }), close()));
+        amtIn.focus();
+      };
+      pickP.addEventListener('change', drawFor);
+      fill(panel, el('h2', {}, 'Refund · ' + num), rows.length > 1 ? field('Which payment', pickP) : null, body);
+      drawFor();
+    };
+    const greyed = (label, why, id) => [btn(label, () => {}, 'btn-ghost', { id, 'aria-disabled': 'true', disabled: true, 'aria-describedby': id + '-why' }), el('p', { class: 'muted small why-not', id: id + '-why' }, why)];
+    const acts = [
+      can.cancel || can.void ? btn('Cancel invoice…', cancelP, 'btn-ghost', { id: 'inv-void' }) : null,
+      can.delete ? btn('Delete…', deleteP, 'btn-ghost', { id: 'inv-delete' }) : can.delete_why ? greyed('Delete', can.delete_why, 'inv-delete') : null,
+      can.refund ? btn('Refund…', refundP, 'btn-ghost', { id: 'inv-refund' }) : null];
+    if (!acts.some(Boolean)) return null;
+    return el('div', { class: 'inv-danger', id: 'inv-owner-acts' }, el('div', { class: 'grid2' }, acts.flat().filter(x => x && x.tagName === 'BUTTON')), acts.flat().filter(x => x && x.tagName === 'P'));
+  }
+
   function drawInvoice(r, id) {
     if (!r.ok) return screen('Invoice', errBox(r.error), link('‹ Invoices', '#/invoices', 'btn btn-ghost'));
     const d = r.data, i = d.invoice, can = d.can || {}, panel = el('div', { class: 'panel', hidden: true }), msg = el('div', { 'aria-live': 'polite' }), reload = () => invoiceDetail([id]);
+    if (U.setBack && i.client_id) U.setBack('#/client/' + encodeURIComponent(i.client_id));   // pass 28: a client's invoice -> the client
     const act = async (fn, extra, done) => { const res = await A.call(fn, Object.assign({ invoice_id: i.invoice_id }, extra || {})); if (!res.ok) return fill(msg, errBox(res.error)); toast(done); reload(); };
     const officeOver = U.me().role === 'Office' && d.office_max_cents !== undefined && Number(i.total_cents) > d.office_max_cents;
     const holdP = () => { const t = el('input', { id: 'hold-why', type: 'text', maxlength: '200' }); panel.hidden = false;
       fill(panel, el('h2', {}, 'Hold — why?'), field('Reason', t), el('div', { class: 'grid2' }, btn('Hold', () => (t.value.trim() ? act('holdInvoice', { reason: t.value.trim() }, 'Held') : t.focus()), 'btn-amber'),
         btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost'))); t.focus(); };
-    const voidP = () => { const rb = el('input', { id: 'void-rebill', type: 'checkbox' }); panel.hidden = false;
-      fill(panel, el('h2', {}, 'Void ' + invTitle(d.label) + '?'), el('p', { class: 'muted small' }, i.stripe_invoice_id ? 'The Stripe invoice is voided too; the client can no longer pay it.' : 'Nothing was sent to Stripe.'),
-        el('label', { class: 'check', for: 'void-rebill' }, rb, el('span', {}, 'Bill these visits again later')),
-        el('div', { class: 'grid2' }, btn('Void', () => act('voidInvoice', { reason: 'voided in the app', release_visits: rb.checked }, 'Voided'), 'btn-amber', { id: 'void-go' }),
-          btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost'))); };
     const copyLink = async () => { try { await navigator.clipboard.writeText(i.hosted_url); toast('Pay link copied'); } catch (e) { toast(i.hosted_url); } };
     const actions = el('div', { class: 'grid2 actions', id: 'inv-actions' },
-      can.approve ? btn('Approve…', () => sendSheet(d, 'approve', reload), 'btn-primary', { id: 'inv-approve', disabled: officeOver, title: officeOver ? 'Over the Office approval limit' : false }) : null,
-      can.edit ? btn('Edit lines…', () => editLinesPanel(panel, d, reload), 'btn-ghost', { id: 'inv-edit' }) : null,
+      can.approve && U.can('send_invoices') ? btn('Approve…', () => sendSheet(d, 'approve', reload), 'btn-primary', { id: 'inv-approve', disabled: officeOver, title: officeOver ? 'Over the Office approval limit' : false }) : null,
+      can.edit && U.can('edit_prices') ? btn('Edit lines…', () => editLinesPanel(panel, d, reload), 'btn-ghost', { id: 'inv-edit' }) : null,
       can.hold ? btn('Hold…', holdP, 'btn-amber', { id: 'inv-hold' }) : null,
       can.record ? btn('Record check/cash…', () => paymentPanel(panel, d, reload), 'btn-sage', { id: 'inv-record' }) : null,
-      can.resend ? btn('Resend…', () => sendSheet(d, 'resend', reload), 'btn-ghost', { id: 'inv-resend' }) : null,
+      can.resend && U.can('send_invoices') ? btn('Resend…', () => sendSheet(d, 'resend', reload), 'btn-ghost', { id: 'inv-resend' }) : null,
       can.preview ? btn('Preview invoice', () => previewPanel(panel, d), 'btn-ghost', { id: 'inv-preview' }) : null,
-      i.hosted_url ? btn('Copy pay link', copyLink, 'btn-ghost', { id: 'inv-copy' }) : null,
+      i.hosted_url ? U.tip(btn('Copy pay link', copyLink, 'btn-ghost', { id: 'inv-copy' }), 'Copies the Stripe page where the client pays this invoice') : null,
       can.release ? btn('Release hold', async () => { const res = await A.call('releaseHold', { client_id: d.client.client_id }); if (!res.ok) return fill(msg, errBox(res.error)); toast(res.data.visits_released + ' visit(s) back on the schedule'); reload(); }, 'btn-primary', { id: 'inv-release' }) : null,
-      can.void ? btn('Void…', voidP, 'btn-ghost', { id: 'inv-void' }) : null);
+      null);
+    const danger = isOwner() ? ownerInvoiceActs(d, panel, reload) : null;   // pass 28 (Part 3): Cancel invoice / Delete / Refund, Owner only
     const lineList = el('ul', { class: 'plain', id: 'inv-lines' }, d.lines.map(l => el('li', { class: 'row between' },
       el('span', {}, (l.description || l.name) + (Number(l.qty) !== 1 ? ' × ' + l.qty : '') + (l.source === 'BankCredit' ? ' · credit' : '')), el('span', {}, money(l.amount_cents)))));
     screen(invTitle(d.label) + ' · ' + (d.client.display_name || ''),
-      el('div', { class: 'row between' }, chip(i.status), el('span', { class: 'muted' }, i.kind + ' · ' + i.invoice_id + (i.source === 'yardbook_open' ? ' · from Yardbook' : i.source === 'yardbook_history' ? ' · Yardbook history' + (i.yb_invoice_date ? ' (' + i.yb_invoice_date + ')' : '') : ''))),
+      el('div', { class: 'row between' }, el('span', { class: 'row', id: 'inv-chips' }, chip(d.display_status || i.status), d.refund_state === 'PartRefunded' ? chip('PartRefunded') : null, U.testChip(d.is_test ? d : i, 'inv-test')), el('span', { class: 'muted' }, i.kind + ' · ' + i.invoice_id + (i.source === 'yardbook_open' ? ' · from Yardbook' : i.source === 'yardbook_history' ? ' · Yardbook history' + (i.yb_invoice_date ? ' (' + i.yb_invoice_date + ')' : '') : ''))),
       el('div', { class: 'card' }, kv('Client', link(d.client.display_name || i.client_id, '#/client/' + encodeURIComponent(i.client_id))),
         d.client.collections_status && d.client.collections_status !== 'OK' ? kv('Collections', chip(d.client.collections_status)) : null,
         kv('Period', i.period_from && i.period_to ? (i.period_from === i.period_to ? i.period_from : i.period_from + ' – ' + i.period_to) : ''), kv('Due', i.due_date),
@@ -1965,11 +2136,12 @@
       d.links.hosted_url || d.links.pdf_url ? el('div', { class: 'grid2' }, d.links.hosted_url ? ext('Open Stripe invoice', d.links.hosted_url, 'btn btn-ghost') : null,
         d.links.pdf_url ? ext('PDF', d.links.pdf_url, 'btn btn-ghost') : null) : null,
       d.history ? el('p', { class: 'muted small', id: 'inv-history-note' }, 'Yardbook history (read-only): kept for records, Analysis and Compare with Yardbook. Nothing here is billed, sent or chased.') : null,
-      msg, actions, panel,
+      msg, actions, danger, panel,
       el('h2', {}, 'Lines'), d.lines.length ? lineList : el('p', { class: 'muted' }, 'No lines.'),
       el('h2', {}, 'Visits'), visitList(d.visits),
       el('h2', {}, 'Payments'), d.payments.length ? el('ul', { class: 'plain', id: 'inv-payments' }, d.payments.map(p => el('li', { class: 'row between' },
-        el('span', {}, p.date + ' · ' + p.method + (p.check_no ? ' #' + p.check_no : '') + ' · ' + p.status), el('span', {}, money(p.amount_cents))))) : el('p', { class: 'muted' }, 'None yet.'),
+        el('span', {}, p.date + ' · ' + (p.reverses_payment_id ? 'Refund (' + p.method + ')' : p.method) + (p.check_no ? ' #' + p.check_no : '') + ' · ' + p.status + (p.note && p.reverses_payment_id ? ' · ' + p.note : '')),
+        el('span', { class: Number(p.amount_cents) < 0 ? 'refund-amt' : false }, money(p.amount_cents))))) : el('p', { class: 'muted' }, 'None yet.'),
       el('h2', {}, 'Timeline'), el('ul', { class: 'plain' }, (d.timeline || []).map(t => el('li', {}, el('strong', {}, t.what), ' · ', fmtWhen(t.at), t.by ? ' · ' + t.by : '', t.detail ? el('div', { class: 'muted small' }, t.detail) : null))),
       link('‹ Invoices', '#/invoices', 'btn btn-ghost'));
   }
@@ -1989,7 +2161,7 @@
       el('label', { for: 'bill-mode' }, 'Billing mode'), el('div', { class: 'row' }, mode, save),
       kv('Collections', chip(c.collections_status || 'OK')), kv('Autopay', c.autopay === true ? (c.pm_default_id ? 'On (saved method)' : 'On, but no saved method yet') : 'Off'),
       kv('Payment terms', c.payment_terms), d.prepay_balance_cents !== '' && d.prepay_balance_cents !== undefined ? kv('Prepay balance', money(d.prepay_balance_cents)) : null),
-      el('div', { class: 'grid2' }, el('a', { href: '#/invoice/new/' + encodeURIComponent(c.client_id), class: 'btn btn-primary', id: 'bill-new-inv' }, 'New invoice'), build),
+      el('div', { class: 'grid2' }, U.can('edit_prices') ? el('a', { href: '#/invoice/new/' + encodeURIComponent(c.client_id), class: 'btn btn-primary', id: 'bill-new-inv' }, 'New invoice') : null, build),
       el('h3', {}, 'Invoices'), inv.length ? el('ul', { class: 'stops' }, inv.slice(0, 12).map(invoiceRow)) : el('p', { class: 'muted' }, 'None yet.')];
   }
 
@@ -2060,6 +2232,37 @@
     return [el('h2', {}, 'Marketing spend'), el('div', { class: 'card', id: 'ms-block' },
       el('div', { class: 'grid2 tight' }, el('div', {}, field('Date', d)), el('div', {}, field('Channel', chn))),
       el('div', { class: 'grid2 tight' }, el('div', {}, field('Amount ($)', amt)), el('div', {}, field('Note', note))), msg, add, more)];
+  }
+
+  /* Pass 28: Settings → Test data (Owner). "Add test items" (seedTestData {confirm:true}: inbox items, leads at each pipeline stage, follow-ups,
+   * a waiting job, a crew-made job, a skipped visit, all on the test account(s) and marked [TEST …]); "Remove test items" (removeTestData
+   * {confirm:true}) deletes only those rows (an edited or billed one stays, and is listed). Nothing is ever sent. */
+  function testDataBlock() {
+    const out = el('div', { id: 'td-out', 'aria-live': 'polite' });
+    const counts = o => Object.keys(o || {}).filter(k => o[k]).map(k => o[k] + ' ' + ({ Inbox: 'inbox items', Clients: 'test leads', FollowUps: 'follow-ups', Waitlist: 'waiting job(s)', Visits: 'visits', Properties: 'properties' }[k] || k)).join(', ') || 'nothing';
+    const add = btn('Add test items…', async () => {
+      if (!confirm('Add a set of test items?\n\n6 inbox messages, 5 test leads (one per pipeline stage) with follow-ups, 2 later follow-ups, a waiting job, a crew-made job and a skipped visit, all on test accounts and marked TEST.\n\nNothing is sent to anyone.')) return;
+      add.disabled = true;
+      const r = await A.call('seedTestData', { confirm: true });
+      add.disabled = false;
+      if (!r.ok) return fill(out, el('p', { class: 'error', role: 'alert' }, r.error.code === 'no_test_client' ? 'Mark a client as a test account first (the client\'s page → More → Test account).' : errMsg(r.error)));
+      A.forceFresh();
+      fill(out, el('p', { class: 'small pos-ok', id: 'td-made' }, 'Added ' + counts(r.data.created) + ' (' + r.data.batch_id + ').'));
+    }, 'btn-ghost', { id: 'td-add' });
+    const rem = btn('Remove test items…', async () => {
+      if (!confirm('Remove the test items the "Add test items" button made?\n\nOnly those rows go; anything edited since or billed stays and is listed.')) return;
+      rem.disabled = true;
+      const r = await A.call('removeTestData', { confirm: true });
+      rem.disabled = false;
+      if (!r.ok) return fill(out, el('p', { class: r.error.code === 'nothing_to_remove' ? 'muted small' : 'error', role: 'alert' }, r.error.code === 'nothing_to_remove' ? 'There are no test items to remove.' : errMsg(r.error)));
+      A.forceFresh();
+      const kept = r.data.kept || [];
+      fill(out, el('p', { class: 'small pos-ok', id: 'td-removed' }, 'Removed ' + counts(r.data.removed) + '.'),
+        kept.length ? el('ul', { class: 'plain small', id: 'td-kept' }, kept.map(k => el('li', {}, 'Kept ' + k.tab + ' ' + k.id + ': ' + k.why))) : null);
+    }, 'btn-ghost', { id: 'td-remove' });
+    return [el('h2', {}, 'Test data'), el('div', { class: 'card', id: 'td-card' },
+      el('p', { class: 'small' }, 'Sample items to try the Hub with, on your test accounts (they show the TEST chip and stay out of every business number). Nothing is emailed, texted or charged.'),
+      el('div', { class: 'grid2' }, add, rem), out)];
   }
 
   async function settings() {
@@ -2364,6 +2567,7 @@
       U.ybRefreshBlock ? U.ybRefreshBlock() : null,   // pass 26 (booking.js): Owner; no call until Dry run
       U.checklistSettingsBlock ? U.checklistSettingsBlock() : null,   // pass 25 (checklist.js): loads when opened
       shopBlock(r.data.shop || {}), marketingBlock(),
+      isOwner() ? testDataBlock() : null,   // pass 28: Test data (seed / remove)
       U.propIntel ? U.propIntel.settingsBlock(r.data.property_intel) : null,
       U.chemExportBlock ? U.chemExportBlock() : null,   // pass 10
       perfBox(),

@@ -35,9 +35,12 @@
     recipient_changed: 'Not sent: the client\'s email address changed. Open the recap again to check who it goes to',
     photos_changed: 'Not sent: the photos changed. Open the recap again to check them',
     uncertain: 'Held: an earlier send of this recap was interrupted and may have gone out. Check the Sent folder (a task was made)',
-    review_required: 'Not sent: open the recap to review it first', duplicate: 'Not sent: listed twice'
+    review_required: 'Not sent: open the recap to review it first', duplicate: 'Not sent: listed twice',
+    // pass 26c (Codex W5): every send carries the server's preview_ref from buildVisitRecap; a stale / unknown one -> the preview is built again
+    preview_changed: 'Not sent: the recap changed since you looked. Here it is again: check it, then send'
   };
-  const AGAIN = ['recipient_changed', 'photos_changed'];   // the row's preview is out of date: dropped, so the person looks again before sending
+  const AGAIN = ['recipient_changed', 'photos_changed', 'preview_changed', 'review_required'];
+  const REBUILD = ['preview_changed'];   // pass 26c: the row builds its preview again at once and shows it   // the row builds its preview again at once and shows it   // the row's preview is out of date: dropped, so the person looks again before sending
   const whyText = (r, to) => (WHY[r] || 'Not sent: ' + String(r || 'unknown reason').replace(/_/g, ' ')) + (to ? ' · ' + to : '');
 
   /* ---------- Dashboard card ---------- */
@@ -87,35 +90,57 @@
     const out = el('p', { class: 'small recap-out', id: 'ro-' + id, role: 'status', 'aria-live': 'polite' });
     if (st.outcome) sayOutcome(out, st.outcome);
     const sent = () => !!(st.outcome && (st.outcome.sent || st.outcome.blocked_reason === 'already_sent'));
+    // pass 26c (W5): Send stays off until this row's preview was built and shown (the server's preview_ref goes with the send)
+    const sync = () => { send.disabled = v.can_send === false || sent() || !st.reviewed || !st.preview || !st.preview.preview_ref || !!st.dirty; send.title = !st.reviewed && !sent() ? 'Open Preview first' : ''; };
     const send = btn('Send', async () => {
+      if (!st.reviewed || !st.preview) return sync();
       send.disabled = true; out.className = 'small recap-out muted'; out.textContent = 'Sending…'; out.dataset.state = 'sending';
       const r = await sendOne(v, st);
-      outcomeSeen(st, r); sayOutcome(out, r); send.disabled = sent();
+      outcomeSeen(st, r); sayOutcome(out, r);
       if (r && AGAIN.indexOf(r.blocked_reason) >= 0 && !prevBox.hidden) { prevBox.hidden = true; prev.setAttribute('aria-expanded', 'false'); }
-      li.dataset.reviewed = String(!!st.reviewed);
+      if (r && REBUILD.indexOf(r.blocked_reason) >= 0) { prevBox.hidden = false; prev.setAttribute('aria-expanded', 'true'); await drawPreview(prevBox, v, st, reviewed); }
+      li.dataset.reviewed = String(!!st.reviewed); sync();
       if (opts.onSent) opts.onSent();
-    }, 'btn-primary recap-send', { 'data-visit': id, 'aria-label': 'Send the recap to ' + v.client_name, disabled: v.can_send === false || sent() });
+    }, 'btn-primary recap-send', { 'data-visit': id, 'aria-label': 'Send the recap to ' + v.client_name });
+    const reviewed = () => { sync(); if (opts.onReviewed) opts.onReviewed(); };
     const prev = btn('Preview', () => {
       if (!prevBox.hidden) { prevBox.hidden = true; prev.setAttribute('aria-expanded', 'false'); return; }
-      prevBox.hidden = false; prev.setAttribute('aria-expanded', 'true'); drawPreview(prevBox, v, st, opts.onReviewed);
+      prevBox.hidden = false; prev.setAttribute('aria-expanded', 'true'); drawPreview(prevBox, v, st, reviewed);
     }, 'btn-ghost recap-prev', { 'data-visit': id, 'aria-expanded': 'false', 'aria-controls': prevBox.id });
     const li = el('li', { class: 'recap-row card' + (v.can_send === false && !st.outcome ? ' recap-off' : ''), 'data-visit': id, id: 'rr-' + id, 'data-reviewed': String(!!st.reviewed) },
-      el('div', { class: 'row between' }, el('strong', {}, v.client_name || ''), el('span', { class: 'muted small' }, v.done_at ? 'Done ' + fmtTime(v.done_at) : '')),
+      el('div', { class: 'row between' }, el('strong', {}, v.client_name || '', ' ', U.testChip(v)), el('span', { class: 'muted small' }, v.done_at ? 'Done ' + fmtTime(v.done_at) : '')),   // pass 28: TEST
       el('div', { class: 'muted small' }, [U.cleanTitle ? U.cleanTitle(v.title) : v.title, v.property_label].filter(Boolean).join(' · ')),
       el('div', { class: 'small recap-meta' }, (Number(v.photo_count) ? plural(Number(v.photo_count), 'photo') : 'No photos · crew note') + (v.to_masked ? ' · to ' + v.to_masked : '')),
       v.can_send === false ? el('p', { class: 'note small recap-why' }, whyText(v.why_not)) : null,
       el('div', { class: 'grid2 recap-acts' }, prev, send), prevBox, out);
-    if (opts.open) { prevBox.hidden = false; prev.setAttribute('aria-expanded', 'true'); drawPreview(prevBox, v, st, opts.onReviewed); }
+    sync();
+    if (opts.open) { prevBox.hidden = false; prev.setAttribute('aria-expanded', 'true'); drawPreview(prevBox, v, st, reviewed); }
     return li;
   }
   async function drawPreview(box, v, st, onReviewed) {
     if (!st.preview) {
       fill(box, el('p', { class: 'muted small' }, 'Building the recap…'));
       // pass 25b: always the server's current preview (address, photos) — never a saved copy of an older one
-      const r = await A.call('buildVisitRecap', { visit_id: v.visit_id });
+      const r = await A.call('buildVisitRecap', Object.assign({ visit_id: v.visit_id }, st.built ? { media_ids: st.sel.slice() } : {}, st.note.trim() ? { note: st.note.trim() } : {}));   // pass 26c: the choice already made
       if (!r.ok) return fill(box, errBox(r.error));
       setPreview(st, r.data);
     }
+    /* pass 26c (W5): the preview_ref covers exactly the photos chosen and the line; a change asks buildVisitRecap {visit_id, media_ids, note} again
+     * (after a short pause), and Send waits for the new preview_ref (st.dirty) */
+    let tmr = null, seqB = 0;
+    const rebuild = () => {
+      st.dirty = true; if (onReviewed) onReviewed();
+      clearTimeout(tmr);
+      tmr = setTimeout(async () => {
+        const my = ++seqB, r = await A.call('buildVisitRecap', Object.assign({ visit_id: v.visit_id, media_ids: st.sel.slice() }, st.note.trim() ? { note: st.note.trim() } : {}));
+        if (my !== seqB) return;
+        if (!r.ok) { toast(errMsg(r.error)); return; }
+        Object.assign(st.preview, { preview_ref: r.data.preview_ref, body_text: r.data.body_text, to_ref: r.data.to_ref || st.preview.to_ref, preview_expires_at: r.data.preview_expires_at });
+        st.dirty = false;
+        const bt = box.querySelector('.msg-preview'); if (bt && U.msgPreview) bt.replaceWith(U.msgPreview(r.data.body_text)); else if (bt) bt.textContent = r.data.body_text || '';
+        if (onReviewed) onReviewed();
+      }, 500);
+    };
     const p = st.preview, photos = p.photos || [];
     const count = el('p', { class: 'small', id: 'rpc-' + v.visit_id });
     const max = st.max || MAX_PHOTOS;
@@ -126,14 +151,14 @@
         if (i >= 0) st.sel.splice(i, 1);
         else if (st.sel.length >= (st.max || MAX_PHOTOS)) return toast((st.max || MAX_PHOTOS) + ' photos at most: leave one out first');
         else st.sel = photos.map(x => x.media_id).filter(x => x === m.media_id || st.sel.indexOf(x) >= 0);
-        b.setAttribute('aria-pressed', String(st.sel.indexOf(m.media_id) >= 0)); sayCount();
+        b.setAttribute('aria-pressed', String(st.sel.indexOf(m.media_id) >= 0)); sayCount(); rebuild();
       }, 'recap-ph', { 'data-media': m.media_id, 'aria-pressed': String(st.sel.indexOf(m.media_id) >= 0), 'aria-label': 'Photo ' + (k + 1) + ' of ' + photos.length });
       b.append(m.thumb ? el('img', { src: m.thumb, alt: '', loading: 'lazy', width: '160', height: '120', referrerpolicy: 'no-referrer', onerror: e => { e.currentTarget.remove(); } }) : el('span', { class: 'recap-ph-n' }, 'Photo ' + (k + 1)),
         el('span', { class: 'recap-ph-mark', 'aria-hidden': 'true' }, '✓'));
       return el('li', {}, b);
     });
     const note = el('textarea', { id: 'rn-' + v.visit_id, rows: '2', maxlength: '500', placeholder: 'e.g. We also cleared the gutters by the gate.' }, st.note || '');
-    note.addEventListener('input', () => { st.note = note.value; });
+    note.addEventListener('input', () => { st.note = note.value; rebuild(); });
     sayCount();
     fill(box, el('p', { class: 'small recap-subj' }, el('span', { class: 'muted' }, 'Subject: '), el('strong', {}, p.subject || '')),
       U.msgPreview ? U.msgPreview(p.body_text) : el('pre', { class: 'msg-preview' }, p.body_text || ''),
@@ -148,13 +173,14 @@
   // the server marks its default choice (photos[].chosen, the first max_photos); an older reply without it: the first 4
   function setPreview(st, d) {
     const ph = d.photos || [], max = Number(d.max_photos) || MAX_PHOTOS, marked = ph.some(p => typeof p.chosen === 'boolean');
-    st.preview = d; st.max = max; st.def = (marked ? ph.filter(p => p.chosen) : ph).slice(0, max).map(p => p.media_id); st.sel = st.def.slice();
+    st.preview = d; st.max = max; st.dirty = false; st.built = true; st.def = (Array.isArray(d.media_ids) ? d.media_ids : (marked ? ph.filter(p => p.chosen) : ph).map(p => p.media_id)).slice(0, max); st.sel = st.def.slice();
+    if (typeof d.note === 'string' && d.note && !st.note) st.note = d.note;
   }
   async function sendOne(v, st) {
-    const args = { visit_id: v.visit_id };
-    if (st.preview) args.media_ids = st.sel.slice();
+    const args = { visit_id: v.visit_id, media_ids: st.sel.slice() };
     if (st.note.trim()) args.note = st.note.trim();
-    if (st.preview && st.preview.to_ref) args.to_ref = st.preview.to_ref;   // pass 25b (U2): the address the person saw
+    args.to_ref = st.preview.to_ref || '';   // pass 25b (U2): the address the person saw
+    args.preview_ref = st.preview.preview_ref || '';   // pass 26c (W5): the server's reference to the preview shown (no client-set "reviewed")
     const r = await A.call('sendVisitRecap', args);
     return r.ok ? r.data : { sent: false, error: errMsg(r.error) };
   }
@@ -181,7 +207,7 @@
     const rows = r.data.visits || [], sum = el('p', { class: 'small', id: 'recap-sum', role: 'status', 'aria-live': 'polite' });
     const open = () => rows.filter(v => v.can_send !== false && !(stOf(v.visit_id).outcome && (stOf(v.visit_id).outcome.sent || stOf(v.visit_id).outcome.blocked_reason === 'already_sent')));
     // pass 25b (U6): only REVIEWED rows (their preview was opened) go; in chunks of 25, each with the photos left in, its line and its to_ref
-    const reviewedRows = () => open().filter(v => stOf(v.visit_id).reviewed && stOf(v.visit_id).preview);
+    const reviewedRows = () => open().filter(v => stOf(v.visit_id).reviewed && stOf(v.visit_id).preview && stOf(v.visit_id).preview.preview_ref && !stOf(v.visit_id).dirty);
     const hint = el('p', { class: 'small muted', id: 'recap-hint', role: 'status', 'aria-live': 'polite' });
     const all = btn('', async () => {
       const go = reviewedRows();
@@ -190,8 +216,8 @@
       all.disabled = true; fill(sum, 'Sending ' + plural(go.length, 'recap') + '…');
       for (let i = 0; i < go.length; i += BATCH) {
         const part = go.slice(i, i + BATCH);
-        const items = part.map(v => { const st = stOf(v.visit_id), it = { visit_id: v.visit_id, media_ids: st.sel.slice(), reviewed: true };
-          if (st.note.trim()) it.note = st.note.trim(); if (st.preview && st.preview.to_ref) it.to_ref = st.preview.to_ref; return it; });
+        const items = part.map(v => { const st = stOf(v.visit_id), it = { visit_id: v.visit_id, media_ids: st.sel.slice() };
+          if (st.note.trim()) it.note = st.note.trim(); it.to_ref = st.preview.to_ref || ''; it.preview_ref = st.preview.preview_ref || ''; return it; });   // pass 26c (W5)
         const res = await A.call('sendVisitRecaps', { items });
         if (!res.ok) part.forEach(v => { outcomeSeen(stOf(v.visit_id), { sent: false, error: errMsg(res.error) }); });
         else (res.data.results || []).forEach(x => { if (states[x.visit_id]) outcomeSeen(stOf(x.visit_id), x.error && !x.blocked_reason ? { sent: false, error: x.error } : x); });
@@ -199,7 +225,9 @@
       go.forEach(v => { const out = document.getElementById('ro-' + v.visit_id), s = document.querySelector('.recap-send[data-visit="' + v.visit_id + '"]'), o = stOf(v.visit_id).outcome;
         if (out && o) sayOutcome(out, o); if (s) s.disabled = !!(o && (o.sent || o.blocked_reason === 'already_sent'));
         const li = document.getElementById('rr-' + v.visit_id); if (li) li.dataset.reviewed = String(!!stOf(v.visit_id).reviewed);
-        if (!stOf(v.visit_id).preview) { const pb = document.getElementById('rp-' + v.visit_id), pr = document.querySelector('.recap-prev[data-visit="' + v.visit_id + '"]'); if (pb) pb.hidden = true; if (pr) pr.setAttribute('aria-expanded', 'false'); } });
+        if (!stOf(v.visit_id).preview) { const pb = document.getElementById('rp-' + v.visit_id), pr = document.querySelector('.recap-prev[data-visit="' + v.visit_id + '"]'); if (pb) pb.hidden = true; if (pr) pr.setAttribute('aria-expanded', 'false');
+          // pass 26c (W5): a stale preview is built again and shown, so the person looks again before sending
+          if (o && REBUILD.indexOf(o.blocked_reason) >= 0 && pr) pr.click(); } });
       summary(go);
     }, 'btn-primary', { id: 'recap-all' });
     const label = () => {
@@ -221,7 +249,7 @@
   async function oneRecap(id) {
     screen('Send recap', el('p', { class: 'muted' }, 'Building the recap…'));
     const st = stOf(id);
-    const r = await A.fetchFor('buildVisitRecap', { visit_id: id });
+    const r = await A.call('buildVisitRecap', { visit_id: id });   // pass 26c (W5): always the server's current preview and its preview_ref
     if (!r.ok) return screen('Send recap', errBox(r.error), link('‹ Visit', '#/visit/' + encodeURIComponent(id), 'btn btn-ghost'));
     const d = r.data;
     if (!st.preview) setPreview(st, d);

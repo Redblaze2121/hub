@@ -198,7 +198,7 @@
       ai ? btn('Draft reply (AI)', async () => { const r = await A.call('draftReply', { inbox_id: it.inbox_id }); if (!r.ok) return fill(out, errBox(r.error)); reloadInbox(st); }, 'btn-ghost') : null)
       : el('div', { class: 'row' }, btn('Reopen', () => act('setInboxStatus', { status: 'New' }, 'Back in New'), 'btn-ghost btn-sm'));
     return el('li', { class: 'card inbox-item', 'data-id': it.inbox_id },
-      el('div', { class: 'row between' }, el('strong', {}, it.name || it.client_name || it.from || '(unknown)'), chip(it.channel || it.kind)),
+      el('div', { class: 'row between' }, el('strong', {}, it.name || it.client_name || it.from || '(unknown)'), el('span', {}, U.testChip ? U.testChip(it) : null, chip(it.channel || it.kind))),   // pass 28: TEST
       el('div', { class: 'muted small' }, [when(it.received_at), it.from, it.subject].filter(Boolean).join(' · ')),
       it.client_id ? el('div', { class: 'small' }, 'Client: ', link(it.client_name || it.client_id, '#/client/' + encodeURIComponent(it.client_id))) : null,
       el('p', { class: 'snippet' }, it.snippet || ''),
@@ -221,7 +221,7 @@
     stage.setAttribute('aria-label', 'Stage');
     stage.addEventListener('change', () => up({ patch: { stage: stage.value } }, 'Moved to ' + STAGE_LABEL[stage.value]));
     return el('li', { class: 'card fu-card' + (f.overdue ? ' overdue' : ''), 'data-id': f.fu_id },
-      el('div', { class: 'row between' }, link(f.client_name || f.client_id, '#/client/' + encodeURIComponent(f.client_id)), chip(f.type || 'Other')),
+      el('div', { class: 'row between' }, link(f.client_name || f.client_id, '#/client/' + encodeURIComponent(f.client_id)), el('span', {}, U.testChip ? U.testChip(f) : null, chip(f.type || 'Other'))),   // pass 28: TEST
       el('div', { class: 'small' + (f.overdue ? ' late' : ' muted') }, 'Due ' + (f.due || '—') + (f.overdue ? ' (late)' : '') + (f.owner_name ? ' · ' + f.owner_name : '')),
       f.outcome === 'NoAnswer' ? el('div', { class: 'small muted' }, 'Last try sent, no answer yet: archives itself in 14 days unless they reply.') : null,
       f.next_step ? el('div', { class: 'small' }, 'Next: ' + f.next_step) : null,

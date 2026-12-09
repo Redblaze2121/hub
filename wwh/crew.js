@@ -117,6 +117,8 @@
     // pass 27 (techplus.js): a Tech+ adds a job from here (search client -> property -> what -> when -> for whom); a plain Tech never sees it
     const addJob = U.isCrew() && U.crewAddJobButton ? U.crewAddJobButton() : null;
     if (addJob) head.push(addJob);
+    // pass 28 (Part 1): "Change order" when the Owner turned "Reorder own route" on for this person (today, own stops; setRouteOrder)
+    if (U.isCrew() && U.can('reorder_route') && today.date === U.me().today && stops.filter(x => !isTask(x)).length > 1) head.push(btn('Change order', e => { e.stopPropagation(); reorderSheet(today); }, 'btn-ghost', { id: 'route-reorder' }));
     const routeLinks = legs.map(l => ext(legs.length > 1 ? 'Open route in Maps (stops ' + l.from + '–' + l.to + ')' : 'Open whole route in Maps', l.url, 'btn btn-sage'));
     if (!stops.length) return screen('Route', head, r.note || null, el('p', { class: 'muted' }, 'No stops today.'), btn('Refresh', refresh, 'btn-ghost'));
     // pass 16: the shared row (U.vrow, same as the office Day / Week / Routing lists): title + client · address over the whole width,
@@ -132,6 +134,27 @@
     screen('Route', head, r.note || null, U.routeFromHere(stops, shownStatus), routeLinks, body, moreBlock(today), btn('Refresh', refresh, 'btn-ghost'),
       U.crewWaitBlock ? U.crewWaitBlock() : null);   // pass 25: read-only "Waiting for our crew" (loads when opened)
     if (U.geoSample) U.geoSample();   // pass 11: one position read for the distances (clocked in, permission already given)
+  }
+
+  /* Pass 28 (Part 1): the crew's own route order. A sheet with the stops and ↑ / ↓ on each; Save -> setRouteOrder {date, visit_ids} (needs a
+   * connection; the server allows only the person's own stops, today or tomorrow, with the switch on). */
+  function reorderSheet(snap) {
+    const list = snap.stops.slice(), msg = el('p', { class: 'muted small', id: 'ro-msg', 'aria-live': 'polite' }), ol = el('ol', { class: 'plain route-edit', id: 'ro-list' });
+    const mv = (i, d) => { const j = i + d; if (j < 0 || j >= list.length) return; const t = list[i]; list[i] = list[j]; list[j] = t; draw(); const b = ol.querySelector('[data-ro="' + list[j].visit.visit_id + '"][data-dir="' + (d < 0 ? 'up' : 'down') + '"]'); if (b) b.focus(); };
+    const draw = () => ol.replaceChildren(...list.map((x, i) => el('li', { 'data-vid': x.visit.visit_id }, el('span', { class: 'stop-num' }, String(i + 1)),
+      el('span', { class: 'stop-main' }, isTask(x) ? x.visit.title || 'Task' : stopTitle(x)),
+      el('span', { class: 'arrows' }, btn('↑', () => mv(i, -1), 'btn-ghost arrow', { 'data-ro': x.visit.visit_id, 'data-dir': 'up', disabled: i === 0, 'aria-label': 'Move up: ' + stopTitle(x) }),
+        btn('↓', () => mv(i, 1), 'btn-ghost arrow', { 'data-ro': x.visit.visit_id, 'data-dir': 'down', disabled: i === list.length - 1, 'aria-label': 'Move down: ' + stopTitle(x) })))));
+    const save = btn('Save order', async () => {
+      save.disabled = true; msg.textContent = 'Saving…';
+      const r = await A.call('setRouteOrder', { date: snap.date, visit_ids: list.map(x => x.visit.visit_id) });
+      save.disabled = false;
+      if (!r.ok) { msg.textContent = r.error && (r.error.code === 'network' || /^network/.test(A.errText(r.error))) ? 'Saving needs a connection.' : errMsg(r.error); return; }
+      U.closeSheet(); toast('Route order saved'); A.forceFresh(); refresh();
+    }, 'btn-primary', { id: 'ro-save' });
+    draw();
+    U.openSheet('reorder', 'form-sheet', el('h2', {}, 'Change the order'), el('p', { class: 'muted small' }, 'Your stops today, top to bottom.'), ol, msg,
+      el('div', { class: 'grid2' }, save, btn('Cancel', () => U.closeSheet(), 'btn-ghost', { id: 'ro-cancel' })));
   }
 
   /* ---------- pass 20 (L4): a route cut at the server's reply cap ----------
@@ -172,7 +195,7 @@
     const st = shownStatus(s.visit), t = stopTitle(s), b = [];
     if (['Planned', 'Moved', 'Skipped', 'Paused'].indexOf(st) >= 0) b.push(btn(st === 'Paused' ? 'Resume' : 'Start', () => quickTap(s, 'visit_start'), 'btn-sage', { 'aria-label': (st === 'Paused' ? 'Resume: ' : 'Start: ') + t, 'data-act': 'start' }));
     if (st === 'InProgress' || st === 'Paused') b.push(btn('Done', () => quickTap(s, 'visit_done'), 'btn-primary', { 'aria-label': 'Done: ' + t, 'data-act': 'done' }));
-    if (['Planned', 'Moved', 'InProgress', 'Paused'].indexOf(st) >= 0) b.push(btn('Skip…', e => { e.stopPropagation(); skipSheet(s); }, 'btn-ghost', { 'aria-label': 'Skip: ' + t, 'data-act': 'skip' }));
+    if (['Planned', 'Moved', 'InProgress', 'Paused'].indexOf(st) >= 0 && U.can('skip_visit')) b.push(btn('Skip…', e => { e.stopPropagation(); skipSheet(s); }, 'btn-ghost', { 'aria-label': 'Skip: ' + t, 'data-act': 'skip' }));
     return b.length ? el('div', { class: 'quick' }, b) : null;
   }
   /* Pass 24 (BUILD_BRIEF_PASS24 Part 2): a stop whose property has no map position (stop.has_position false) gets no arrival prompt. On
@@ -212,7 +235,7 @@
   }
   function skipSheet(s) {
     U.openSheet('skip', 'form-sheet', el('h2', {}, 'Skip — why?'), el('p', { class: 'muted small' }, stopTitle(s)),
-      el('div', { class: 'grid2', id: 'skip-sheet' }, SKIP_REASONS.map(([k, label]) => btn(label, () => quickTap(s, 'visit_skip', { reason: k }), 'btn-amber'))),
+      ...U.skipPicker('qs', (k, note) => quickTap(s, 'visit_skip', Object.assign({ reason: k }, note ? { note } : {}))),   // pass 28 (C)
       btn('Cancel', () => U.closeSheet(), 'btn-ghost'));
   }
 
@@ -298,7 +321,7 @@
     };
     const closeBtn = () => btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost');
     const showSkip = () => { panel.hidden = false; panel.replaceChildren(el('h2', {}, 'Skip — why?'),
-      el('div', { class: 'grid2' }, SKIP_REASONS.map(([k, label]) => btn(label, () => act('visit_skip', 'Skipped', { reason: k }), 'btn-amber'))), closeBtn());
+      ...U.skipPicker('js', (k, note) => act('visit_skip', 'Skipped', Object.assign({ reason: k }, note ? { note } : {}))), closeBtn());   // pass 28 (C)
       panel.querySelector('button').focus(); };
     const showNote = () => {
       const ta = el('textarea', { id: 'note', rows: '4', maxlength: '1000' });
@@ -327,9 +350,13 @@
       !task && stopMaps(s) ? ext('Open in Maps', stopMaps(s), 'btn btn-ghost') : null,
       p.access_notes ? el('div', { class: 'card' }, el('h2', {}, 'Access'), el('p', {}, p.access_notes)) : null,
       otw,
+      // pass 28 (Part 1): call / text the client, only when the Owner turned "Call / text the client" on for this person (the server then sends client_phone)
+      !task && U.isCrew() && U.can('see_client_phone') && /^\d{10}$/.test(String(s.client_phone || '')) ? el('div', { class: 'grid2', id: 'job-contact' },
+        el('a', { href: 'tel:+1' + s.client_phone, class: 'btn btn-ghost', id: 'job-call' }, 'Call ' + (s.client_name || 'client')),
+        el('a', { href: 'sms:+1' + s.client_phone, class: 'btn btn-ghost', id: 'job-text' }, 'Text ' + (s.client_name || 'client'))) : null,
       // pass 25: the visit checklist (when one matches this visit), right above the job notes; a photo item opens the photo panel below
       task || !U.checklistCard ? null : U.checklistCard({ visit_id: v.visit_id, data: s.checklist,
-        photo: (item, onSaved) => { panel.hidden = false; photoPanel(panel, refs, again, closeBtn(), { onSaved, title: 'Photo: ' + item.label }); panel.scrollIntoView && panel.scrollIntoView({ block: 'center' }); } }),
+        photo: !U.can('add_photos_notes') ? null : (item, onSaved) => { panel.hidden = false; photoPanel(panel, refs, again, closeBtn(), { onSaved, title: 'Photo: ' + item.label }); panel.scrollIntoView && panel.scrollIntoView({ block: 'center' }); } }),
       el('div', { class: 'card' }, el('h2', {}, 'Job notes'), checklist.length ? el('ul', {}, checklist.map(t => el('li', {}, t))) : el('p', { class: 'muted' }, 'Nothing listed.')),
       // pass 17: the office's photos, videos and notes for this property (site visits included); nothing drawn when there are none
       task || !U.mediaGallery ? null : U.mediaGallery(s.property_media || [], { id: 'job-gallery', empty: null, total: s.property_media_total, propertyId: p.property_id || v.property_id, crew: true }),
@@ -339,10 +366,11 @@
         btn('Done', () => act('visit_done', 'Done'), 'btn-primary', { id: 'job-done', disabled: st === 'Done' }),
         // pass 16 (Yardbook pattern): leave the job without finishing it; the sheet asks "Mark complete?" first
         st === 'InProgress' ? btn('Clock out (not finished)', e => { e.stopPropagation(); clockOutSheet(s, act, again); }, 'btn-ghost', { id: 'job-clockout' }) : null,
-        btn('Skip…', showSkip, 'btn-amber', { disabled: st === 'Done' }),
-        btn('Photo', showPhoto, 'btn-ghost'),
-        U.videoPanel ? btn('Video', showVideo, 'btn-ghost', { id: 'job-video' }) : null,
-        btn('Note…', showNote, 'btn-ghost'),
+        // pass 28 (Part 1): Skip / Photo / Video / Note follow the person's switches (the server refuses them too when off)
+        U.can('skip_visit') ? btn('Skip…', showSkip, 'btn-amber', { disabled: st === 'Done', id: 'job-skip' }) : null,
+        U.can('add_photos_notes') ? btn('Photo', showPhoto, 'btn-ghost', { id: 'job-photo' }) : null,
+        U.can('add_photos_notes') && U.videoPanel ? btn('Video', showVideo, 'btn-ghost', { id: 'job-video' }) : null,
+        U.can('add_photos_notes') ? btn('Note…', showNote, 'btn-ghost', { id: 'job-note' }) : null,
         task || !U.chemForm ? null : btn('Log application', () => U.chemForm(panel, { visit_id: v.visit_id }, again), s.treatment ? 'btn-sage' : 'btn-ghost', { id: 'job-chem' }),
         // pass 11: a robot mower or irrigation controller at this stop -> log an event for it (Robots.gs; needs a connection)
         task || !U.robotForm || !((s.robots || []).length || (s.irrigation || []).length) ? null
@@ -407,7 +435,7 @@
   function otherRow(s, i, action) {
     const v = s.visit;
     return el('li', { class: 'claim-row' + (isTask(s) ? ' stop-task' : '') },
-      el('span', { class: 'num' }, String(i + 1)),
+      el('span', { class: 'stop-num' }, String(i + 1)),
       el('span', { class: 'stop-main' }, el('strong', {}, stopTitle(s)), el('span', { class: 'stop-sub' }, isTask(s) ? 'Task' : (stopSub(s) || 'No address')),
         el('span', { class: 'crew-tag' }, crewName(v))),
       action || pill(v));

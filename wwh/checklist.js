@@ -170,7 +170,7 @@
       } else if (item.type === 'photo') {
         const has = !isEmpty('photo', v), up = isPendingPhoto(v);
         li.append(el('div', { class: 'ckl-l' }, item.label, req),
-          btn(up ? '✓ Photo taken (uploading) · take another' : has ? '✓ Photo added · take another' : 'Take photo', () => o.photo(item, async ev => { if (ev && ev.event_id) { change(item, PENDING + ev.event_id); mark(); } }),
+          !o.photo ? el('p', { class: 'muted small' }, has ? '✓ Photo added' : 'Photos are off for you (ask the owner).') : btn(up ? '✓ Photo taken (uploading) · take another' : has ? '✓ Photo added · take another' : 'Take photo', () => o.photo(item, async ev => { if (ev && ev.event_id) { change(item, PENDING + ev.event_id); mark(); } }),
             has ? 'btn-ghost ckl-photo' : 'btn-sage ckl-photo', { id: 'ckl-' + item.id, 'data-has': String(has), 'data-uploading': String(up) }));
       }
       mark();

@@ -252,19 +252,57 @@
         !busy && !cols.length ? el('p', { class: 'muted' }, 'Nothing changes here.') : null));
   }
   const willDelete = d => { const v = (Array.isArray(d && d.tabs) ? d.tabs : []).find(x => x && x.tab === 'Visits'); return v && Array.isArray(v.will_delete) ? v.will_delete : []; };
-  const delCount = d => (d && d.totals && d.totals.visits_deleted !== undefined ? num(d.totals.visits_deleted) : willDelete(d).length);
+  const delCount = d => (d && d.will_delete_total !== undefined ? num(d.will_delete_total) : d && d.totals && d.totals.visits_deleted !== undefined ? num(d.totals.visits_deleted) : willDelete(d).length);
+  const delRow = v => el('li', { 'data-id': v.visit_id }, [v.date, v.client, v.title, v.visit_id].filter(Boolean).join(' · '));
+  /* pass 26c: the complete delete list. The dry run carries the first page (100); "Show all N" pages importRefresh {report: true, run_id, list:
+   * 'will_delete', offset, limit: 500} until next_offset is null, so every visit that will be deleted can be read before Apply. */
+  function delPager(d, ul, id) {
+    const total = delCount(d), have = () => ul.children.length;
+    if (!d.run_id || have() >= total) return null;
+    const b = btn('Show all ' + total, async () => {
+      b.disabled = true;
+      let off = have();
+      while (off !== null && off < total) {
+        b.textContent = 'Loading… ' + have() + ' of ' + total;
+        const r = await A.call('importRefresh', { report: true, run_id: d.run_id, list: 'will_delete', offset: off, limit: 500 });
+        if (!r.ok) { b.disabled = false; b.textContent = 'Show all ' + total; return toast(errMsg(r.error)); }
+        (r.data.items || []).forEach(v => ul.append(delRow(v)));
+        off = r.data.next_offset === null || r.data.next_offset === undefined ? null : Number(r.data.next_offset);
+      }
+      b.remove();
+      const said = document.getElementById(id + '-del-count'); if (said) said.textContent = 'All ' + have() + ' listed.';
+    }, 'btn-ghost btn-sm', { id: id + '-del-more' });
+    return b;
+  }
+  // pass 26c: "2026 visits by month: in the file / in the plan" (year_check), months the plan has fewer than the file marked
+  function yearTable(yc, id) {
+    if (!yc || !Array.isArray(yc.months) || !yc.months.length) return null;
+    const short = {}; (yc.short || []).forEach(x => { short[x.month] = 1; });
+    const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], mm = m => M[Number(String(m).slice(5, 7)) - 1] || m;
+    return el('div', { id: id + '-year' }, el('h3', {}, (yc.year || '') + ' visits by month: in the file / in the plan'),
+      el('div', { class: 'tablewrap' }, el('table', { class: 'tbl', id: id + '-year-tbl' },
+        el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Month'), el('th', { scope: 'col', class: 'num' }, 'In the file'), el('th', { scope: 'col', class: 'num' }, 'In the plan'))),
+        el('tbody', {}, yc.months.map(x => el('tr', { class: short[x.month] ? 'low' : false, 'data-month': x.month }, el('td', {}, mm(x.month)), el('td', { class: 'num' }, String(num(x.file))),
+          el('td', { class: 'num' }, String(num(x.plan_yardbook !== undefined ? x.plan_yardbook : x.plan_all)) + (short[x.month] ? ' ⚠' : ''))))),
+        el('tfoot', {}, el('tr', {}, el('td', {}, 'Total'), el('td', { class: 'num' }, String(num(yc.file_total))), el('td', { class: 'num' }, String(num(yc.plan_yardbook_total !== undefined ? yc.plan_yardbook_total : yc.plan_all_total))))))),
+      yc.note ? el('p', { class: 'small' + (yc.complete === false ? ' note' : ' muted'), id: id + '-year-note' }, String(yc.note)) : null);
+  }
   function report(d, id) {
     const tabs = Array.isArray(d.tabs) ? d.tabs : [], t = totals(d), keep = Array.isArray(d.keep_list) ? d.keep_list : [], warns = Array.isArray(d.warnings) ? d.warnings : [];
     const wd = willDelete(d), nDel = delCount(d);
     const links = pick(d, 'portal_links_replaced', 'links_replaced'), backup = d.backup_file_id || (d.header && d.header.backup) || '', rg = d.regenerate || null;
+    const delUl = el('ul', { class: 'plain small', id: id + '-del-list' }, wd.map(delRow));
     return el('div', { id, class: 'yb-report' },
+      // pass 26c: the plain promise first
+      el('p', { class: 'note', id: id + '-notice' }, /^Nothing will be emailed, texted or charged/.test(String(d.notice || '')) ? String(d.notice) : 'Nothing will be emailed, texted or charged.'),
       el('p', { id: id + '-sum' }, el('strong', {}, sumText(t)), ' · ' + t.unchanged + ' the same'),
       backup ? kv('Backup of the data sheet', el('span', { id: id + '-backup' }, String(backup))) : el('p', { class: 'muted small' }, 'A full backup of the data sheet is taken before anything is applied.'),
       d.header && d.header.last_import_stamp ? kv('Last import', isFinite(Date.parse(d.header.last_import_stamp)) ? U.fmtWhen(d.header.last_import_stamp) : String(d.header.last_import_stamp)) : null,
       el('div', { id: id + '-tabs' }, tabs.map(x => tabRow(x, id))),
       links ? el('p', { class: 'small', id: id + '-links' }, plural(links, 'client page link') + ' replaced: the email changed in Yardbook (the new link goes with the next invoice email).') : null,
       nDel || wd.length ? el('details', { id: id + '-del', class: 'yb-del' }, el('summary', {}, el('strong', {}, plural(nDel, 'planned visit') + (d.dry_run === false ? ' deleted' : ' will be deleted')),
-        ' (they no longer fit their rule)'), el('ul', { class: 'plain small' }, wd.map(v => el('li', { 'data-id': v.visit_id }, [v.date, v.client, v.title, v.visit_id].filter(Boolean).join(' · '))))) : null,
+        ' (they no longer fit their rule)'), el('p', { class: 'muted small', id: id + '-del-count' }, wd.length < nDel ? 'Showing ' + wd.length + ' of ' + nDel + '.' : 'All ' + nDel + ' listed.'), delUl, delPager(d, delUl, id)) : null,
+      yearTable(d.year_check, id),
       rg && typeof rg === 'object' && (num(rg.rules) || num(rg.inserted) || num(rg.updated)) ? el('p', { class: 'small', id: id + '-regen' }, 'Planned visits: ' + num(rg.inserted) + ' added, ' + num(rg.updated) + ' changed, ' + num(rg.removed_planned) + ' removed for ' + plural(num(rg.rules), 'changed rule') + '; ' + num(rg.held_protected) + ' done or hand-edited kept.') : null,
       warns.length ? el('ul', { class: 'plain', id: id + '-warn' }, warns.map(w => el('li', { class: 'note small' }, String(w)))) : null,
       el('p', { class: 'muted small' }, 'Rows no longer in Yardbook are listed, never deleted. Hub edits kept: changed in the Hub by a person after the first import; the Hub value stays.'),
@@ -304,11 +342,20 @@
         el('p', { class: 'muted small' }, String(d.note || 'Resume continues from the saved plan; nothing is done twice.')),
         d.dry_run_id ? btn('Resume', () => apply(null, d.dry_run_id), 'btn-amber', { id: 'yb-resume' }) : null);
     }
+    // pass 26c: the apply stopped because the Hub changed after the dry run (status 'drift'): what changed, in plain words; no Resume
+    function drawDrift(x) {
+      const dr = (x && x.drift) || {}, cols = (dr.columns || []).map(c => (c.column || '') + ': was "' + show(c.planned_on) + '", now "' + show(c.now) + '"').join('; ');
+      const what = [dr.why, cols, dr.tab && dr.id ? '(' + dr.tab + ' ' + dr.id + ')' : ''].filter(Boolean).join(' ') || String((x && x.message) || 'a row the plan changes');
+      fill(res, el('p', { class: 'error', id: 'yb-state', 'data-state': 'drift', role: 'alert' }, 'Something changed in the Hub after the dry run: ' + what + '. Nothing else was changed. Run a new dry run.'),
+        btn('Dry run again', () => dry.click(), 'btn-primary', { id: 'yb-redry' }));
+      const a = document.getElementById('yb-apply'); if (a) a.remove();
+    }
     // Done ONLY on status apply_done (a dry report, or an older reply without a status, is never shown as the applied result)
     function settle(d, backup) {
       const st = d && d.status;
       if (st === 'apply_done') { drawDone(Object.assign({ backup_file_id: backup }, d)); toast('Yardbook refresh applied'); return; }
       if (st === 'apply_failed') { drawFailed(d, d.backup_file_id || backup); return; }
+      if (st === 'drift') { drawDrift(d); return; }
       drawRunning(d || {}, (d && d.backup_file_id) || backup); follow(d && d.run_id && st !== 'dry_done' ? d.run_id : runId, (d && d.backup_file_id) || backup);
     }
     let runId = '';
@@ -333,6 +380,7 @@
       dry.disabled = false;
       if (!r.ok) {
         if (b) b.disabled = false;
+        if (r.error && (r.error.status === 'drift' || r.error.drift || (Array.isArray(r.error.changed) && r.error.changed.indexOf('drift') >= 0))) { if (b) b.remove(); return drawDrift(r.error); }
         if (r.error && r.error.code === 'plan_stale') {
           if (b) b.remove();
           return fill(res, el('p', { class: 'error', id: 'yb-stale', role: 'alert' }, 'Not applied: ' + errMsg(r.error)), btn('Dry run again', () => dry.click(), 'btn-primary', { id: 'yb-redry' }));

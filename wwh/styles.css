@@ -112,7 +112,7 @@ main { padding: 16px; max-width: 720px; margin: 0 auto; outline: none; }
 .stop { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 0; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; }
 .stop-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .stop-main strong { overflow-wrap: anywhere; }
-.num { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--green); color: var(--white); display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.stop-num { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--green); color: var(--white); display: flex; align-items: center; justify-content: center; font-weight: 700; }
 .queue li, .plain li, .log li { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .queue li.rej { border-left: 4px solid var(--red); padding-left: 8px; }
 
@@ -160,7 +160,7 @@ select, input[type=date] { width: 100%; font: inherit; padding: 10px 12px; min-h
 .grid3 .btn { padding: 8px 4px; font-size: .92rem; }
 .grid2.tight { align-items: center; }
 .sched-title { text-align: center; flex: 1; }
-.stop-task .num { background: var(--sage); color: var(--ink); }
+.stop-task .stop-num { background: var(--sage); color: var(--ink); }
 .week-day h2 a { text-decoration: none; }
 /* Month grid */
 .month-head, .month { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
@@ -285,8 +285,13 @@ input[type=number], input[type=email] { width: 100%; font: inherit; padding: 10p
 .tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .tbl th, .tbl td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .tbl .num { text-align: right; white-space: nowrap; }
+/* pass 28 (owner: "a bunch of circles" on Timesheets / P4P / Analysis at 1280+): the route stop-number bubble was the class .num (34 px green circle,
+   display:flex) and ~35 numeric table cells (td.num / th.num) carry the class num too, so they rendered as a column of green circles. The bubble is
+   .stop-num now; .num means only "numeric column". */
+th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tbl tfoot td.num { font-weight: 700; }
 .tbl tfoot td { font-weight: 700; border-bottom: 0; }
-.tbl tr.low td { background: #fcefec; }
+.tbl tr.low td { background: #fff4dc; }   /* pass 28: a light amber row tint (was pink), the row also says why in words */
 .sortbtn { border: 0; background: none; padding: 4px 0; min-height: 44px; font: inherit; font-weight: 700; color: var(--green); cursor: pointer; text-align: inherit; }
 .pin { width: 44px; min-height: 44px; margin: 0; padding: 0; font-size: 1.1rem; filter: grayscale(1); opacity: .55; }
 .pin.pinned { filter: none; opacity: 1; background: #eef5ec; border-color: var(--sage); }
@@ -510,7 +515,7 @@ body.crew-view .avatar { border-color: var(--amber); }
 .vrow { padding: 2px 0; }
 .vrow-in { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; }
 .vrow .vrow-link { display: flex; align-items: flex-start; gap: 12px; min-width: 0; min-height: 56px; padding: 10px 0 6px; border-bottom: 0; color: var(--ink); text-decoration: none; }
-.vrow .vrow-link .num { margin-top: 1px; }
+.vrow .vrow-link .stop-num { margin-top: 1px; }
 .vrow-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .vrow-t { font-size: 1.02rem; line-height: 1.3; overflow-wrap: break-word; }
 .vrow-cli { font-weight: 700; }
@@ -813,3 +818,87 @@ details.lazy[open] > summary { margin-bottom: 8px; }
 .lead-acts .btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .merge-hits .btn-pick { width: 100%; }
 .newlead-sheet input[type=tel] { width: 100%; font: inherit; padding: 10px 12px; min-height: var(--tap); border: 2px solid var(--line); border-radius: 10px; }
+
+/* ---------- pass 28: back arrow (top bar), permissions Advanced, invoice Cancel / Delete / Refund, TEST chip ---------- */
+.backbtn { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 44px; min-height: 48px; padding: 0 6px; margin: 0 2px 0 -4px;
+  border: 0; border-radius: 10px; background: transparent; color: var(--white); font: inherit; font-size: 2rem; line-height: 1; cursor: pointer; }
+.backbtn:hover { background: rgba(255,255,255,.1); }
+.backbtn span { transform: translateY(-2px); }
+@media (max-width: 480px) { body.role-crew .backbtn { min-width: 32px; padding: 0 2px; font-size: 1.8rem; } }
+.chip-test { background: #fde8e4; color: #8a2414; border: 1px solid #c2412d; font-weight: 700; letter-spacing: .04em; }
+.perm-adv { margin: 4px 0 8px; }
+.perm-adv > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; color: var(--green); }
+.perm-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.perm-row .perm-t { min-width: 0; flex: 1; }
+.perm-row .perm-t strong { display: block; }
+.perm-row .perm-t .muted { display: block; font-size: .85rem; }
+.perm-row .perm-ctl { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.perm-row .perm-ctl .btn { width: auto; margin: 0; min-width: 72px; }
+.perm-row .perm-ctl a, .perm-row .perm-ctl .linkbtn { font-size: .85rem; }
+.perm-custom { color: var(--amber); font-weight: 700; }
+.linkbtn { background: none; border: 0; padding: 6px 2px; min-height: 32px; color: var(--green); text-decoration: underline; font: inherit; cursor: pointer; }
+.inv-danger { margin-top: 6px; }
+.inv-danger .btn[aria-disabled="true"] { opacity: .5; }
+.why-not { margin: 2px 0 8px; }
+.confirm-box { border: 2px solid var(--amber); border-radius: 12px; padding: 10px 12px; margin: 8px 0; background: #fffaf0; }
+.confirm-box .confirm-what { font-weight: 700; margin: 0 0 4px; }
+.refund-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* pass 28: Analysis sub-tabs and horizontal bars (no circle charts); label left, bar, amount right; readable at 390 and 1280 */
+.an-tabs { margin: 6px 0 4px; }
+.an-range { margin: 4px 0 10px; }
+.an-range > summary { min-height: 40px; display: flex; align-items: center; cursor: pointer; color: var(--muted); }
+.hbars { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 4px; }
+.hbar { display: grid; grid-template-columns: minmax(64px, 9.5rem) minmax(60px, 1fr) 10.5rem; align-items: center; gap: 8px; min-height: 30px; }
+.hbar-l { font-weight: 600; overflow-wrap: anywhere; line-height: 1.2; }
+.hbar-tag { display: block; font-weight: 400; font-size: .78rem; color: var(--muted); }
+.hbar-track { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 22px; background: var(--grey); border-radius: 4px; overflow: hidden; }
+.hbar-fill { display: block; height: 14px; border-radius: 4px; background: var(--green); }
+.hbar-fill.hbar-ly { height: 6px; background: #8c978b; }
+.hbar-fill.hbar-yb { background: var(--sage); }
+.hbar-fill.hbar-hub, .hbar-fill.hbar-cur, .hbar-fill.hbar-done { background: var(--green); }
+.hbar-fill.hbar-skip { background: var(--amber); }
+.hbar-fill.hbar-open { background: var(--red); }
+.hbar-v { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+.hbar-vs { display: block; font-weight: 400; font-size: .78rem; color: var(--muted); }
+.key-cur { background: var(--green); } .key-ly { background: #8c978b; }
+.an-owed { margin: 14px 0 6px; font-size: 1.05rem; }
+.an-owed-link { font-weight: 700; }
+table.an-jobs td { vertical-align: top; }
+table.an-jobs tr.flagged td:first-child { box-shadow: inset 3px 0 0 var(--amber); }
+.an-recent { white-space: nowrap; }
+.an-recent a { display: block; min-height: 28px; line-height: 28px; }
+.an-flag { white-space: nowrap; margin: 2px 0; }
+.aging-cell { text-decoration: none; color: var(--ink); }
+a.aging-cell:hover { border-color: var(--green); }
+@media (max-width: 420px) { .hbar { grid-template-columns: minmax(56px, 5rem) minmax(40px, 1fr) 8.6rem; gap: 6px; font-size: .92rem; } }
+/* pass 28: Schedule header on a PC (>= 900 px): two compact rows. Row 1: the date (prominent), Day / Week / Month / Routing, Today, the crew filter.
+   Row 2: the actions (Waitlist, One list / By crew, Rain day, Push day, Add …, Season). Below 900 px nothing changes (touch sizes, More ▾ on a phone). */
+.sched-break { display: none; }
+@media (min-width: 900px) {
+  .sched-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 2px 0 8px; }
+  .sched-head .sched-bar, .sched-head .sched-more, .sched-head .sched-today-crew, .sched-head .day-acts { display: contents; }
+  .sched-head .sched-date { order: 1; flex: 0 1 auto; margin: 0; gap: 4px; }
+  .sched-head .sched-date .sched-title { font-size: 1.25rem; min-width: 0; padding: 0 4px; white-space: nowrap; }
+  .sched-head .sched-bar > .seg4 { order: 2; display: inline-flex; width: auto; gap: 0; }
+  .sched-head .sched-today { order: 3; }
+  .sched-head .sched-crew { order: 4; }
+  .sched-head .sched-crew select { min-height: 32px; padding: 2px 6px; width: auto; max-width: 150px; font-size: .9rem; }
+  .sched-head .sched-bar > .seg4 .btn { padding: 3px 8px; }
+  .sched-head .sched-break { display: block; order: 5; flex-basis: 100%; height: 0; }
+  .sched-head .sched-wait { order: 6; margin: 0; }
+  .sched-head #day-view { order: 7; display: inline-flex; width: auto; margin: 0; }
+  .sched-head .day-acts > * { order: 8; }
+  .sched-head .btn { min-height: 32px; padding: 3px 10px; font-size: .9rem; width: auto; margin: 0; border-width: 1.5px; }
+  .sched-head .seg4 .btn, .sched-head #day-view .btn { border-radius: 0; }
+  .sched-head .seg4 .btn:first-child, .sched-head #day-view .btn:first-child { border-radius: 8px 0 0 8px; }
+  .sched-head .seg4 .btn:last-child, .sched-head #day-view .btn:last-child { border-radius: 0 8px 8px 0; }
+  .sched-head .sched-more-btn { display: none; }
+}
+/* pass 28: the tip helper (U.tip): a styled tooltip on desktop hover / keyboard focus; touch gets a long-press toast instead */
+@media (hover: hover) and (pointer: fine) {
+  .has-tip { position: relative; }
+  .has-tip:hover::after, .has-tip:focus-visible::after { content: attr(data-tip); position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(-50%); z-index: 20;
+    width: max-content; max-width: 280px; white-space: normal; text-align: left; padding: 6px 9px; border-radius: 8px; background: var(--ink); color: var(--white);
+    font-size: .8rem; font-weight: 400; line-height: 1.3; letter-spacing: 0; text-transform: none; box-shadow: 0 4px 14px rgba(0,0,0,.2); pointer-events: none; }
+}
+.hbar-vs { white-space: normal; }

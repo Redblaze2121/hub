@@ -180,7 +180,7 @@
   }
   function drawBtn(b) {
     const c = navWait(), n = c ? Number(c.open) || 0 : null;
-    fill(b, el('span', {}, 'Waiting' + (n === null ? '' : ' (' + n + ')')), badgeOf(c));
+    fill(b, el('span', {}, 'Waitlist' + (n === null ? '' : ' (' + n + ')')), badgeOf(c));   // pass 28: "Waitlist (N)" (was Waiting)
     b.setAttribute('aria-label', 'Waiting jobs' + (n === null ? '' : ': ' + n + ' open') + (c && c.overdue ? ', ' + c.overdue + ' overdue' : '') + (c && c.due_soon ? ', ' + c.due_soon + ' due soon' : ''));
   }
   /** The phone's More ▾ button carries the overdue + due-soon number (the Waiting button is inside More there). */
@@ -194,7 +194,7 @@
   }
   /** ctx = {date, crew, reload}. */
   function waitButton(panel, ctx) {
-    const b = btn('Waiting', () => {
+    const b = btn('Waitlist', () => {
       if (!panel.hidden && panel.dataset.kind === 'wait') { panel.hidden = true; panel.dataset.kind = ''; b.setAttribute('aria-expanded', 'false'); return; }
       openPanel(panel, ctx, b);
     }, 'btn-ghost wait-btn', { id: 'wait-btn', 'aria-expanded': 'false', 'aria-controls': 'wait-box' });

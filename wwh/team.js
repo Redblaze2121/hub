@@ -11,6 +11,8 @@
   'use strict';
   const U = window.WWHApp, { A, el, btn, link, chip, toast, screen, money, kv, errMsg, ymdAdd, dow, fmtTime } = U;
   const isOwner = () => U.me().role === 'Owner';
+  // pass 28 (owner change 2026-12-09 07:11): Office sees P4P (runs, previews: read-only) unless the Owner turned "See P4P" off for them
+  const seesP4P = () => isOwner() || (U.me().role === 'Office' && U.can('see_p4p'));
   const fill = (node, ...kids) => node.replaceChildren(...kids.flat(3).filter(k => k !== null && k !== undefined && k !== false && k !== ''));
   const errBox = e => el('p', { class: 'error', role: 'alert' }, errMsg(e));
   const sel = (id, opts, value) => el('select', { id }, opts.map(o => { const [v, t] = Array.isArray(o) ? o : [o, o]; return el('option', { value: v, selected: String(v) === String(value) || false }, t); }));
@@ -26,7 +28,7 @@
   const PAY_TYPES = [['P4P', 'P4P (pay for performance)'], ['Hourly', 'Hourly'], ['Salary', 'Salary (not in P4P runs)']];
 
   function tabs(cur) {
-    const items = [['people', 'People'], ['timesheets', 'Timesheets']].concat(isOwner() ? [['p4p', 'P4P']] : []).concat([['equipment', 'Equipment']]);
+    const items = [['people', 'People'], ['timesheets', 'Timesheets']].concat(seesP4P() ? [['p4p', 'P4P']] : []).concat([['equipment', 'Equipment']]);
     const seg = el('div', { class: 'seg' + (items.length === 3 ? ' seg3' : ''), role: 'group', 'aria-label': 'Team', id: 'team-tabs' },
       items.map(([k, t]) => link(t, '#/team/' + k, 'btn btn-toggle' + (k === cur ? ' on' : ''))));
     // hub merge: Activity (with Undo) from Team; pass 16: Team is a top-level tab for the Owner too
@@ -35,7 +37,7 @@
   function team(args) {
     const sub = args[0] || 'people';
     if (sub === 'timesheets') return timesheets(args.slice(1));
-    if (sub === 'p4p') return isOwner() ? p4p(args.slice(1)) : screen('Team', tabs(''), el('p', { class: 'muted' }, 'P4P is Owner only.'));
+    if (sub === 'p4p') return seesP4P() ? p4p(args.slice(1)) : screen('Team', tabs(''), el('p', { class: 'muted' }, 'P4P is turned off for you (ask the owner).'));
     if (sub === 'equipment') return equipment();
     return people(args.slice(1));
   }
@@ -56,11 +58,14 @@
   function drawPeople(r, open) {
     if (!r.ok) return screen('Team', tabs('people'), errBox(r.error));
     const owner = isOwner(), def = r.data.default_rate_bp || 4000, list = r.data.employees || [];
+    permHelp = {}; (r.data.perms_registry || []).forEach(P => { permHelp[P.key] = P.help || ''; });
     const editing = open === 'new' ? {} : list.find(e => e.employee_id === open) || null;
-    const row = e => { const sw = owner && e.role === 'Crew' ? levelSwitch(e, open) : null; return el('li', { class: sw ? 'stop-row emp-row' : false }, el('a', { class: 'stop', href: '#/team/people/' + encodeURIComponent(e.employee_id), 'aria-label': 'Edit ' + e.name },
+    const row = e => { const sw = owner && e.role === 'Crew' ? levelSwitch(e, open) : null, adv = owner && Array.isArray(e.perms) && e.perms.length ? permBlock(e) : null;
+      const wrap = (...k) => (adv ? el('li', { class: 'emp-li', 'data-emp': e.employee_id }, el('div', { class: sw ? 'stop-row emp-row' : false }, ...k.slice(0, -1)), adv) : el('li', { class: sw ? 'stop-row emp-row' : false, 'data-emp': e.employee_id }, ...k.slice(0, -1)));
+      return wrap(el('a', { class: 'stop', href: '#/team/people/' + encodeURIComponent(e.employee_id), 'aria-label': 'Edit ' + e.name },
       el('span', { class: 'stop-main' }, el('strong', {}, e.name), el('span', { class: 'muted' }, [e.role, e.crew, e.email].filter(Boolean).join(' · ')),
-        owner ? el('span', { class: 'muted small' }, payLine(e, def)) : null,
-        e.callbacks_30d || e.callbacks_season ? el('span', { class: 'muted small emp-slips' + (e.callbacks_30d >= 2 ? ' over-budget' : '') }, 'Callbacks: ' + U.slipText(e)) : null), chip(e.active ? 'Active' : 'Inactive')), sw); };   // pass 14 E; pass 27: the Tech / Tech+ switch
+        seesP4P() ? el('span', { class: 'muted small emp-pay' }, payLine(e, def)) : null,   // pass 28: Office reads pay with See P4P on
+        e.callbacks_30d || e.callbacks_season ? el('span', { class: 'muted small emp-slips' + (e.callbacks_30d >= 2 ? ' over-budget' : '') }, 'Callbacks: ' + U.slipText(e)) : null), chip(e.active ? 'Active' : 'Inactive')), sw, adv); };   // pass 14 E; pass 27: the Tech / Tech+ switch; pass 28: Advanced
     screen('Team', tabs('people'), editing ? personForm(editing, def, owner) : null,
       owner && !editing ? link('Add person', '#/team/people/new', 'btn btn-primary') : null,
       el('ul', { class: 'plain stops', id: 'emp-list' }, list.map(row)),
@@ -77,12 +82,51 @@
       const r = await A.call('updateEmployee', { employee_id: e.employee_id, patch: { crew_level: lv } });
       b.disabled = false;
       if (!r.ok) return toast(errMsg(r.error));
-      toast(e.name + ' is now ' + (lv === 'TechPlus' ? 'Tech+' : 'Tech'));
+      const kept = Number(r.data.perm_overrides_kept) || 0;   // pass 28: personal switches stay when the preset changes
+      toast(e.name + ' is now ' + (lv === 'TechPlus' ? 'Tech+' : 'Tech') + (kept ? ' · ' + kept + ' custom setting' + (kept === 1 ? '' : 's') + ' kept' : ''));
       people(open ? [open] : []);
     };
     const b = (lv, t) => btn(t, ev => set(lv, ev.currentTarget), 'btn-toggle btn-sm', { 'aria-pressed': String(cur === lv), 'data-level': lv, 'aria-label': e.name + ': ' + t });
     return el('div', { class: 'seg lvl-switch', role: 'group', 'aria-label': 'Permission set for ' + e.name, 'data-emp': e.employee_id }, b('Tech', 'Tech'), b('TechPlus', 'Tech+'));
   }
+  /* Pass 28 (Part 1): per-person switches, Owner only, behind a collapsed "Advanced" on the person's row (listEmployees perms: [{key, label,
+   * preset, override, value}], perms_registry for the help text). One tap flips a switch -> updateEmployee {employee_id, patch: {perm_overrides:
+   * {key: true|false}}}; "Reset to preset" sends {key: null}. The block redraws from the reply in place (it stays open; no reload).
+   * Money for crew (other than their own scorecard) and anything Owner-only are never switches. */
+  const permOpen = {};
+  let permHelp = {};
+  function permBlock(e) {
+    const box = el('details', { class: 'perm-adv', id: 'adv-' + e.employee_id, 'data-emp': e.employee_id, open: !!permOpen[e.employee_id] });
+    box.addEventListener('toggle', () => { permOpen[e.employee_id] = box.open; });
+    let perms = e.perms;
+    const draw = () => {
+      const n = perms.filter(x => x.override !== null && x.override !== undefined).length;
+      fill(box, el('summary', { id: 'adv-sum-' + e.employee_id }, 'Advanced', n ? el('span', { class: 'perm-custom' }, ' · ' + n + ' custom') : null),
+        el('p', { class: 'muted small' }, 'Switches for ' + e.name + ' only. "Preset" is what ' + (e.role === 'Crew' ? (e.crew_level === 'TechPlus' ? 'Tech+' : 'Tech') : e.role) + ' gets by default.'),
+        perms.map(x => {
+          const custom = x.override !== null && x.override !== undefined, help = permHelp[x.key] || '';
+          const flip = btn(x.value ? 'On' : 'Off', ev => set({ [x.key]: !x.value }, ev.currentTarget, x.label + (x.value ? ' off' : ' on')), 'btn-toggle btn-sm',
+            { 'aria-pressed': String(!!x.value), 'data-perm': x.key, 'aria-label': x.label + ' for ' + e.name + ': ' + (x.value ? 'on' : 'off') + '. Tap to turn ' + (x.value ? 'off' : 'on') });
+          return el('div', { class: 'perm-row', 'data-perm-row': x.key },
+            el('span', { class: 'perm-t' }, el('strong', {}, x.label), help ? el('span', { class: 'muted' }, help) : null,
+              el('span', { class: 'muted', 'data-preset': x.key }, 'Preset: ' + (x.preset ? 'on' : 'off') + (custom ? ' · ' : ''), custom ? el('span', { class: 'perm-custom' }, 'custom') : null)),
+            el('span', { class: 'perm-ctl' }, flip, custom ? btn('Reset to preset', ev => set({ [x.key]: null }, ev.currentTarget, x.label + ' back to preset'), 'linkbtn', { 'data-reset': x.key }) : null));
+        }));
+    };
+    const set = async (ov, b, said) => {
+      b.disabled = true;
+      const r = await A.call('updateEmployee', { employee_id: e.employee_id, patch: { perm_overrides: ov } });
+      b.disabled = false;
+      if (!r.ok) return toast(errMsg(r.error));
+      perms = r.data.perms || perms; e.perms = perms;
+      toast(e.name + ': ' + said);
+      draw();
+      const f = box.querySelector('[data-perm="' + Object.keys(ov)[0] + '"]'); if (f) f.focus();
+    };
+    draw();
+    return box;
+  }
+
   function personForm(e, def, owner) {
     const isNew = !e.employee_id, msg = el('div', { 'aria-live': 'polite' });
     const f = {
@@ -159,7 +203,7 @@
     const people = d.employees.filter(e => e.role === 'Crew' || d.days.some(x => x.employee_id === e.employee_id) || e.employee_id === emp);
     const pick = sel('ts-emp', [['', 'Everyone']].concat(people.map(e => [e.employee_id, e.name])), emp);
     pick.addEventListener('change', () => go(mon, pick.value));
-    const cell = (id, day) => { const x = d.days.find(z => z.employee_id === id && z.date === day); return x ? hrs(x.paid_minutes) + (x.open ? '*' : '') + (x.edited ? '✎' : '') : ''; };
+    const cell = (id, day) => { const x = d.days.find(z => z.employee_id === id && z.date === day); return x ? hrs(x.paid_minutes) + (x.open ? '*' : '') + (x.edited ? '✎' : '') : '—'; };   // pass 28: an empty day says "—"
     const total = id => hrs(d.days.filter(z => z.employee_id === id).reduce((t, z) => t + z.paid_minutes, 0));
     const shown = emp ? people.filter(e => e.employee_id === emp) : people;
     const grid = el('div', { class: 'tablewrap' }, el('table', { class: 'tbl', id: 'ts-grid' },
@@ -288,7 +332,7 @@
       warn.length ? el('details', { class: 'p4p-warn', id: 'p4p-warn' }, el('summary', {}, warn.length + ' thing(s) to check'),
         el('ul', {}, warn.slice(0, 40).map(w => el('li', {}, [w.date, w.visit_id, w.employee_id].filter(Boolean).join(' · ') + ': ' + w.text)))) : null,
       (d.excluded || []).length ? el('p', { class: 'muted small' }, 'Not in runs: ' + d.excluded.map(x => x.name + ' (' + x.why + ')').join(', ')) : null,
-      d.people.length ? [field('Note', note), msg, create] : null));
+      d.people.length && isOwner() ? [field('Note', note), msg, create] : null));
   }
   async function runPage(id) {
     screen('P4P run', tabs('p4p'), el('p', { class: 'muted' }, 'Loading…'));
@@ -305,6 +349,7 @@
     if (run.status === 'Draft') actions.push(act('Approve', 'approveP4PRun', 'Approve ' + run.run_id + ' (' + money(run.total_cents) + ')? You get a summary email.'));
     if (run.status === 'Approved') actions.push(act('Mark paid', 'markP4PPaid', 'Mark ' + run.run_id + ' paid? Do this after payroll is done (the Hub does not pay anyone).'));
     if (run.status === 'Draft' || run.status === 'Approved') actions.push(act('Void', 'voidP4PRun', 'Void ' + run.run_id + '? Its days can then be run again.', 'btn-amber', () => ({ reason: 'voided in the app' })));
+    if (!isOwner()) actions.length = 0;   // pass 28: Office sees runs; the Owner approves / pays / voids
     screen('P4P run', tabs('p4p'), el('div', { class: 'card', id: 'run-head' },
       el('div', { class: 'row between' }, el('strong', {}, run.run_id + ' · ' + run.period_from + ' to ' + run.period_to), chip(run.status)),
       kv('Total', money(run.total_cents)), kv('Created by', run.created_by), kv('Approved', run.approved_at ? fmtTime(run.approved_at) + ' ' + String(run.approved_at).slice(0, 10) + ' · ' + run.approved_by : ''),

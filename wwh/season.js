@@ -70,7 +70,7 @@
 
   function ruleRow(x, o, where) {
     const box = el('div', { class: 'panel', hidden: true, id: 'rd-panel-' + x.rule_id });
-    const datesBtn = live(x) ? btn('Dates', () => { if (!box.hidden) { box.hidden = true; return; } box.hidden = false; datesForm(box, x, o); },
+    const datesBtn = live(x) && U.can('season_tools') ? btn('Dates', () => { if (!box.hidden) { box.hidden = true; return; } box.hidden = false; datesForm(box, x, o); },
       'btn-ghost btn-sm', { id: 'rd-btn-' + x.rule_id, 'aria-controls': box.id, 'aria-label': 'Change the start or end date of ' + x.title }) : null;
     return el('li', { 'data-rule': x.rule_id, id: 'rule-' + x.rule_id },
       el('div', { class: 'row between' }, el('strong', {}, x.title), el('span', { class: 'row rule-tail' }, chip(live(x) ? 'Active' : 'Ended'), datesBtn)),

@@ -48,6 +48,7 @@
     }, 'btn-ghost btn-sm', { 'data-keep': cid, 'aria-label': name + ' looks right: keep as a lead' }) : null;
     const book = kind === 'pipe' ? btn('Book site visit', () => (U.bookVisitSheet ? U.bookVisitSheet({ client_id: cid, client_name: name, onBooked: reload })
       : U.siteVisitSheet && U.siteVisitSheet({ client_id: cid, client_name: name }, reload)), 'btn-ghost btn-sm', { 'data-lead-book': cid }) : null;
+    if (!U.can('manage_leads')) return el('div', { class: 'lead-box', 'data-lead': cid }, el('div', { class: 'row lead-head' }, chipOn ? aiChip() : null, el('span', { class: 'muted small' }, 'Lead')));   // pass 28: Leads switch off
     const merge = btn('Merge into…', () => mergePanel(panel, cid, name, out, reload), 'btn-ghost btn-sm', { 'data-merge': cid, 'aria-label': 'Merge ' + name + ' into another client' });
     return el('div', { class: 'lead-box', 'data-lead': cid },
       el('div', { class: 'row lead-head' }, chipOn ? aiChip() : null, el('span', { class: 'muted small' }, 'Lead' + (byAgent(it) ? ' · added by ' + String(it.created_by).replace(/^agent:/, 'AI key ') : ''))),
@@ -129,7 +130,7 @@
       out, el('div', { class: 'grid2' }, save, btn('Close', closeSheet, 'btn-ghost', { id: 'nl-close' })));
     f.name.focus();
   }
-  const newLeadButton = done => (office() ? btn('New lead', () => newLeadSheet(done), 'btn-ghost btn-sm', { id: 'lead-new' }) : null);
+  const newLeadButton = done => (office() && U.can('manage_leads') ? btn('New lead', () => newLeadSheet(done), 'btn-ghost btn-sm', { id: 'lead-new' }) : null);
 
   Object.assign(U, { leadBlock, newLeadSheet, newLeadButton });
 })();

@@ -1,7 +1,7 @@
 {
  "name": "Wright Way Hub",
  "description": "Wright Way Landscaping CRM (schedule, clients, visits, estimates, invoices, team). Calls run with an agent key: the key's role (ReadOnly, Office or Owner) and scopes decide which of these tools work. No tool approves, sends, bills, pays, voids or texts anything.",
- "schema_version": "2.19.0",
+ "schema_version": "2.20.0",
  "generated_by": "tools/gen_mcp.js from apps-script/Api.gs API_FNS (do not edit by hand)",
  "transport": "stdio (tools/mcp-bridge/index.js or docs/mcp/wwh-mcp.js), env WWH_API_URL + WWH_AGENT_KEY",
  "tools": [
@@ -175,7 +175,7 @@
   },
   {
    "name": "bookSiteVisit",
-   "description": "Book a site visit in an open slot found by findOpenTimes: makes the estimate site visit (and the calendar copy), assigned to the estimator. The slot is checked again at booking: if someone took it meanwhile the reply is error slot_taken (ask findOpenTimes again). Never contacts the client: a person sends the confirmation. Agents: slot_check must stay true. {client_id, property_id, start (yyyy-MM-ddTHH:mm local, from a slot), duration_min?, note? (what the visit is for)} -> {visit, calendar_event, slot} [writes]",
+   "description": "Book a site visit in an open slot found by findOpenTimes: makes the estimate site visit (and the calendar copy), assigned to the estimator. The slot is checked again at booking: if someone took it meanwhile the reply is error slot_taken (ask findOpenTimes again). Never contacts the client: a person sends the confirmation. Agents: slot_check must stay true. Agents: the time must start at least ESTIMATE_PREP_MIN (15) minutes plus the drive there from now (too_soon names the earliest start). A time within ESTIMATE_AGENT_APPROVAL_HOURS (18 h) is booked directly ONLY with instructed_by (owner | office) and instruction_note (what the person asked, a few words): set instructed_by only when a person told you to make this booking, never on your own initiative or for a web-form request. Without it the reply is {pending_approval: true, approval_id} and a person approves it in the app. allow_outside_hours: true (only with instructed_by) books outside the working hours; double-booking is always refused. The assigned estimator is notified (Hub task + text or email: reply notified); the client never is. {client_id, property_id, start (yyyy-MM-ddTHH:mm local, from a slot), duration_min?, note? (what the visit is for), instructed_by?, instruction_note?, allow_outside_hours?} -> {visit, calendar_event, slot, notified?} | {pending_approval, approval_id, message} [writes]",
    "roles": [
     "Office",
     "Owner"
@@ -241,6 +241,19 @@
    }
   },
   {
+   "name": "cancelSiteVisit",
+   "description": "Cancel a booked site visit (Planned or Moved): status Cancelled with the reason, the calendar copy removed. Never contacts the client: the reply's tell_client says what the office should tell them. Agents: within ESTIMATE_AGENT_APPROVAL_HOURS of its start only with instructed_by + instruction_note (set only when a person told you to cancel it), else {pending_approval, approval_id}; the estimator is notified. {visit_id, reason, instructed_by?, instruction_note?} -> {visit, calendar_old, notified?, client_notified: false, tell_client} | {pending_approval, approval_id, message} [writes]",
+   "roles": [
+    "Office",
+    "Owner"
+   ],
+   "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "changeRuleFrequency",
    "description": "Change a recurring rule's frequency from a date (new rule). {rule_id, frequency, from} [writes]",
    "roles": [
@@ -281,19 +294,6 @@
    }
   },
   {
-   "name": "createInvoice",
-   "description": "Make an invoice by hand; it is always Held for the Owner. {client_id, lines, note?} [writes]",
-   "roles": [
-    "Office",
-    "Owner"
-   ],
-   "mutates": true,
-   "inputSchema": {
-    "type": "object",
-    "additionalProperties": true
-   }
-  },
-  {
    "name": "deleteAgreement",
    "description": "Delete a Draft estimate. {agreement_id} [writes]",
    "roles": [
@@ -320,19 +320,6 @@
    }
   },
   {
-   "name": "editInvoiceLines",
-   "description": "Replace the lines of a draft invoice. {invoice_id, lines} [writes]",
-   "roles": [
-    "Office",
-    "Owner"
-   ],
-   "mutates": true,
-   "inputSchema": {
-    "type": "object",
-    "additionalProperties": true
-   }
-  },
-  {
    "name": "estimateProperty",
    "description": "Parcel turf estimate for a property. {property_id, reset?} [writes]",
    "roles": [
@@ -347,7 +334,7 @@
   },
   {
    "name": "findOpenTimes",
-   "description": "Find times the estimator is free near a property: open site-visit slots (best fit = least added driving, then earliest) that respect the work hours, the buffer, the drive from the previous commitment and to the next, the lead time and the per-day cap; reads the Hub schedule and the Google Calendars the Hub can see. Each slot: start, end (ISO), date, time, drive_before_min, drive_after_min, before {title, ends} | null, after {title, starts} | null, day_count. Pass a slot's start to bookSiteVisit. {property_id? | address?, duration_min? (default 45), from? (yyyy-MM-dd), to? (<= 21 days on), employee_id?, limit? (<= 12)} -> {employee_id, employee_name, duration_min, slots, more, notes} [read only]",
+   "description": "Find times the estimator is free near a property: open site-visit slots (best fit = least added driving, then earliest) that respect the work hours, the buffer, the drive from the previous commitment and to the next, the lead time and the per-day cap; reads the Hub schedule and the Google Calendars the Hub can see. Each slot: start, end (ISO), date, time, drive_before_min, drive_after_min, before {title, ends} | null, after {title, starts} | null, day_count. Pass a slot's start to bookSiteVisit. For moving a booked site visit pass for_visit_id: that visit does not block its own slot and its property, length and estimator are the defaults (then rebookSiteVisit). {property_id? | address?, duration_min? (default 45), from? (yyyy-MM-dd), to? (<= 21 days on), employee_id?, limit? (<= 12), for_visit_id?} -> {employee_id, employee_name, duration_min, slots, more, notes} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -389,8 +376,10 @@
   },
   {
    "name": "getAnalysis",
-   "description": "Revenue, crew weeks, profitability, budget attainment, CPL/CAC. Owner. {from?, to?} [read only]",
+   "description": "Analysis: revenue by month / year, money owed, jobs (budget vs actual), sales KPIs and cost per lead, visit outcomes; page builds one sub-tab. Owner / Office; labour-cost and pay figures only for the Owner or Office with P4P access (null otherwise, always null for Office keys). {page?: overview|jobs|sales|visits, from?, to?} [read only]",
    "roles": [
+    "ReadOnly",
+    "Office",
     "Owner"
    ],
    "mutates": false,
@@ -1310,6 +1299,19 @@
   {
    "name": "rainDay",
    "description": "Skip a day for rain and make makeups; the reply carries wait_fill_count (waiting jobs that fit the freed crews that day). {date, crew?} [writes]",
+   "roles": [
+    "Office",
+    "Owner"
+   ],
+   "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "rebookSiteVisit",
+   "description": "Move a booked site visit (estimate visit) to another time and / or give it to another estimator, under the same rules as bookSiteVisit: the new start must be a slot findOpenTimes would offer that estimator (call findOpenTimes with for_visit_id so the visit does not block itself; working hours, breaks, busy wherever they are assigned, calendars, drive time, lead time, daily cap). Replaces the calendar copy. Never contacts the client: the reply's tell_client says what the office should tell them. Agents: the time must start at least ESTIMATE_PREP_MIN (15) minutes plus the drive there from now (too_soon names the earliest start). A time within ESTIMATE_AGENT_APPROVAL_HOURS (18 h) is booked directly ONLY with instructed_by (owner | office) and instruction_note (what the person asked, a few words): set instructed_by only when a person told you to make this change, never on your own initiative or for a web-form request. Without it the reply is {pending_approval: true, approval_id} and a person approves it in the app. allow_outside_hours: true (only with instructed_by) books outside the working hours; double-booking is always refused. The assigned estimator is notified (Hub task + text or email: reply notified); the client never is. (The approval window counts the current time and the new one.) Errors: slot_taken, too_soon, validation. {visit_id, start? (yyyy-MM-ddTHH:mm local, from a slot; default: keep the time), estimator_id? (employee id; default: keep), duration_min?, reason?, instructed_by?, instruction_note?, allow_outside_hours?} -> {visit, changed {from {date, time, estimator_id, duration_min}, to {...}}, calendar, notified?, client_notified: false, tell_client} | {pending_approval, approval_id, message} [writes]",
    "roles": [
     "Office",
     "Owner"
