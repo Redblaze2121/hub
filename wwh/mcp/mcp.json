@@ -500,7 +500,7 @@
   },
   {
    "name": "getInvoice",
-   "description": "One invoice: lines, totals, visits, payments, timeline. {invoice_id, include_deleted?} (a Deleted invoice is not_found; include_deleted: true = Owner only, read-only, from the Deleted invoices list). Also refund_pending_cents, payable_online / not_payable_online_why, discount_eligible_methods [read only]",
+   "description": "One invoice: lines, totals, visits, payments, timeline. {invoice_id, include_deleted?} (a Deleted invoice is not_found; include_deleted: true = Owner only, read-only, from the Deleted invoices list). Also refund_pending_cents, payable_online / not_payable_online_why, discount_eligible_methods, settle_pending ({since, count, why} while Stripe's payment is not confirmed) [read only]",
    "roles": [
     "ReadOnly",
     "Office",
