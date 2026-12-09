@@ -134,13 +134,15 @@
   // Turn-by-turn Maps links for stops in order (at most 11 per link, so a long day becomes legs; each leg starts where the
   // last one ended). Stops with no address or lat/lng (Tasks) are left out. Shared by crew Route and owner Routing.
   const MAPS_LEG = 11;
-  function routeLegs(stops) {
-    const pts = stops.map(s => place(s.property)).filter(Boolean), legs = [];
-    if (!pts.length) return legs;
+  // pass 27: ends {start, end} ('lat,lng' or '') = a Tech+'s own start / end place, put before the first stop and after the last (stop numbers unchanged)
+  function routeLegs(stops, ends) {
+    const sp = stops.map(s => place(s.property)).filter(Boolean), st = (ends && ends.start) || '', en = (ends && ends.end) || '', legs = [];
+    if (!sp.length) return legs;
+    const pts = (st ? [st] : []).concat(sp, en ? [en] : []), off = st ? 1 : 0, n = sp.length;
     if (pts.length === 1) return [{ from: 1, to: 1, url: 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(pts[0]) }];
     for (let i = 0; i < pts.length - 1; i += MAPS_LEG - 1) {
       const leg = pts.slice(i, i + MAPS_LEG), mid = leg.slice(1, -1);
-      legs.push({ from: i + 1, to: i + leg.length, url: 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(leg[0]) +
+      legs.push({ from: Math.max(1, i + 1 - off), to: Math.min(n, i + leg.length - off), url: 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(leg[0]) +
         '&destination=' + encodeURIComponent(leg[leg.length - 1]) + (mid.length ? '&waypoints=' + mid.map(encodeURIComponent).join('|') : '') + '&travelmode=driving' });
     }
     return legs;
@@ -162,6 +164,13 @@
    * ROUTE_BATCH stops still to do (not Done / Skipped) in route order, ending at the shop (Settings SHOP_* when the server sends it, else the
    * batch's last stop). Google takes about ten points a link, so a long day goes in batches: once those are Done the button offers the next. */
   const ROUTE_BATCH = 9, NOT_LEFT = ['Done', 'Skipped', 'Cancelled'];
+  // pass 27: a Tech+'s own start / end place ('lat,lng'; '' = not set: the shop), from whoAmI route_places {start, end} ({lat, lng, label, from:
+  // 'own' | 'shop'}); only an own place changes the links (the shop stays as before: Settings SHOP_*)
+  function myPlace(k) {
+    if (!me || me.role !== 'Crew') return '';
+    const p = me.route_places && me.route_places[k], ok = v => v !== '' && v !== null && v !== undefined && isFinite(Number(v));
+    return p && p.from === 'own' && ok(p.lat) && ok(p.lng) ? Number(p.lat) + ',' + Number(p.lng) : '';
+  }
   function shopPlace() {
     const b = bootSettings();
     if (b.SHOP_LAT && b.SHOP_LNG) return b.SHOP_LAT + ',' + b.SHOP_LNG;
@@ -171,7 +180,7 @@
     const left = stops.filter(s => s.visit && s.visit.kind !== 'Task' && NOT_LEFT.indexOf(statusOf ? statusOf(s.visit) : s.visit.status) < 0 && place(s.property));
     if (!left.length) return null;
     const total = stops.filter(s => s.visit && s.visit.kind !== 'Task' && place(s.property)).length, batch = left.slice(0, ROUTE_BATCH), done = total - left.length;
-    const shop = shopPlace(), pts = batch.map(s => place(s.property)), dest = shop || pts[pts.length - 1], way = shop ? pts : pts.slice(0, -1);
+    const shop = myPlace('end') || shopPlace(), pts = batch.map(s => place(s.property)), dest = shop || pts[pts.length - 1], way = shop ? pts : pts.slice(0, -1);
     const label = 'Route from here' + (left.length > ROUTE_BATCH || done ? ' (stops ' + (done + 1) + '–' + (done + batch.length) + ' of ' + total + ')' : '');
     const url = o => 'https://www.google.com/maps/dir/?api=1' + (o ? '&origin=' + encodeURIComponent(o) : '') + '&destination=' + encodeURIComponent(dest) +
       (way.length ? '&waypoints=' + way.map(encodeURIComponent).join('|') : '') + '&travelmode=driving';
@@ -305,6 +314,8 @@
       !crewUi() ? el('a', { href: '#/season', class: 'btn btn-ghost', id: 'menu-season' }, 'Season') : null,
       // pass 25 (checklist.js): the visit checklist templates, Owner + Office (Settings is Owner only)
       !crewUi() && U.officeScreens.checklists ? el('a', { href: '#/checklists', class: 'btn btn-ghost', id: 'menu-checklists' }, 'Checklists') : null,
+      // pass 27 (techplus.js): a Tech+ sets their own start / end place (a plain Tech never sees it)
+      isCrew() && me.caps && me.caps.set_route_places === true && U.routePlacesSheet ? btn('My start / end place', () => U.routePlacesSheet(), 'btn-ghost', { id: 'menu-places' }) : null,
       !isCrew() ? btn(crewView ? 'Back to office' : 'Crew view', () => setCrewView(!crewView), crewView ? 'btn-primary' : 'btn-ghost', { id: 'menu-crewview', 'aria-pressed': String(crewView) }) : null,
       link('Queue details', '#/sync', 'btn btn-ghost'), btn('Sign out', signOut, 'btn-ghost', { id: 'menu-signout' }));
   }
@@ -527,7 +538,7 @@
   const OFFICE_TABS = [['#/dashboard', 'Dashboard', '', 'dash'], ['#/inbox', 'Inbox', 'nav-wide', 'inbox'], ['#/schedule', 'Schedule'], ['#/clients', 'Clients'], ['#/estimates', 'Estimates'],
     ['#/invoices', 'Invoices'], ['#/approvals', 'Approvals', '', 'approvals'], ['#/team', 'Team']];
   const TAB_OF = { stop: 'job', photo: 'job', today: 'schedule', visit: 'schedule', client: 'clients', property: 'clients', measure: 'clients', estimate: 'estimates', invoice: 'invoices',
-    pipeline: 'inbox', tasks: 'inbox', recon: 'invoices', activity: 'team', season: 'schedule', recaps: 'dashboard' };
+    pipeline: 'inbox', tasks: 'inbox', recon: 'invoices', activity: 'team', season: 'schedule', recaps: 'dashboard', crewjobs: 'dashboard' };
   U.crewScreens = U.crewScreens || {};
   U.officeScreens = U.officeScreens || {};
   /* ---------- pass 16: nav badges from nav_counts (bootstrap on open; getNavCounts every NAV_TTL_MS on a timer, never on a screen open) ---------- */
@@ -709,6 +720,7 @@
     const d = r.data;
     if (d.nav_counts) setNavCounts(d.nav_counts);   // pass 16: the badges ride on bootstrap
     if (d.settings) setBootSettings(d.settings);   // pass 16: WORK_DAYS (Move ▾, Push day), SHOP_* (Route from here)
+    if (d.me && d.me.role === 'Crew') store.set('crewItems', Array.isArray(d.crew_items) ? JSON.stringify(d.crew_items) : '');   // pass 27: Add job names (Tech+; no prices)
     setOutbound(d.outbound_mode !== undefined ? d : d.settings);   // pass 19: the outbound guard (test / live)
     await Q.kvSet('me', Object.assign({}, d.me, { principal: A.principal() }));   // pass 19 (H8): the snapshot says whose it is
     if (d.today && d.me.role === 'Crew') {
@@ -716,7 +728,7 @@
     }
     if (d.timesheet && d.me.role === 'Crew') { serverMins = d.timesheet.total_minutes; drawClock(); }
     if (!known) return;
-    const same = ['role', 'crew', 'today', 'name', 'employee_id'].every(k => String(known[k] || '') === String(d.me[k] || ''));
+    const same = ['role', 'crew', 'today', 'name', 'employee_id', 'crew_level'].every(k => String(known[k] || '') === String(d.me[k] || ''));
     if (!same && me) return enter(d.me);   // a new day or a changed role: start over with the server's answer
     if (me && !crewUi() && bootScreen !== 'dashboard') idlePrefetch('listClients', { q: '', limit: 50 });   // likely next screen
   }
@@ -822,7 +834,7 @@
     signInScreen();
   }
 
-  Object.assign(U, { setOutbound, outbound: () => outbound, crewUi, crewView: () => crewView, setNavCounts, navCounts: () => navCounts, vrow, routeFromHere, moveMenu, MOVABLE, nextWorkDay, workDays, bootSettings,
+  Object.assign(U, { myPlace, setOutbound, outbound: () => outbound, crewUi, crewView: () => crewView, setNavCounts, navCounts: () => navCounts, vrow, routeFromHere, moveMenu, MOVABLE, nextWorkDay, workDays, bootSettings,
     Q, A, CFG, STATUS, SKIP_REASONS, CREWS, HOME_ROUTE, homeRoute, cleanTitle, stopTitle, stopSub, routeLegs, staticMapUrl, el, btn, link, ext, chip, pill, timeRange, isCrew, toast, scrub, screen, fmtTime, fmtWhen, addr, fullAddr, place,
     mapsUrl, stopMaps, errMsg, fmtH, money, ymdAdd, dow, kv, store, tap, clockDo, loadToday, todaySnap, position, clockedIn: () => !!clockOn(clock), openSheet, closeSheet, render, swr, prefetch, showNotice, hideNotice,
     navSeq: () => navSeq,

@@ -75,7 +75,8 @@
   };
 
   /* ---------- Maps links (app.js routeLegs / staticMapUrl): the stops still to do, in route order ---------- */
-  const routeLegs = stops => U.routeLegs(stops.filter(openStop));
+  // pass 27: a Tech+ with their own start / end place: the route link starts / ends there (U.myPlace: '' for everyone else)
+  const routeLegs = stops => U.routeLegs(stops.filter(openStop), U.myPlace ? { start: U.myPlace('start'), end: U.myPlace('end') } : null);
   const staticMapUrl = U.staticMapUrl;
 
   /* ---------- Route ---------- */
@@ -113,6 +114,9 @@
         btn('List', () => { routeMode = 'list'; crewRoute(); }, 'btn-toggle', { 'aria-pressed': String(routeMode === 'list') }),
         btn('Map', () => { routeMode = 'map'; crewRoute(); }, 'btn-toggle', { 'aria-pressed': String(routeMode === 'map') })));
     }
+    // pass 27 (techplus.js): a Tech+ adds a job from here (search client -> property -> what -> when -> for whom); a plain Tech never sees it
+    const addJob = U.isCrew() && U.crewAddJobButton ? U.crewAddJobButton() : null;
+    if (addJob) head.push(addJob);
     const routeLinks = legs.map(l => ext(legs.length > 1 ? 'Open route in Maps (stops ' + l.from + '–' + l.to + ')' : 'Open whole route in Maps', l.url, 'btn btn-sage'));
     if (!stops.length) return screen('Route', head, r.note || null, el('p', { class: 'muted' }, 'No stops today.'), btn('Refresh', refresh, 'btn-ghost'));
     // pass 16: the shared row (U.vrow, same as the office Day / Week / Routing lists): title + client · address over the whole width,

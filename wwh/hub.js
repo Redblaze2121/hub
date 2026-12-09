@@ -129,6 +129,7 @@
     const d = r.data, items = d.items || [];
     if (d.counts && U.setNavCounts) U.setNavCounts({ inbox_unread: d.counts.New || 0 });   // pass 16: badge follows the list
     screen('Inbox', workNav('inbox', d.counts && d.counts.New), inboxTabs(st, d.counts),
+      U.newLeadButton ? U.newLeadButton(() => reloadInbox(st)) : null,   // pass 27 (leads.js)
       items.length ? el('ul', { class: 'plain inbox-list', id: 'inbox-list' }, items.map(it => inboxCard(it, st, d.ai, d.texting))) : el('p', { class: 'muted', id: 'inbox-empty' }, st === 'New' ? 'Nothing new.' : 'Nothing here.'),
       el('p', { class: 'muted small' }, 'Texts and calls come from Quo, emails from the business Gmail. ' + (d.texting ? 'Answer a text here (Send text) or in Quo; emails in Gmail.' : 'Replies are sent from Quo or Gmail by a person.') +
         ' The Hub never messages anyone by itself.'));
@@ -201,6 +202,7 @@
       el('div', { class: 'muted small' }, [when(it.received_at), it.from, it.subject].filter(Boolean).join(' · ')),
       it.client_id ? el('div', { class: 'small' }, 'Client: ', link(it.client_name || it.client_id, '#/client/' + encodeURIComponent(it.client_id))) : null,
       el('p', { class: 'snippet' }, it.snippet || ''),
+      U.leadBlock ? U.leadBlock(it, { kind: 'inbox', reload: () => reloadInbox(st) }) : null,   // pass 27: AI chip + Make client / Merge into…
       it.note ? el('p', { class: 'muted small' }, it.note) : null,
       it.spam ? el('p', { class: 'muted small' }, 'Filed by the spam rule.') : null,
       (it.suggestions || []).map(s => sugCard(s, st)), texting && open && phoneOf(it.from) ? replyBox(it, st, out) : null, actions, panel, out);
@@ -224,6 +226,7 @@
       f.outcome === 'NoAnswer' ? el('div', { class: 'small muted' }, 'Last try sent, no answer yet: archives itself in 14 days unless they reply.') : null,
       f.next_step ? el('div', { class: 'small' }, 'Next: ' + f.next_step) : null,
       f.notes ? el('div', { class: 'muted small clamp' }, String(f.notes).slice(-160)) : null,
+      U.leadBlock ? U.leadBlock(f, { kind: 'pipe', reload: reloadPipe }) : null,   // pass 27: AI chip + Make client / Book site visit / Merge into…
       el('div', { class: 'grid2 fu-actions' }, btn('Done', () => up({ outcome: 'Done' }, 'Done'), 'btn-ghost btn-sm'), btn('No answer', () => up({ outcome: 'NoAnswer' }, 'Logged no answer (auto-archives in 14 days)'), 'btn-ghost btn-sm'),
         btn('Book it', () => siteVisitSheet({ client_id: f.client_id, client_name: f.client_name, owner_employee_id: f.owner_employee_id }, () => up({ patch: { stage: 'ReadyToBook' }, note: 'site visit booked' }, 'Booked')), 'btn-primary btn-sm'), stage),
       out);
@@ -250,7 +253,7 @@
     empCache = empCache || emps;
     screen('Pipeline', workNav('pipeline'),
       el('div', { class: 'row between' }, el('p', { class: 'muted' }, (d.overdue ? d.overdue + ' late · ' : '') + d.stages.reduce((t, s) => t + s.items.length, 0) + ' open'),
-        btn('Add follow-up', () => addFuPanel(panel, emps), 'btn-ghost btn-sm', { id: 'fu-add' })), panel,
+        el('div', { class: 'row' }, U.newLeadButton ? U.newLeadButton(reloadPipe) : null, btn('Add follow-up', () => addFuPanel(panel, emps), 'btn-ghost btn-sm', { id: 'fu-add' }))), panel,
       el('div', { class: 'pipe', id: 'pipe' }, d.stages.map(s => el('section', { class: 'pipe-col', 'data-stage': s.stage, 'aria-label': STAGE_LABEL[s.stage] },
         el('h2', {}, STAGE_LABEL[s.stage] + ' (' + s.items.length + ')'),
         s.items.length ? el('ul', { class: 'plain' }, s.items.map(f => fuCard(f, emps))) : el('p', { class: 'muted small' }, 'None.')))));

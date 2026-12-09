@@ -1,7 +1,7 @@
 {
  "name": "Wright Way Hub",
  "description": "Wright Way Landscaping CRM (schedule, clients, visits, estimates, invoices, team). Calls run with an agent key: the key's role (ReadOnly, Office or Owner) and scopes decide which of these tools work. No tool approves, sends, bills, pays, voids or texts anything.",
- "schema_version": "2.18.0",
+ "schema_version": "2.19.0",
  "generated_by": "tools/gen_mcp.js from apps-script/Api.gs API_FNS (do not edit by hand)",
  "transport": "stdio (tools/mcp-bridge/index.js or docs/mcp/wwh-mcp.js), env WWH_API_URL + WWH_AGENT_KEY",
  "tools": [
@@ -47,6 +47,19 @@
   {
    "name": "addFollowUp",
    "description": "Add a follow-up. {client_id?, name?, type, stage?, due?, note?} [writes]",
+   "roles": [
+    "Office",
+    "Owner"
+   ],
+   "mutates": true,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "addLead",
+   "description": "Add a new lead (someone who asked for work): a Prospect client, the property when you give the address, a New lead follow-up in the Pipeline and, for an AI, an Inbox item marked \"Added by AI: review\" so a person checks it. Give the name, what they want (wants) and at least one of phone, email or street address. If the phone, email or address already belongs to a client, NO new client is made: the request is noted on that client and the reply carries duplicate_of {client_id, display_name, status, why} (use that client_id). Never contacts the lead: a person calls or texts them. Optional site_visit {start (a slot from findOpenTimes), duration_min?} books the estimate visit in an open slot (site_visit_error when the slot is gone or there is no address); or book later with findOpenTimes + bookSiteVisit. Agents may not send force_new, status, billing fields or do_not_contact. {name, phone?, email?, address1?, city?, zip?, wants (<= 500 characters), source? (e.g. Website, Referral, GoogleAds), site_visit?} -> {client, property, pipeline_item, inbox_item, duplicate_of, created, site_visit?, site_visit_error?} [writes]",
    "roles": [
     "Office",
     "Owner"
@@ -848,6 +861,20 @@
    }
   },
   {
+   "name": "listCrewCreated",
+   "description": "Jobs the crew added from the app that wait for the office to price and confirm them (open), or the confirmed ones; each with client, address, who added it, priced yes/no (never the amount). {status?: open|confirmed|all} -> {visits, counts: {open, confirmed}} [read only]",
+   "roles": [
+    "ReadOnly",
+    "Office",
+    "Owner"
+   ],
+   "mutates": false,
+   "inputSchema": {
+    "type": "object",
+    "additionalProperties": true
+   }
+  },
+  {
    "name": "listEmployees",
    "description": "Team list (Office: no pay fields). [read only]",
    "roles": [
@@ -877,7 +904,7 @@
   },
   {
    "name": "listInbox",
-   "description": "Inbox items (texts, emails, calls). {status?, limit?} [read only]",
+   "description": "Inbox items (texts, emails, calls); each with client_status (the linked client's status, '' if none) and ai_review (an AI-added lead to check). {status?, limit?} [read only]",
    "roles": [
     "ReadOnly",
     "Office",
@@ -959,7 +986,7 @@
   },
   {
    "name": "listPipeline",
-   "description": "Follow-ups by stage (leads, estimates out, ...). [read only]",
+   "description": "Follow-ups by stage (leads, estimates out, ...); each row with client_status (Lead|Prospect|Active|...) and ai_review (an AI-added lead to check). [read only]",
    "roles": [
     "ReadOnly",
     "Office",

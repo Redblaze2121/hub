@@ -786,3 +786,30 @@ details.lazy[open] > summary { margin-bottom: 8px; }
 .yb-tab-body { padding: 0 0 8px 12px; overflow-wrap: anywhere; }
 .yb-kept li { margin: 4px 0; }
 #eb-cal-list li { margin: 2px 0; overflow-wrap: anywhere; }
+/* pass 27: Tech / Tech+ (Team switch, crew Add job, start / end place, office crew-created list) and leads (AI chip, lead actions, New lead) */
+.emp-row { flex-wrap: wrap; }
+.emp-row > .stop { flex: 1 1 280px; }
+.emp-row .lvl-switch { flex: none; width: 170px; gap: 6px; margin: 0 0 8px; }
+.emp-row .lvl-switch .btn { margin: 0; padding: 6px 8px; }
+#route-addjob { margin: 4px 0 8px; }
+.aj-picked { gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.aj-picked .btn { flex: none; }
+.btn.aj-hit { flex-direction: column; align-items: flex-start; min-height: 56px; }
+.aj-addr { font-weight: 400; overflow-wrap: anywhere; }
+.aj-cats { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+.aj-cats .btn { margin: 0; }
+.aj-cats .btn[aria-pressed="true"] { background: var(--green); color: var(--white); border-color: var(--green); }
+.aj-l { margin: 10px 0 2px; font-weight: 600; }
+#aj-more { margin: 8px 0; }
+#aj-more > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.rp-sec h3 { margin: 0 0 4px; font-size: 1rem; }
+.rp-now { font-weight: 600; margin: 0 0 6px; }
+.rp-acts .btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.cj-row .cj-price { max-width: 160px; }
+.chip-ai { background: #fff3d6; color: #6b4a06; border: 1px solid var(--amber); }
+.lead-box { margin: 6px 0; padding: 8px 0 0; border-top: 1px dashed var(--line); }
+.lead-head { gap: 8px; align-items: center; flex-wrap: wrap; }
+.lead-acts { margin-top: 4px; }
+.lead-acts .btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.merge-hits .btn-pick { width: 100%; }
+.newlead-sheet input[type=tel] { width: 100%; font: inherit; padding: 10px 12px; min-height: var(--tap); border: 2px solid var(--line); border-radius: 10px; }

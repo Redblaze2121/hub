@@ -57,14 +57,31 @@
     if (!r.ok) return screen('Team', tabs('people'), errBox(r.error));
     const owner = isOwner(), def = r.data.default_rate_bp || 4000, list = r.data.employees || [];
     const editing = open === 'new' ? {} : list.find(e => e.employee_id === open) || null;
-    const row = e => el('li', {}, el('a', { class: 'stop', href: '#/team/people/' + encodeURIComponent(e.employee_id), 'aria-label': 'Edit ' + e.name },
+    const row = e => { const sw = owner && e.role === 'Crew' ? levelSwitch(e, open) : null; return el('li', { class: sw ? 'stop-row emp-row' : false }, el('a', { class: 'stop', href: '#/team/people/' + encodeURIComponent(e.employee_id), 'aria-label': 'Edit ' + e.name },
       el('span', { class: 'stop-main' }, el('strong', {}, e.name), el('span', { class: 'muted' }, [e.role, e.crew, e.email].filter(Boolean).join(' · ')),
         owner ? el('span', { class: 'muted small' }, payLine(e, def)) : null,
-        e.callbacks_30d || e.callbacks_season ? el('span', { class: 'muted small emp-slips' + (e.callbacks_30d >= 2 ? ' over-budget' : '') }, 'Callbacks: ' + U.slipText(e)) : null), chip(e.active ? 'Active' : 'Inactive')));   // pass 14 E
+        e.callbacks_30d || e.callbacks_season ? el('span', { class: 'muted small emp-slips' + (e.callbacks_30d >= 2 ? ' over-budget' : '') }, 'Callbacks: ' + U.slipText(e)) : null), chip(e.active ? 'Active' : 'Inactive')), sw); };   // pass 14 E; pass 27: the Tech / Tech+ switch
     screen('Team', tabs('people'), editing ? personForm(editing, def, owner) : null,
       owner && !editing ? link('Add person', '#/team/people/new', 'btn btn-primary') : null,
       el('ul', { class: 'plain stops', id: 'emp-list' }, list.map(row)),
+      owner && list.some(e => e.role === 'Crew') ? el('p', { class: 'muted small', id: 'lvl-help' }, 'Tech+ can add jobs on their Route (no prices; the office confirms them) and set their own start / end place. Tech cannot.') : null,
       owner ? el('p', { class: 'muted small' }, 'Blank rate = ' + def / 100 + '%. Override task types (e.g. "Task, Shop") are paid hourly at the override rate instead of P4P.') : null);
+  }
+  /* Pass 27: Tech / Tech+ (Owner only; Office never sees it): one tap = updateEmployee {employee_id, patch: {crew_level: 'Tech' | 'TechPlus'}}.
+   * The person's phone picks it up at its next start (whoAmI / bootstrap crew_level + caps). */
+  function levelSwitch(e, open) {
+    const cur = e.crew_level === 'TechPlus' ? 'TechPlus' : 'Tech';
+    const set = async (lv, b) => {
+      if (lv === cur) return;
+      b.disabled = true;
+      const r = await A.call('updateEmployee', { employee_id: e.employee_id, patch: { crew_level: lv } });
+      b.disabled = false;
+      if (!r.ok) return toast(errMsg(r.error));
+      toast(e.name + ' is now ' + (lv === 'TechPlus' ? 'Tech+' : 'Tech'));
+      people(open ? [open] : []);
+    };
+    const b = (lv, t) => btn(t, ev => set(lv, ev.currentTarget), 'btn-toggle btn-sm', { 'aria-pressed': String(cur === lv), 'data-level': lv, 'aria-label': e.name + ': ' + t });
+    return el('div', { class: 'seg lvl-switch', role: 'group', 'aria-label': 'Permission set for ' + e.name, 'data-emp': e.employee_id }, b('Tech', 'Tech'), b('TechPlus', 'Tech+'));
   }
   function personForm(e, def, owner) {
     const isNew = !e.employee_id, msg = el('div', { 'aria-live': 'polite' });

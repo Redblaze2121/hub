@@ -816,7 +816,8 @@
       fill(out, el('p', { class: 'muted' }, r.data.total + ' found'), el('ul', { class: 'stops' }, r.data.clients.map(c => el('li', {},
         el('a', { class: 'stop', href: '#/client/' + encodeURIComponent(c.client_id) }, el('span', { class: 'stop-main' }, el('strong', {}, c.display_name),
           el('span', { class: 'muted client-addr' }, c.address || c.billing_city || 'No property yet'), c.phone ? el('span', { class: 'muted small' }, c.phone) : null,
-          c.match_hint ? el('span', { class: 'reasons match-hint' }, 'Matched ' + c.match_hint) : null), chip(c.status))))));
+          c.match_hint ? el('span', { class: 'reasons match-hint' }, 'Matched ' + c.match_hint) : null,
+          c.ai_review === true ? el('span', { class: 'chip chip-ai', 'data-ai': c.client_id }, 'Added by AI — review') : null), chip(c.status))))));   // pass 27
       });
     };
     q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 300); });

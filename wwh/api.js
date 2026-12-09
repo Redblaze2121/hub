@@ -33,7 +33,9 @@
     addWaitItem: 1, updateWaitItem: 1, cancelWaitItem: 1, scheduleWaitItem: 1, saveChecklistTemplate: 1, saveVisitChecklist: 1, sendVisitRecap: 1, sendVisitRecaps: 1,
     // pass 26: booking the estimator in an open slot (slot_check under the server lock), the Estimate booking settings, the Yardbook refresh
     // (its dry run and {report: true} change nothing and keep the cache; the apply clears every saved reply: it is not in INVALIDATES)
-    bookSiteVisit: 1, setEstimateBooking: 1, importRefresh: 1 };
+    bookSiteVisit: 1, setEstimateBooking: 1, importRefresh: 1,
+    // pass 27: Tech+ jobs and start / end places (need a connection; never queued), the office's Confirm, leads (add / make client / merge)
+    crewAddVisit: 1, setMyRoutePlaces: 1, confirmCrewVisit: 1, addLead: 1, confirmLead: 1, mergeLead: 1 };
   // Pass 18 (M17): no call waits forever. A read gives up after 20 s, an upload (a photo, a video part, Finish) after 60 s; a mutation that
   // timed out goes again with the same opId (the server's op memo answers the first one's result). Tests shorten these.
   const TIMEOUTS = { read: 20000, upload: 60000 };
@@ -365,7 +367,11 @@
     saveChecklistTemplate: ['listChecklistTemplates', 'getVisitChecklist', 'getVisit', 'getToday'], saveVisitChecklist: ['getVisitChecklist', 'getVisit', 'listRecapReady'],
     sendVisitRecap: RECAPS, sendVisitRecaps: RECAPS,
     // pass 26: a booked site visit is a visit (Schedule, Today, client page site visits, Do-next); the booking settings change only their own read
-    bookSiteVisit: HUB.concat(VISITS), setEstimateBooking: ['getEstimateBooking']
+    bookSiteVisit: HUB.concat(VISITS), setEstimateBooking: ['getEstimateBooking'],
+    // pass 27: a crew-made job is a visit (Route, Schedule, the office's Crew-created list); a start / end place changes the person (bootstrap) and
+    // the Team list; a lead is a client + an inbox item + a follow-up (Make client / Merge move the client's rows: the client reads too)
+    crewAddVisit: VISITS.concat(['listCrewCreated']), confirmCrewVisit: VISITS.concat(['listCrewCreated']), setMyRoutePlaces: ['bootstrap', 'getToday', 'listEmployees'],
+    addLead: HUB.concat(['listClients']), confirmLead: HUB.concat(['listClients']), mergeLead: HUB.concat(VISITS, ['listClients'])
   };   // a mutation not listed here (adminImport) clears everything
   let cdbp = null, forceUntil = 0;
   const pending = {};
