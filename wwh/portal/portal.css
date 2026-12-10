@@ -74,3 +74,9 @@ body.portal-page { padding-bottom: 0; background: #f6f8f5; }
   .portal-page main { max-width: 760px; padding-top: 28px; }
   .p-footer { max-width: 760px; }
 }
+
+/* pass 29 (owner ask): All · Maintenance · Other services */
+.p-svc { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 0; }
+.p-svc .p-svc-btn { width: auto; flex: 1 1 0; min-height: 44px; margin: 0; border: 2px solid var(--line, #d9dfd6); background: #fff; font-weight: 600; }
+.p-svc .p-svc-btn.on { background: var(--green, #415240); border-color: var(--green, #415240); color: #fff; }
+.p-svc-help { flex-basis: 100%; margin: 2px 0 0; }

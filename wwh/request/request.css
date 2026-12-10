@@ -1,0 +1,26 @@
+/* Public quote request (pass 29 §8). Reuses ../styles.css and ../portal/portal.css; these rules add the form and the availability picker. */
+.rq-form .fld { margin: 0 0 4px; }
+.rq-form input[type=email], .rq-form input[type=tel], .rq-form select { width: 100%; font: inherit; padding: 12px; min-height: var(--tap); border: 2px solid var(--line); border-radius: 10px; background: var(--white); }
+.rq-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.rq-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.rq-opt { font-weight: 400; color: var(--muted); }
+/* availability: one row per day, four finger-sized toggles (48 px+) */
+.rq-days { list-style: none; margin: 6px 0 0; padding: 0; }
+.rq-day { padding: 8px 0; border-top: 1px solid var(--line); }
+.rq-day:first-child { border-top: 0; }
+.rq-dname { display: block; font-weight: 700; margin-bottom: 6px; }
+.rq-parts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.rq-part { position: relative; display: block; margin: 0; }
+.rq-part input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.rq-part span { display: flex; align-items: center; justify-content: center; min-height: 52px; padding: 4px 2px; border: 2px solid var(--line); border-radius: 10px; background: var(--white);
+  font-weight: 600; font-size: .92rem; text-align: center; cursor: pointer; user-select: none; line-height: 1.1; }
+.rq-part input:checked + span { background: var(--sage); border-color: var(--sage); color: var(--ink); }
+.rq-part input:checked + span { box-shadow: inset 0 0 0 2px var(--green); }
+.rq-part span { flex-direction: column; }
+.rq-hrs { display: block; font-weight: 400; font-size: .75rem; color: var(--muted); }
+.rq-part input:checked + span .rq-hrs { color: var(--ink); }
+.rq-part input:focus-visible + span { outline: 3px solid var(--green); outline-offset: 2px; }
+.rq-hint { margin: 2px 0 8px; }
+.rq-done { text-align: center; padding: 24px 8px; }
+@media (max-width: 380px) { .rq-parts { grid-template-columns: 1fr 1fr; } .rq-grid2 { grid-template-columns: 1fr; } }
+@media (min-width: 700px) { .request-page main { max-width: 640px; margin: 0 auto; } }

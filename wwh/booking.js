@@ -45,6 +45,7 @@
   const hm24 = t => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '')); if (!m) return ''; const h = Number(m[1]); return (h % 12 || 12) + ':' + m[2] + ' ' + (h >= 12 ? 'PM' : 'AM'); };
   const slotDay = s => (/^\d{4}-\d{2}-\d{2}$/.test(String(s.date || '')) ? s.date : ymdOf(s.start));   // Builder S: slot.date / slot.time (HH:mm) beside the ISO start
   const slotTime = s => hm24(s.time) || hm(s.start);
+  const slotTime24 = s => (/^\d{1,2}:\d{2}$/.test(String(s.time || '')) ? String(s.time).padStart(5, '0') : ((/T(\d{2}:\d{2})/.exec(String(s.start || '')) || [])[1] || ''));
   const short = d => new Date(d + 'T12:00:00Z').toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const dayName = d => (d === today() ? 'Today' : d === ymdAdd(today(), 1) ? 'Tomorrow · ' + dow(d) + ' ' + short(d) : dow(d) + ' ' + short(d));
   const minsOf = s => { const a = Date.parse(s.start), b = Date.parse(s.end); return isFinite(a) && isFinite(b) && b > a ? Math.round((b - a) / 60000) : 0; };
@@ -82,12 +83,14 @@
     const who2 = el('p', { class: 'small bk-who', id: 'bk-who' });
     const status = el('div', { id: 'bk-status', 'aria-live': 'polite' }), days = el('div', { id: 'bk-days' }), notes = el('div', { id: 'bk-notes' });
     const more = btn('More days', () => load(false), 'btn-ghost', { id: 'bk-more', hidden: true });
-    let win = null, seq = 0, got = [], noteSet = [], busy = false, first = '', hasMore = true, noPos = false;
+    let win = null, seq = 0, got = [], noteSet = [], busy = false, first = '', hasMore = true, noPos = false, calBad = false;
     const lockAll = on => { busy = on; days.querySelectorAll('.slot-btn').forEach(b => { b.disabled = on; }); more.disabled = on; };
 
+    // pass 29 (§8): "Pick another" from a web-form request: only the times inside the client's own windows (o.windows [{date, parts}])
+    const inWin = s => !o.windows || U.inClientWindows(o.windows, slotDay(s), slotTime24(s));
     function draw() {
       const byDay = {};
-      got.forEach(s => { (byDay[slotDay(s)] = byDay[slotDay(s)] || []).push(s); });
+      got.filter(inWin).forEach(s => { (byDay[slotDay(s)] = byDay[slotDay(s)] || []).push(s); });
       const ds = Object.keys(byDay).sort();
       fill(days, ds.length ? ds.map(d => {
         const list = byDay[d].sort((x, y) => String(x.start).localeCompare(String(y.start))), n = Number(list[0].day_count) || 0;
@@ -96,7 +99,7 @@
           el('div', { class: 'slot-grid' }, list.map(s => btn([el('span', { class: 'slot-t' }, slotTime(s), s.start === first ? el('span', { class: 'chip chip-started slot-best' }, 'Best fit') : null),
             el('span', { class: 'slot-d' }, driveLine(s))], () => book(s), 'btn-ghost slot-btn',
             { 'data-start': s.start, 'aria-label': 'Book ' + dayName(d) + ' at ' + slotTime(s) + '. ' + driveLine(s) }))));
-      }) : el('p', { class: 'muted', id: 'bk-none' }, 'No open times ' + (win ? 'through ' + dow(win.to) + ' ' + short(win.to) : 'yet') + '. Try More days or a shorter visit.'));
+      }) : el('p', { class: 'muted', id: 'bk-none' }, 'No open times ' + (o.windows ? 'inside the client\'s times ' : '') + (win ? 'through ' + dow(win.to) + ' ' + short(win.to) : 'yet') + '. Try More days or a shorter visit.'));
       fill(notes, noPos ? el('p', { class: 'note small', id: 'bk-nopos' }, 'No map position: drive time is a rough guess.') : null,
         noteSet.length ? el('ul', { class: 'plain muted small', id: 'bk-note-list' }, noteSet.map(t => el('li', {}, t))) : null);
       more.hidden = !win || !hasMore;
@@ -106,13 +109,14 @@
       const my = ++seq;
       if (reset) { win = null; got = []; noteSet = []; first = ''; hasMore = true; noPos = false; fill(days, el('p', { class: 'muted', id: 'bk-loading' }, 'Finding open times…')); more.hidden = true; }
       const from = win ? ymdAdd(win.to, 1) : today(), to = ymdAdd(from, WINDOW_DAYS - 1);
-      const args = Object.assign({ property_id: pid(), from, to, limit: LIMIT }, dur.value ? { duration_min: Number(dur.value) } : {});
+      const args = Object.assign({ property_id: pid(), from, to, limit: LIMIT }, dur.value ? { duration_min: Number(dur.value) } : {},
+        o.windows ? { availability: { days: (Array.isArray(o.windows) ? o.windows : o.windows.days || []).map(w => ({ date: w.date, parts: w.parts })) } } : {});   // pass 29: only the client's windows
       more.disabled = true;
       fill(status, said ? el('p', { class: 'note small', id: 'bk-said', role: 'status' }, said) : null);
       const r = await A.call('findOpenTimes', args);
       if (my !== seq || !days.isConnected) return;
       more.disabled = false;
-      if (!r.ok) { if (reset) fill(days); fill(status, errBox(r.error), handBtn()); more.hidden = !win; return; }
+      if (!r.ok) { if (reset) fill(days); fill(status, isCalErr(r.error) ? calendarRefusal({ what: 'times', retry: () => load(true) }) : errBox(r.error), handBtn()); more.hidden = !win; return; }
       const d = r.data || {}, slots = Array.isArray(d.slots) ? d.slots : [];
       if (!got.length && slots.length) first = slots[0].start;   // the server lists the best fit first
       got = got.concat(slots.filter(s => !got.some(x => x.start === s.start)));
@@ -128,19 +132,25 @@
         if (![...dur.options].some(x => x.value === m)) dur.insertBefore(el('option', { value: m }, m + ' min'), dur.options[1] || null);
         dur.options[0].textContent = 'Usual (' + m + ' min)';
       }
+      calBad = Array.isArray(d.calendar_unavailable) && d.calendar_unavailable.length > 0;   // pass 29 (26d): slots offered, but a calendar was not read
       draw();
-      if (reset && !said) fill(status);
+      if (calBad) fill(status, el('p', { class: 'note small', id: 'bk-calbad', role: 'status' }, 'Couldn\'t read the calendar, so I can\'t be sure these times are free. ',
+        btn('Retry', () => load(true), 'linkbtn', { id: 'bk-cal-retry' })));
+      else if (reset && !said) fill(status);
     }
-    async function book(s) {
+    async function book(s, anyway) {
       if (busy) return;
+      // pass 29 (§8): "Pick another" on a web-form "Site visit to approve": the pick approves that item (acceptSuggestion overrides.start) instead
+      if (o.onPick) { lockAll(true); const done = await o.onPick(s); lockAll(false); if (done) closeSheet(); return; }
       lockAll(true);
       fill(status, el('p', { class: 'muted small', id: 'bk-booking' }, 'Booking ' + dayName(slotDay(s)) + ' at ' + slotTime(s) + '…'));
       const m = Number(dur.value) || minsOf(s) || undefined;
       const r = await A.call('bookSiteVisit', Object.assign({ client_id: o.client_id, property_id: pid(), start: s.start, slot_check: true }, m ? { duration_min: m } : {},
-        note.value.trim() ? { note: note.value.trim() } : {}));
+        note.value.trim() ? { note: note.value.trim() } : {}, anyway ? { ignore_calendar: true } : {}));
       lockAll(false);
       if (!r.ok) {
         if (r.error && r.error.code === 'slot_taken') return load(true, 'That time was just taken. Here are the open times now.');
+        if (isCalErr(r.error)) return fill(status, calendarRefusal({ retry: () => book(s), anyway: () => book(s, true) }));
         return fill(status, errBox(r.error));
       }
       closeSheet();
@@ -154,6 +164,7 @@
       prop ? field('Property', prop) : null,
       el('div', { class: 'grid2 bk-fields' }, field('How long', dur), field('Note (optional)', note)),
       who2, el('p', { class: 'muted small', id: 'bk-hint' }, 'Tap a time to book it. Drive times are from the stop before. Nothing is sent to the client.'),
+      o.windows ? el('p', { class: 'note small', id: 'bk-windows' }, 'Only times when the client said they are free: ' + U.windowsText(o.windows)) : null,
       status, days, notes, more, handBtn());
     load(true);
   }
@@ -162,7 +173,11 @@
   // Builder S (SPEC Pass 26 contracts 4): ranges as Booking.gs checks them
   const EB_NUM = [['default_min', 'Usual visit length (min)', 15, 480], ['buffer_min', 'Buffer between stops (min)', 0, 120],
     ['lead_hours', 'Earliest booking (hours from now)', 0, 336], ['max_per_day', 'Most site visits a day', 1, 20],
-    ['flat_drive_min', 'Drive minutes when a property has no map position', 0, 180]];
+    ['flat_drive_min', 'Drive minutes when a property has no map position', 0, 180],
+    // pass 29 (2): ESTIMATE_PREP_MIN / ESTIMATE_AGENT_APPROVAL_HOURS (the AI booking rules, pass 26c) on the same card
+    ['prep_min', 'Getting-ready time before an AI-booked visit (min)', 0, 240], ['agent_approval_hours', 'AI bookings this close need a person\'s OK (hours)', 0, 336]];
+  const EB_TIPS = { prep_min: 'An AI assistant books a site visit no sooner than this many minutes plus the drive there from now.',
+    agent_approval_hours: 'An AI booking that starts within this many hours waits for a person to approve it, unless you or the office told it to book.' };
   const HOURS_RE = /^\s*(Sun|Mon|Tue|Wed|Thu|Fri|Sat)(-(Sun|Mon|Tue|Wed|Thu|Fri|Sat))?\s+([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d\s*$/;
   // calendars: [{id | calendar_id, name?, readable | ok, error?}] or plain ids; readable unknown -> no word
   const calRow = c => { const o = c && typeof c === 'object' ? c : { id: String(c) }, id = o.id || o.calendar_id || '', rd = o.readable !== undefined ? o.readable : o.ok;
@@ -204,6 +219,8 @@
         d.hours_error ? el('p', { class: 'error small', id: 'eb-hours-error', role: 'alert' }, String(d.hours_error)) : null,
         el('p', { class: 'muted small', id: 'eb-hours-hint' }, 'Days and hours, e.g. Mon-Fri 08:00-17:00 or Mon-Fri 08:00-17:00, Sat 09:00-12:00.'),
         el('div', { class: 'grid2 eb-nums' }, EB_NUM.slice(0, 4).map(([, label], i) => field(label, nums[i]))), field(EB_NUM[4][1], nums[4]),
+        el('h3', { class: 'eb-ai-h' }, 'AI bookings'),
+        el('div', { class: 'grid2 eb-nums', id: 'eb-ai' }, EB_NUM.slice(5).map(([k, label], j) => { const f = field(label, nums[5 + j]); U.tip(f.querySelector('label'), EB_TIPS[k]); U.tip(nums[5 + j], EB_TIPS[k]); return f; })),
         field('Calendars to check (besides the business calendar)', cals),
         calList.length ? el('ul', { class: 'plain', id: 'eb-cal-list' }, calList.map(calRow)) : null,
         el('p', { class: 'muted small' }, 'Open times skip that person\'s visits, site visits and calendar events, and leave room to drive between stops.'), msg, save);
@@ -299,6 +316,9 @@
       backup ? kv('Backup of the data sheet', el('span', { id: id + '-backup' }, String(backup))) : el('p', { class: 'muted small' }, 'A full backup of the data sheet is taken before anything is applied.'),
       d.header && d.header.last_import_stamp ? kv('Last import', isFinite(Date.parse(d.header.last_import_stamp)) ? U.fmtWhen(d.header.last_import_stamp) : String(d.header.last_import_stamp)) : null,
       el('div', { id: id + '-tabs' }, tabs.map(x => tabRow(x, id))),
+      // pass 29 (26d): what the apply leaves for a person afterwards (address changed -> map check; new properties -> geocoding)
+      Array.isArray(d.after_refresh) && d.after_refresh.some(x => x && x.text) ? el('div', { class: 'note small', id: id + '-after' }, el('strong', {}, 'After the refresh:'),
+        el('ul', { class: 'plain' }, d.after_refresh.filter(x => x && x.text).map(x => el('li', { 'data-after': x.kind || '' }, String(x.text))))) : null,
       links ? el('p', { class: 'small', id: id + '-links' }, plural(links, 'client page link') + ' replaced: the email changed in Yardbook (the new link goes with the next invoice email).') : null,
       nDel || wd.length ? el('details', { id: id + '-del', class: 'yb-del' }, el('summary', {}, el('strong', {}, plural(nDel, 'planned visit') + (d.dry_run === false ? ' deleted' : ' will be deleted')),
         ' (they no longer fit their rule)'), el('p', { class: 'muted small', id: id + '-del-count' }, wd.length < nDel ? 'Showing ' + wd.length + ' of ' + nDel + '.' : 'All ' + nDel + ' listed.'), delUl, delPager(d, delUl, id)) : null,
@@ -325,28 +345,60 @@
         : el('p', { class: 'small', id: 'yb-nothing' }, 'Nothing to apply: the Hub matches the Yardbook files.'));
     }, 'btn-primary', { id: 'yb-dry' });
     function drawDone(d) {
+      const at = (d.applied && d.applied.totals) || null;   // pass 29 (26d): what was written comes from this run's receipts
       fill(res, el('p', { class: 'small pos-ok', id: 'yb-state', 'data-state': 'done' }, 'Done: the Hub now has Yardbook\'s rows. Double entry from here on.'),
+        at ? el('p', { class: 'small', id: 'yb-receipts' }, (Number(at.receipts) || 0).toLocaleString('en-US') + ' changes written and checked off one by one (' +
+          [[at.inserted, 'added'], [at.updated, 'updated'], [at.deleted, 'removed'], [at.rotated, 'client page links replaced']].filter(x => Number(x[0])).map(x => x[0] + ' ' + x[1]).join(', ') + ')' +
+          (Number(at.recovered) ? '. ' + at.recovered + ' were written by an earlier try that was cut off, and are counted once.' : '.')) : null,
         d.backup_file_id || (d.header && d.header.backup) ? kv('Backup of the data sheet', el('span', { id: 'yb-backup' }, String(d.backup_file_id || d.header.backup))) : null,
         Array.isArray(d.tabs) ? report(d, 'yb-done') : null,
         btn('Check again (dry run)', () => dry.click(), 'btn-ghost', { id: 'yb-again' }));
     }
+    // pass 29 (26d): progress = this run's receipts (one per finished operation) out of the plan's operations; the cursor is only a hint
+    function progressOf(d) {
+      const ops = Number(d.ops) || 0, done = Math.min(ops, Number(d.receipts) || 0);
+      if (!ops) return null;
+      return el('div', { class: 'yb-prog', id: 'yb-progress' }, el('progress', { max: String(ops), value: String(done), 'aria-labelledby': 'yb-prog-l' }),
+        el('span', { class: 'small', id: 'yb-prog-l' }, done.toLocaleString('en-US') + ' of ' + ops.toLocaleString('en-US') + ' changes done (' + Math.floor(done * 100 / ops) + '%)'));
+    }
     function drawRunning(d, backup) {
       fill(res, el('p', { class: 'note', id: 'yb-state', 'data-state': 'running', role: 'status' }, 'Working… step ' + (d.step || '—') + '. It goes on by itself in chunks; this updates every 20 seconds.'),
+        progressOf(d),
         backup ? kv('Backup of the data sheet', el('span', { id: 'yb-backup' }, String(backup))) : null,
         d.note ? el('p', { class: 'muted small', id: 'yb-note' }, String(d.note)) : null);
     }
     // pass 26b (V3): the apply stopped (a failed backup, a changed file, a crash): its error, and Resume = apply the same dry run again (its saved plan)
     function drawFailed(d, backup) {
       fill(res, el('p', { class: 'error', id: 'yb-state', 'data-state': 'failed', role: 'alert' }, 'The refresh stopped at step ' + (d.step || '—') + ': ' + String(d.error || 'unknown error')),
+        progressOf(d),
         backup ? kv('Backup of the data sheet', el('span', { id: 'yb-backup' }, String(backup))) : null,
         el('p', { class: 'muted small' }, String(d.note || 'Resume continues from the saved plan; nothing is done twice.')),
         d.dry_run_id ? btn('Resume', () => apply(null, d.dry_run_id), 'btn-amber', { id: 'yb-resume' }) : null);
     }
+    // pass 29 (26d drift why texts, prefix "<tab> <id>: " dropped): plain words for the cases a person would not guess
+    function driftWords(dr) {
+      const pre = /^(\w+) (\S+): /.exec(String(dr.why || '')), tab = dr.tab || (pre ? pre[1] : '');
+      const w = String(dr.why || '').replace(/^\S+ \S+: /, ''), row = tab ? ({ Clients: 'client', Properties: 'property', Visits: 'visit', Invoices: 'invoice', RecurringRules: 'recurring rule' }[tab] || 'row') : 'row';
+      if (/to the planned values, but not by this run/.test(w)) return 'someone already changed this ' + row + ' to the same value the refresh was going to write, by hand. The refresh does not guess that it was the same change';
+      if (/disappeared during the refresh/.test(w)) return 'this ' + row + ' disappeared while the refresh was running, and not because of the refresh';
+      if (/already gone, not by this run/.test(w)) return 'this ' + row + ' was going to be removed, but it is already gone (someone removed it after the dry run)';
+      if (/^the row is gone/.test(w)) return 'this ' + row + ' was going to be updated, but it was removed after the dry run';
+      if (/exists now .*not written by this run/.test(w)) return 'a ' + row + ' the refresh was going to add is already there (added after the dry run)';
+      if (/client page link was replaced/.test(w)) return 'the client page link was replaced after the dry run';
+      if (/the client is gone/.test(w)) return 'the client was removed after the dry run';
+      return dr.why || '';
+    }
     // pass 26c: the apply stopped because the Hub changed after the dry run (status 'drift'): what changed, in plain words; no Resume
     function drawDrift(x) {
-      const dr = (x && x.drift) || {}, cols = (dr.columns || []).map(c => (c.column || '') + ': was "' + show(c.planned_on) + '", now "' + show(c.now) + '"').join('; ');
-      const what = [dr.why, cols, dr.tab && dr.id ? '(' + dr.tab + ' ' + dr.id + ')' : ''].filter(Boolean).join(' ') || String((x && x.message) || 'a row the plan changes');
-      fill(res, el('p', { class: 'error', id: 'yb-state', 'data-state': 'drift', role: 'alert' }, 'Something changed in the Hub after the dry run: ' + what + '. Nothing else was changed. Run a new dry run.'),
+      // the apply's own reply is an error envelope (plan_stale, changed ['drift']) whose message carries the why; a status / report reply has drift {…}
+      const m0 = /changed since the dry run: (.+?)\.? Run a new dry run/.exec(String((x && x.message) || ''));
+      const dr = (x && x.drift) || (m0 ? { why: m0[1] } : {}), cols = (dr.columns || []).map(c => (c.column || '') + ': was "' + show(c.planned_on) + '", now "' + show(c.now) + '"').join('; ');
+      const why = driftWords(dr), what = [why, why === dr.why ? cols : '', dr.tab && dr.id ? '(' + dr.tab + ' ' + dr.id + ')' : ''].filter(Boolean).join(' ') || String((x && x.message) || 'a row the plan changes');
+      const more = Number(dr.drifted_ops) > 1 ? ' ' + (Number(dr.drifted_ops) - 1) + ' more planned change' + (Number(dr.drifted_ops) === 2 ? '' : 's') + ' also no longer match.' : '';
+      const review = dr.review === true || /needs review|already gone, not by this run/.test(String(dr.why || ''));   // pass 26e: a person checks what removed it first
+      fill(res, el('p', { class: 'error', id: 'yb-state', 'data-state': 'drift', role: 'alert' }, review ? el('span', { class: 'chip chip-skipped', id: 'yb-review' }, 'Needs review') : null, review ? ' ' : null,
+        'Something changed in the Hub after the dry run: ' + what + '. Nothing else was changed.' + more + (review ? ' Check what removed it, then run a new dry run.' : ' Run a new dry run.')),
+        progressOf(x || {}),
         btn('Dry run again', () => dry.click(), 'btn-primary', { id: 'yb-redry' }));
       const a = document.getElementById('yb-apply'); if (a) a.remove();
     }
@@ -397,5 +449,23 @@
       dry, out, res)];
   }
 
-  Object.assign(U, { bookVisitSheet, estBookingBlock, ybRefreshBlock });
+  /* Pass 29 (Codex 12-09c X7, Builder R calendar_unavailable): a calendar the booking depends on could not be read. Plain words, Retry, and for
+   * Owner / Office a "Book anyway" tick that repeats the booking with ignore_calendar: true (never for agents; the server refuses it there).
+   * o = {retry: () => void, anyway?: () => void, what?: 'time' | 'times'} -> the node to put where the error goes. */
+  const CAL_LINE = 'Couldn\'t read the calendar, so I can\'t be sure this time is free.';
+  function calendarRefusal(o) {
+    o = o || {};
+    const seqId = 'cal-' + (++calSeq), office = !!U.me() && (U.me().role === 'Owner' || U.me().role === 'Office');
+    const tick = o.anyway && office ? el('input', { type: 'checkbox', id: seqId + '-tick', 'data-cal-anyway': '1' }) : null;
+    const go = tick ? btn('Book this time', () => { if (!tick.checked) return; go.disabled = true; o.anyway(); }, 'btn-amber btn-sm', { id: seqId + '-book', disabled: true, 'data-cal-book': '1' }) : null;
+    if (tick) tick.addEventListener('change', () => { go.disabled = !tick.checked; });
+    return el('div', { class: 'note cal-refusal', role: 'alert', id: seqId, 'data-cal': '1' },
+      el('p', { class: 'cal-line' }, o.what === 'times' ? 'Couldn\'t read the calendar, so I can\'t be sure these times are free.' : CAL_LINE),
+      el('div', { class: 'row cal-acts' }, btn('Retry', () => o.retry && o.retry(), 'btn-ghost btn-sm', { id: seqId + '-retry', 'data-cal-retry': '1' }),
+        tick ? U.tip(el('label', { class: 'check', for: tick.id }, tick, el('span', {}, 'Book anyway')), 'Books it without checking that calendar. Only if you know the time is free.') : null, go));
+  }
+  let calSeq = 0;
+  const isCalErr = e => !!e && e.code === 'calendar_unavailable';
+
+  Object.assign(U, { bookVisitSheet, estBookingBlock, ybRefreshBlock, calendarRefusal, isCalErr, CAL_LINE });
 })();

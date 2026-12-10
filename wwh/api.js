@@ -37,7 +37,13 @@
     // pass 27: Tech+ jobs and start / end places (need a connection; never queued), the office's Confirm, leads (add / make client / merge)
     crewAddVisit: 1, setMyRoutePlaces: 1, confirmCrewVisit: 1, addLead: 1, confirmLead: 1, mergeLead: 1,
     // pass 28: delete an invoice, refunds (a Stripe one carries its own op_id, so a double tap refunds once), test accounts
-    deleteInvoice: 1, refundPayment: 1, recordManualRefund: 1, setClientTest: 1, seedTestData: 1, removeTestData: 1 };
+    deleteInvoice: 1, refundPayment: 1, recordManualRefund: 1, setClientTest: 1, seedTestData: 1, removeTestData: 1,
+    // pass 29: Add client, crew Push / Rain day, lawn growth + its office outcome, rule plan, account notes, prepay settings, recommended site
+    // visit, the person-sent messages (statement / draft; the same opId never sends twice)
+    addClient: 1, crewPushDay: 1, crewRainDay: 1, reportLawnGrowth: 1, resolveGrowthCheck: 1, setRulePlan: 1, addClientNote: 1, setClientNoteStatus: 1, editClientNote: 1,
+    setPrepaySettings: 1, recommendSiteVisit: 1, sendClientStatement: 1, sendClientMessage: 1,
+    // pass 29 (26d X7): an agent key's "May book on a person's instruction"
+    updateAgentKey: 1 };
   // Pass 18 (M17): no call waits forever. A read gives up after 20 s, an upload (a photo, a video part, Finish) after 60 s; a mutation that
   // timed out goes again with the same opId (the server's op memo answers the first one's result). Tests shorten these.
   const TIMEOUTS = { read: 20000, upload: 60000 };
@@ -377,7 +383,13 @@
     // pass 28: a deleted invoice leaves every list, total and client page (its visits are billable again); a refund changes the invoice, the
     // client balance and the revenue; a test flag changes the client rows, its invoices / visits (TEST chip) and the money numbers
     deleteInvoice: INVOICES.concat(VISITS, ['listDeletedInvoices', 'getAnalysis']), refundPayment: INVOICES.concat(['listDeletedInvoices']), recordManualRefund: INVOICES,
-    setClientTest: INVOICES.concat(VISITS, ['listClients', 'getAnalysis', 'listReminderBatches', 'getReminderBatch', 'listRecapReady'])
+    setClientTest: INVOICES.concat(VISITS, ['listClients', 'getAnalysis', 'listReminderBatches', 'getReminderBatch', 'listRecapReady']),
+    // pass 29
+    addClient: HUB.concat(['listClients']), crewPushDay: VISITS.concat(HUB), crewRainDay: VISITS.concat(HUB), reportLawnGrowth: HUB.concat(VISITS, ['getAnalysis']),
+    resolveGrowthCheck: HUB.concat(VISITS, ['listHybridWeekly']), setRulePlan: ['listRules', 'getClient', 'listHybridWeekly', 'getDashboard', 'listClients'],
+    addClientNote: ['listClientNotes', 'getClient', 'getToday'], setClientNoteStatus: ['listClientNotes', 'getClient', 'getToday'], editClientNote: ['listClientNotes', 'getClient', 'getToday'],
+    setPrepaySettings: ['getPrepaySettings', 'getSettings'], recommendSiteVisit: HUB, sendClientStatement: [], sendClientMessage: HUB,
+    updateAgentKey: ['listAgentKeys']
   };   // a mutation not listed here (adminImport) clears everything
   let cdbp = null, forceUntil = 0;
   const pending = {};

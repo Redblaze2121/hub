@@ -135,16 +135,23 @@
         ' The Hub never messages anyone by itself.'));
   }
   function sugCard(s, st) {
+    // pass 29 (§8, fieldops.js): a "Site visit to approve" from the web form shows the client's windows and the pick (Approve / Pick another / Decline)
+    if (s.kind === 'BookVisit' && s.payload && (s.payload.windows || s.payload.source === 'web_form' || s.payload.source === 'webform') && U.bookVisitSug) return U.bookVisitSug(s, () => reloadInbox(st));
     const p = s.payload || {}, out = el('div', {});
-    const acc = btn(s.kind === 'ReplyDraft' ? 'Copy' : 'Accept', async () => {
-      if (s.kind === 'ReplyDraft') { try { await navigator.clipboard.writeText(p.text || ''); toast('Copied: paste it in Quo or Gmail'); } catch (e) { toast('Select the text and copy it'); } }
+    const accept = async anyway => {
       acc.disabled = true;
-      const r = await A.call('acceptSuggestion', { sug_id: s.sug_id });
+      const r = await A.call('acceptSuggestion', Object.assign({ sug_id: s.sug_id }, anyway ? { ignore_calendar: true } : {}));
       acc.disabled = false;
+      // pass 29 (26d): a "Site visit to approve" whose calendar could not be read: Retry, or (Owner / Office) Book anyway -> ignore_calendar
+      if (!r.ok && s.kind === 'BookVisit' && U.isCalErr && U.isCalErr(r.error)) return fill(out, U.calendarRefusal({ retry: () => accept(), anyway: () => accept(true) }));
       if (!r.ok) return fill(out, errBox(r.error));
       const res = r.data.result || {};
       toast(s.kind === 'CreateRule' ? 'Estimate ' + (res.agreement_id || '') + ': check it and Activate' : s.kind === 'BookVisit' ? 'Visit booked' : 'Done');
       if (res.open) location.hash = res.open; else reloadInbox(st);
+    };
+    const acc = btn(s.kind === 'ReplyDraft' ? 'Copy' : 'Accept', async () => {
+      if (s.kind === 'ReplyDraft') { try { await navigator.clipboard.writeText(p.text || ''); toast('Copied: paste it in Quo or Gmail'); } catch (e) { toast('Select the text and copy it'); } }
+      return accept();
     }, s.kind === 'ReplyDraft' ? 'btn-ghost btn-sm' : 'btn-primary btn-sm', { 'data-sug': s.sug_id });
     const dis = btn('Dismiss', async () => { const r = await A.call('dismissSuggestion', { sug_id: s.sug_id }); if (!r.ok) return fill(out, errBox(r.error)); reloadInbox(st); }, 'btn-ghost btn-sm');
     return el('div', { class: 'sug sug-' + String(s.origin).toLowerCase(), 'data-kind': s.kind },
@@ -202,6 +209,17 @@
       el('div', { class: 'muted small' }, [when(it.received_at), it.from, it.subject].filter(Boolean).join(' · ')),
       it.client_id ? el('div', { class: 'small' }, 'Client: ', link(it.client_name || it.client_id, '#/client/' + encodeURIComponent(it.client_id))) : null,
       el('p', { class: 'snippet' }, it.snippet || ''),
+      U.availabilityLine ? U.availabilityLine(it) : null,   // pass 29 (§8): the times the client said they are free (web form)
+      // pass 29b (Y11): a web-form request whose phone / email matches a client is NOT attached: "Possible match" + Link client (then Recommend a time)
+      it.possible_match && it.possible_match.client_id && !it.possible_match.linked && !it.client_id ? el('div', { class: 'note small pm-box', 'data-pm': it.inbox_id },
+        el('span', {}, 'Possible match: ', link(it.possible_match.display_name || it.possible_match.client_id, '#/client/' + encodeURIComponent(it.possible_match.client_id))), ' ',
+        U.tip(btn('Link client', async e => {
+          if (!confirm('Link this request to ' + (it.possible_match.display_name || 'that client') + '?\n\nCheck it is really them first. Nothing is sent to anyone.')) return;
+          e.currentTarget.disabled = true;
+          const r = await A.call('linkInboxClient', { inbox_id: it.inbox_id, client_id: it.possible_match.client_id });
+          if (!r.ok) { e.currentTarget.disabled = false; return toast(errMsg(r.error)); }
+          toast('Linked to ' + (it.possible_match.display_name || 'the client') + '. You can recommend a time now.'); reloadInbox(st);
+        }, 'btn-ghost btn-sm', { 'data-pm-link': it.inbox_id }), 'Same phone or email as this client. Link it only if it is them.')) : null,
       U.leadBlock ? U.leadBlock(it, { kind: 'inbox', reload: () => reloadInbox(st) }) : null,   // pass 27: AI chip + Make client / Merge into…
       it.note ? el('p', { class: 'muted small' }, it.note) : null,
       it.spam ? el('p', { class: 'muted small' }, 'Filed by the spam rule.') : null,
@@ -275,7 +293,16 @@
       el('div', { class: 'small' + (t.overdue ? ' late' : ' muted') }, [t.status === 'Waiting' ? 'recheck ' + (t.recheck_date || '?') : t.due ? 'due ' + t.due : 'no due date', t.owner_name, t.client_name].filter(Boolean).join(' · ')),
       t.next_step ? el('div', { class: 'small' }, 'Next: ' + t.next_step) : null,
       t.instructions ? el('div', { class: 'muted small clamp' }, t.instructions) : null,
+      // pass 29 (28b): "Payment arrived on a deleted invoice": the money is on the client's account (no invoice); the item links to the client
+      // pass 28d: "Refund not found at Stripe — …" / "Refund failed at Stripe — …" / "Couldn't finish checking Stripe for deleted invoice …" link the same way
+      /^(Payment arrived on a deleted invoice|Refund not found at Stripe|Refund failed at Stripe|Couldn't finish checking Stripe for deleted invoice)/.test(String(t.title || '')) && t.client_id ? el('a', { href: '#/client/' + encodeURIComponent(t.client_id), class: 'btn btn-ghost btn-sm', 'data-del-pay': t.task_id },
+        'Open ' + (t.client_name || 'the client')) : null,
+      // pass 28e: "Couldn't confirm the Stripe payment of #n" links to the invoice (invoice_id on the task, else the client)
+      /^Couldn't confirm the Stripe payment of/.test(String(t.title || '')) && (t.invoice_id || t.client_id) ? el('a', { href: t.invoice_id ? '#/invoice/' + encodeURIComponent(t.invoice_id) : '#/client/' + encodeURIComponent(t.client_id),
+        class: 'btn btn-ghost btn-sm', 'data-settle-task': t.task_id }, t.invoice_id ? 'Open the invoice' : 'Open ' + (t.client_name || 'the client')) : null,
       t.photos_url ? U.ext('Photos', t.photos_url, 'small') : null,
+      // pass 29 (§4, fieldops.js): a "Schedule check: lawn slowing down" item gets Draft message + the one-tap outcomes
+      open && U.slowGrowthActs && U.isSlowGrowthTask && U.isSlowGrowthTask(t) ? U.slowGrowthActs(t, () => reloadTasks(which)) : null,
       open ? el('div', { class: 'grid2' }, btn('Done', () => up({ status: 'Done' }, 'Done'), 'btn-primary btn-sm'),
         t.status === 'Waiting' ? btn('Back to open', () => up({ status: 'Open' }, 'Open again'), 'btn-ghost btn-sm') : el('div', { class: 'row' }, rc, btn('Waiting', () => up({ status: 'Waiting', recheck_date: rc.value }, 'Waiting until ' + rc.value), 'btn-ghost btn-sm')),
         btn('Archive', () => up({ status: 'Archived' }, 'Archived'), 'btn-ghost btn-sm'))

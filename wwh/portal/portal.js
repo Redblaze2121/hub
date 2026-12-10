@@ -45,6 +45,8 @@
   const ymd = v => { const m = /^\d{4}-\d{2}-\d{2}/.exec(str(v, 40)); return m ? m[0] : ''; };
   const arr = v => (Array.isArray(v) ? v : []);
   const safePay = u => { try { const x = new URL(String(u || '')); return x.protocol === 'https:' && /(^|\.)stripe\.com$/.test(x.hostname) ? x.href : ''; } catch (e) { return ''; } };
+  // pass 29 (owner ask): 'maintenance' | 'other' | 'mixed' (a bill with both), else '' (shown in every view)
+  const svcOf = v => (['maintenance', 'other', 'mixed'].indexOf(v) >= 0 ? v : '');
   function pick(r) {
     r = r || {};
     const b = r.business || {}, c = r.client || {}, p = r.prefs || {};
@@ -59,11 +61,16 @@
       invoices: arr(r.invoices).slice(0, 36).map(x => {
         const st = ['Open', 'Paid', 'Void', 'Processing'].indexOf(x.status) >= 0 ? x.status : 'Open';
         return { number: str(x.number, 40), invoice_date: ymd(x.invoice_date), service_from: ymd(x.service_from), service_to: ymd(x.service_to),
-          total_cents: int(x.total_cents), paid_cents: int(x.paid_cents), status: st, pay_url: st === 'Open' ? safePay(x.pay_url) : '' };
+          total_cents: int(x.total_cents), paid_cents: int(x.paid_cents), status: st, pay_url: st === 'Open' ? safePay(x.pay_url) : '', service_class: svcOf(x.service_class),
+          service_cents: x.service_class === 'mixed' && x.service_cents ? { maintenance: int(x.service_cents.maintenance), other: int(x.service_cents.other) } : null };
       }),
       balance_cents: int(r.balance_cents),
-      upcoming: arr(r.upcoming).slice(0, 100).map(x => ({ date: ymd(x.date), title: str(x.title, 160), property_label: str(x.property_label, 160) })).filter(x => x.date),
+      service: ['all', 'maintenance', 'other'].indexOf(r.service) >= 0 ? r.service : '', service_balance_cents: r.service_balance_cents === undefined ? null : int(r.service_balance_cents),
+      upcoming: arr(r.upcoming).slice(0, 100).map(x => ({ date: ymd(x.date), title: str(x.title, 160), property_label: str(x.property_label, 160), service_class: svcOf(x.service_class) })).filter(x => x.date),
       prefs: { receipts: p.receipts !== false, newsletter: nl, newsletter_available: p.newsletter_available === true },
+      // pass 29 (§5): "Notes from Wright Way": the date, the author's first name and the text, nothing else (never a note id, status or email)
+      notes: arr(r.notes).slice(0, 50).map(x => ({ date: ymd(x.date || x.created_at), author: str(x.author, 40).split(/\s+/)[0], body: str(x.body, 1000) })).filter(x => x.body)
+        .sort((a, b) => b.date.localeCompare(a.date)),
       test_mode: r.test_mode === true
     };
   }
@@ -147,6 +154,24 @@
       x.effective_from || x.effective_to ? el('div', { class: 'p-meta' }, [x.effective_from ? 'Since ' + fmtDate(x.effective_from) : '', x.effective_to ? 'through ' + fmtDate(x.effective_to) : ''].filter(Boolean).join(', ')) : null)))
       : el('p', { class: 'p-empty' }, 'No regular service on file right now.');
   }
+  /* pass 29 (owner ask): All · Maintenance · Other services over the visits and invoices (default All); nothing is asked of the server */
+  let svcView = 'all', svcBusy = false;
+  const SVC = [['all', 'All'], ['maintenance', 'Maintenance'], ['other', 'Other services']];
+  const shows = x => svcView === 'all' || !x.service_class || x.service_class === svcView || x.service_class === 'mixed';
+  function svcBar(d) {
+    if (!d.service && !d.upcoming.concat(d.invoices).some(x => x.service_class)) return '';
+    return el('div', { class: 'p-svc', role: 'group', 'aria-label': 'Which services', id: 'p-svc' }, SVC.map(([k, t]) => el('button', { type: 'button', class: 'btn btn-sm p-svc-btn' + (k === svcView ? ' on' : ''),
+      'aria-pressed': String(k === svcView), id: 'p-svc-' + k, onclick: e => { if (k === svcView || svcBusy) return; svcView = k; svcBusy = true; e.currentTarget.setAttribute('aria-busy', 'true');
+        refresh().finally(() => { svcBusy = false; }); } }, t)),
+      el('p', { class: 'muted small p-svc-help' }, 'Maintenance is your mowing, lawn treatments and other regular care. Other services are everything else.'),
+      svcView !== 'all' && d.service_balance_cents !== null && d.balance_cents > 0 ? el('p', { class: 'small p-svc-bal', id: 'p-svc-bal' }, 'Of your balance, ' + money(d.service_balance_cents) + ' is for ' + (svcView === 'maintenance' ? 'maintenance' : 'other services') + '.') : null);
+  }
+  function drawHistory(d) {
+    const v = Object.assign({}, d, { upcoming: d.upcoming.filter(shows), invoices: d.invoices.filter(shows) });
+    document.getElementById('p-svc-slot').replaceChildren(svcBar(d));
+    document.getElementById('p-up-body').replaceChildren(upcomingBlock(v));
+    document.getElementById('p-inv-body').replaceChildren(invoiceBlock(v));
+  }
   function upcomingBlock(d) {
     const box = el('div', {}), N = 8;
     const draw = all => box.replaceChildren(d.upcoming.length ? el('ul', { class: 'p-list' }, (all ? d.upcoming : d.upcoming.slice(0, N)).map(x => {
@@ -168,7 +193,8 @@
       el('div', { class: 'p-row' }, el('span', {}, el('strong', {}, 'Invoice #' + i.number), ' ', chip(i)), el('span', { class: 'n' }, money(i.total_cents))),
       el('div', { class: 'p-meta' }, 'Date of service: ' + (fmtRange(i.service_from, i.service_to) || '—')),
       el('div', { class: 'p-meta' }, 'Invoice date: ' + (fmtShort(i.invoice_date) || '—')),
-      i.status === 'Open' && i.paid_cents > 0 ? el('div', { class: 'p-meta' }, 'Paid so far ' + money(i.paid_cents) + ' · ' + money(i.total_cents - i.paid_cents) + ' left') : null)))
+      i.status === 'Open' && i.paid_cents > 0 ? el('div', { class: 'p-meta' }, 'Paid so far ' + money(i.paid_cents) + ' · ' + money(i.total_cents - i.paid_cents) + ' left') : null,
+      i.service_class === 'mixed' && i.service_cents ? el('div', { class: 'p-meta p-split' }, 'Maintenance ' + money(i.service_cents.maintenance) + ' · Other services ' + money(i.service_cents.other)) : null)))
       : el('p', { class: 'p-empty' }, 'No invoices yet.'),
       !all && d.invoices.length > N ? el('button', { type: 'button', class: 'btn btn-ghost p-more', id: 'inv-all', onclick: () => draw(true) }, 'Show all ' + d.invoices.length + ' invoices') : null);
     draw(false);
@@ -239,6 +265,12 @@
     return box;
   }
 
+  // pass 29 (§5): newest first, date + first name; an empty list draws no section at all
+  function notesBlock(d) {
+    return el('ul', { class: 'p-list p-notes-list', id: 'p-notes-list' }, d.notes.map(x => el('li', { class: 'p-note' },
+      el('div', { class: 'p-meta' }, [x.date ? fmtDate(x.date) : '', x.author].filter(Boolean).join(' · ')), el('p', { class: 'p-note-body' }, x.body))));
+  }
+
   function footer(d) {
     const f = document.getElementById('p-footer'), b = d.business;
     f.replaceChildren(el('strong', {}, b.name), el('div', {}, 'Questions about your account? We are happy to help.'),
@@ -256,7 +288,9 @@
         el('p', { class: 'p-sub' }, 'Your account with ' + d.business.name),
         el('div', { id: 'p-bal-slot' }),
         sec('p-plan', 'Your plan', el('div', { id: 'p-plan-body' })),
+        el('div', { id: 'p-svc-slot' }),
         sec('p-upcoming', 'Upcoming visits', el('div', { id: 'p-up-body' })),
+        el('div', { id: 'p-notes-slot' }),
         sec('p-invoices', 'Invoice history', el('div', { id: 'p-inv-body' })),
         sec('p-prefs-sec', 'Preferences', el('div', { id: 'p-prefs' })),
         sec('p-request', 'Request work or ask a question', el('p', { class: 'muted small' }, 'Goes straight to our office. For anything urgent, please call.'), requestBlock()));
@@ -265,8 +299,8 @@
     }
     document.getElementById('p-bal-slot').replaceChildren(balanceBlock(d));
     document.getElementById('p-plan-body').replaceChildren(planBlock(d));
-    document.getElementById('p-up-body').replaceChildren(upcomingBlock(d));
-    document.getElementById('p-inv-body').replaceChildren(invoiceBlock(d));
+    document.getElementById('p-notes-slot').replaceChildren(d.notes.length ? sec('p-notes', 'Notes from Wright Way', notesBlock(d)) : '');
+    drawHistory(d);
     if (!prefBusy) drawPrefs();
     footer(d);
   }
@@ -287,7 +321,7 @@
     return refreshing;
   }
   async function refresh1() {
-    const r = await call('publicPortalGet', {});
+    const r = await call('publicPortalGet', { service: svcView });   // pass 29: the view (All / Maintenance / Other services); the server filters the rows
     if (dead) return;
     if (isDead(r)) return deadLink();
     if (!r.ok) { note(errText(r)); return; }   // keep what is on screen with the message above it (pass 23b: server_error / busy); the next refresh tries again
@@ -309,7 +343,7 @@
 
   async function boot() {
     if (!/^[0-9a-fA-F]{64}$/.test(token)) return deadLink('This link is incomplete. Open it again from your email, or ask us for a new one.');
-    const r = await call('publicPortalGet', {});
+    const r = await call('publicPortalGet', { service: svcView });
     if (isDead(r)) return deadLink();
     if (!r.ok) return failScreen(r);
     fill(pick(r.data));

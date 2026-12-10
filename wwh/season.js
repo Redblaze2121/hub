@@ -75,6 +75,7 @@
     return el('li', { 'data-rule': x.rule_id, id: 'rule-' + x.rule_id },
       el('div', { class: 'row between' }, el('strong', {}, x.title), el('span', { class: 'row rule-tail' }, chip(live(x) ? 'Active' : 'Ended'), datesBtn)),
       el('div', { class: 'muted' }, ruleLine(x)),
+      U.rulePlanCtl ? U.rulePlanCtl(x, o) : null,   // pass 29 (§4, fieldops.js): the rule's plan (Weekly / Hybrid / Biweekly / Other), shown and edited here
       el('div', { class: 'muted small rule-dates' }, (where ? where + ' · ' : '') + 'from ' + nice(x.effective_from) + (x.effective_to ? ' to ' + nice(x.effective_to) : ' · open-ended') +
         (x.superseded_by ? ' · then ' + x.superseded_by : '')),
       box);

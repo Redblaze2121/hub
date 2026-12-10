@@ -119,7 +119,7 @@
    * can(k): the app shows a control only when its cap is not false. A key the server did not send keeps today's behaviour (on), except the
    * two crew keys that are off today (see_client_phone, reorder_route) and the pass-27 Tech+ keys: those need an explicit true. The server
    * enforces every one of them; hiding is only so nobody taps a button that will be refused. */
-  const CAP_OPT_IN = { see_client_phone: 1, reorder_route: 1, create_jobs: 1, set_route_places: 1 };
+  const CAP_OPT_IN = { see_client_phone: 1, reorder_route: 1, create_jobs: 1, set_route_places: 1, push_day: 1, rain_day: 1, post_client_notes: 1 };   // pass 29: + push_day, rain_day, post_client_notes (preset off)
   const can = k => { if (!me) return false; if (me.role === 'Owner') return true; const c = me.caps || {}; return CAP_OPT_IN[k] ? c[k] === true : c[k] !== false; };
   // Pass 28 (Part 4): the TEST chip on a test client's rows (client, visit, invoice, batch rows). x = anything carrying is_test.
   const testChip = (x, id) => (x && x.is_test === true ? el('span', Object.assign({ class: 'chip chip-test', title: 'Test account: left out of revenue and other business numbers' }, id ? { id } : {}), 'TEST') : null);
@@ -347,14 +347,13 @@
         'Inbox', navCounts && Number(navCounts.inbox_unread) > 0 ? el('span', { class: 'nbadge menu-badge', 'aria-hidden': 'true' }, String(Math.min(99, Number(navCounts.inbox_unread)))) : null) : null,
       // pass 16: Settings left the tab row; it lives here with the Crew view switch (owner run-through 2026-12-03)
       !isCrew() && me.role === 'Owner' ? el('a', { href: '#/settings', class: 'btn btn-ghost', id: 'menu-settings' }, 'Settings') : null,
-      // pass 22: Season (lengthen / shorten recurring work), Owner + Office, not in Crew view
-      !crewUi() && can('season_tools') ? el('a', { href: '#/season', class: 'btn btn-ghost', id: 'menu-season' }, 'Season') : null,
+      // pass 29 (2): Season moved into Settings (a "Season" card); it left this menu and the Schedule header
       // pass 25 (checklist.js): the visit checklist templates, Owner + Office (Settings is Owner only)
       !crewUi() && U.officeScreens.checklists ? el('a', { href: '#/checklists', class: 'btn btn-ghost', id: 'menu-checklists' }, 'Checklists') : null,
       // pass 27 (techplus.js): a Tech+ sets their own start / end place (a plain Tech never sees it)
       isCrew() && can('set_route_places') && U.routePlacesSheet ? btn('My start / end place', () => U.routePlacesSheet(), 'btn-ghost', { id: 'menu-places' }) : null,
       !isCrew() ? tip(btn(crewView ? 'Back to office' : 'Crew view', () => setCrewView(!crewView), crewView ? 'btn-primary' : 'btn-ghost', { id: 'menu-crewview', 'aria-pressed': String(crewView) }), crewView ? 'Back to the office screens' : 'See the crew app (Route, Job) as yourself; money still shows to the Owner') : null,
-      link('Queue details', '#/sync', 'btn btn-ghost'), btn('Sign out', signOut, 'btn-ghost', { id: 'menu-signout' }));
+      tip(el('a', { href: '#/sync', class: 'btn btn-ghost', id: 'menu-sync' }, 'Sync'), 'What is waiting to send from this device, and anything that needs attention'), btn('Sign out', signOut, 'btn-ghost', { id: 'menu-signout' }));
   }
   function setCrewView(on) {
     crewView = !!on && !isCrew(); store.set('crewView', crewView ? '1' : '');
@@ -576,7 +575,7 @@
   const OFFICE_TABS = [['#/dashboard', 'Dashboard', '', 'dash'], ['#/inbox', 'Inbox', 'nav-wide', 'inbox'], ['#/schedule', 'Schedule'], ['#/clients', 'Clients'], ['#/estimates', 'Estimates'],
     ['#/invoices', 'Invoices'], ['#/approvals', 'Approvals', '', 'approvals'], ['#/team', 'Team']];
   const TAB_OF = { stop: 'job', photo: 'job', today: 'schedule', visit: 'schedule', client: 'clients', property: 'clients', measure: 'clients', estimate: 'estimates', invoice: 'invoices',
-    pipeline: 'inbox', tasks: 'inbox', recon: 'invoices', activity: 'team', season: 'schedule', recaps: 'dashboard', crewjobs: 'dashboard' };
+    pipeline: 'inbox', tasks: 'inbox', recon: 'invoices', activity: 'team', season: 'dashboard', statement: 'clients', hybrid: 'dashboard', recaps: 'dashboard', crewjobs: 'dashboard' };
   U.crewScreens = U.crewScreens || {};
   U.officeScreens = U.officeScreens || {};
   /* ---------- pass 16: nav badges from nav_counts (bootstrap on open; getNavCounts every NAV_TTL_MS on a timer, never on a screen open) ---------- */
@@ -659,6 +658,12 @@
     if (n === 'estimate' && a === 'new' && b) return '#/client/' + enc(b);
     if (n === 'recaps' && a === 'visit' && b) return '#/visit/' + enc(b);
     if ((n === 'reminders' || n === 'pricing') && a) return '#/' + n;
+    // pass 29 (2): Season lives in Settings now (Owner); Office (no Settings) goes Home. A client's season goes to the client.
+    if (n === 'season') return a === 'client' && b ? '#/client/' + enc(b) : me && me.role === 'Owner' ? '#/settings' : HOME_ROUTE;
+    // pass 29: a client's statement -> the client; the hybrid list -> the Dashboard (its flag)
+    if (n === 'statement' && a) return '#/client/' + enc(a);
+    if (n === 'hybrid') return '#/dashboard';
+    if (n === 'invoice' && b === 'deleted') return '#/invoices/deleted';   // pass 29: a deleted invoice opened from the Deleted list
     return P[n] || HOME_ROUTE;
   }
   function hashParts() { return location.hash.split('/').slice(1).map(x => { try { return decodeURIComponent(x || ''); } catch (e) { return x || ''; } }); }

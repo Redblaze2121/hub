@@ -119,6 +119,8 @@
     if (addJob) head.push(addJob);
     // pass 28 (Part 1): "Change order" when the Owner turned "Reorder own route" on for this person (today, own stops; setRouteOrder)
     if (U.isCrew() && U.can('reorder_route') && today.date === U.me().today && stops.filter(x => !isTask(x)).length > 1) head.push(btn('Change order', e => { e.stopPropagation(); reorderSheet(today); }, 'btn-ghost', { id: 'route-reorder' }));
+    // pass 29 (§3, fieldops.js): Push day / Rain day for the person's own crew (today or tomorrow) when the Owner turned the switch on
+    if (U.isCrew() && U.crewDayButton) { const b = U.crewDayButton(today, refresh); if (b) head.push(b); }
     const routeLinks = legs.map(l => ext(legs.length > 1 ? 'Open route in Maps (stops ' + l.from + '–' + l.to + ')' : 'Open whole route in Maps', l.url, 'btn btn-sage'));
     if (!stops.length) return screen('Route', head, r.note || null, el('p', { class: 'muted' }, 'No stops today.'), btn('Refresh', refresh, 'btn-ghost'));
     // pass 16: the shared row (U.vrow, same as the office Day / Week / Routing lists): title + client · address over the whole width,
@@ -353,7 +355,9 @@
       // pass 28 (Part 1): call / text the client, only when the Owner turned "Call / text the client" on for this person (the server then sends client_phone)
       !task && U.isCrew() && U.can('see_client_phone') && /^\d{10}$/.test(String(s.client_phone || '')) ? el('div', { class: 'grid2', id: 'job-contact' },
         el('a', { href: 'tel:+1' + s.client_phone, class: 'btn btn-ghost', id: 'job-call' }, 'Call ' + (s.client_name || 'client')),
-        el('a', { href: 'sms:+1' + s.client_phone, class: 'btn btn-ghost', id: 'job-text' }, 'Text ' + (s.client_name || 'client'))) : null,
+        el('a', { href: 'sms:+1' + s.client_phone, class: 'btn btn-ghost', id: 'job-text' }, 'Text ' + (s.client_name || 'client')),
+        // pass 29 (Codex 12-09c X6 / 28b): these open the phone's own apps; the Hub sends nothing here
+        el('p', { class: 'muted small job-contact-cap', id: 'job-contact-cap' }, 'Opens your phone\'s own messages')) : null,
       // pass 25: the visit checklist (when one matches this visit), right above the job notes; a photo item opens the photo panel below
       task || !U.checklistCard ? null : U.checklistCard({ visit_id: v.visit_id, data: s.checklist,
         photo: !U.can('add_photos_notes') ? null : (item, onSaved) => { panel.hidden = false; photoPanel(panel, refs, again, closeBtn(), { onSaved, title: 'Photo: ' + item.label }); panel.scrollIntoView && panel.scrollIntoView({ block: 'center' }); } }),
@@ -361,6 +365,7 @@
       // pass 17: the office's photos, videos and notes for this property (site visits included); nothing drawn when there are none
       task || !U.mediaGallery ? null : U.mediaGallery(s.property_media || [], { id: 'job-gallery', empty: null, total: s.property_media_total, propertyId: p.property_id || v.property_id, crew: true }),
       task ? null : flagsBlock(s, again),   // pass 16: dry-out days, early start (crew can set them)
+      task || !U.crewNotesBlock ? null : U.crewNotesBlock(s, again),   // pass 29 (§5, notes.js): account notes (internal / client-visible)
       el('div', { class: 'grid2 actions' },
         btn(st === 'Paused' ? 'Resume' : 'Start', () => act('visit_start', 'InProgress'), 'btn-sage', { id: 'job-start', disabled: ['Planned', 'Skipped', 'Moved', 'Paused'].indexOf(st) < 0 }),
         btn('Done', () => act('visit_done', 'Done'), 'btn-primary', { id: 'job-done', disabled: st === 'Done' }),
@@ -376,6 +381,9 @@
         task || !U.robotForm || !((s.robots || []).length || (s.irrigation || []).length) ? null
           : btn('Robot / irrigation…', () => U.robotForm(panel, { robots: s.robots || [], irrigation: s.irrigation || [], visit_id: v.visit_id }, again), 'btn-ghost', { id: 'job-robot' }),
         next ? link('Next stop ›', '#/job/' + encodeURIComponent(next.visit.visit_id), 'btn btn-ghost') : link('‹ Route', '#/route', 'btn btn-ghost')),
+      // pass 29 (§4, fieldops.js): "Lawn is slowing down" (or "Lawn is picking up" on a Hybrid rule now every other week), a secondary button under the
+      // actions; the visit stays done and billed as normal
+      task || !U.slowGrowthButton ? null : U.slowGrowthButton(s, panel, again, closeBtn),
       U.uploadBar ? U.uploadBar({ visit_id: v.visit_id, property_id: refs.property_id }) : null,
       panel);
     if (chemAsk[v.visit_id] && U.chemForm) {   // pass 10: Done on a treatment stop -> the log form opens once

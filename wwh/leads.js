@@ -50,9 +50,12 @@
       : U.siteVisitSheet && U.siteVisitSheet({ client_id: cid, client_name: name }, reload)), 'btn-ghost btn-sm', { 'data-lead-book': cid }) : null;
     if (!U.can('manage_leads')) return el('div', { class: 'lead-box', 'data-lead': cid }, el('div', { class: 'row lead-head' }, chipOn ? aiChip() : null, el('span', { class: 'muted small' }, 'Lead')));   // pass 28: Leads switch off
     const merge = btn('Merge into…', () => mergePanel(panel, cid, name, out, reload), 'btn-ghost btn-sm', { 'data-merge': cid, 'aria-label': 'Merge ' + name + ' into another client' });
+    // pass 29 (§8, fieldops.js): the best open time inside the client's own windows -> the "Site visit to approve" item
+    const rec = U.recommendButton ? U.recommendButton(it, reload) : null;
     return el('div', { class: 'lead-box', 'data-lead': cid },
       el('div', { class: 'row lead-head' }, chipOn ? aiChip() : null, el('span', { class: 'muted small' }, 'Lead' + (byAgent(it) ? ' · added by ' + String(it.created_by).replace(/^agent:/, 'AI key ') : ''))),
-      el('div', { class: 'grid2 lead-acts' }, make, keep, book, merge), panel, out);
+      kind === 'pipe' && U.availabilityLine ? U.availabilityLine(it) : null,
+      el('div', { class: 'grid2 lead-acts' }, make, keep, book, rec, merge), panel, out);
   }
   function mergePanel(panel, cid, name, out, reload) {
     if (!panel.hidden) { panel.hidden = true; fill(panel); return; }

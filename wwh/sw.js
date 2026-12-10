@@ -7,9 +7,10 @@
  * first (falling back to the cached copy), never to the app's index.html.
  * Bump VERSION on every deploy that changes a shell file: install re-downloads every shell file past the browser's
  * HTTP cache (cache: 'reload') and activate deletes the old version's cache. */
-const VERSION = 'wwh-shell-v46';   // pass 28 (back arrow, per-person switches, invoice cancel / delete / refund, test accounts, skip reasons, Analysis pages, recap preview_ref, refresh drift)
-const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'crew.js', 'geo.js', 'media.js', 'owner.js', 'propcalc.js', 'property.js', 'team.js', 'hub.js', 'voice.js', 'chem.js', 'robots.js', 'notices.js', 'quality.js', 'season.js', 'waitlist.js', 'checklist.js', 'recap.js', 'booking.js', 'techplus.js', 'leads.js', 'manifest.webmanifest',
-  'accept/index.html', 'accept/accept.js', 'accept/accept.css', 'portal/index.html', 'portal/portal.js', 'portal/portal.css',
+const VERSION = 'wwh-shell-v47';   // pass 29 (Clients tabs / filters / Add client, statement, account notes, crew push / rain day, slow growth, hybrid plan, prepay helper, web-form availability)
+// was: 'wwh-shell-v46';   // pass 28 (back arrow, per-person switches, invoice cancel / delete / refund, test accounts, skip reasons, Analysis pages, recap preview_ref, refresh drift)
+const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'crew.js', 'geo.js', 'media.js', 'owner.js', 'propcalc.js', 'property.js', 'team.js', 'hub.js', 'voice.js', 'chem.js', 'robots.js', 'notices.js', 'quality.js', 'season.js', 'waitlist.js', 'checklist.js', 'recap.js', 'booking.js', 'techplus.js', 'leads.js', 'clientlist.js', 'notes.js', 'fieldops.js', 'manifest.webmanifest',
+  'accept/index.html', 'accept/accept.js', 'accept/accept.css', 'portal/index.html', 'portal/portal.js', 'portal/portal.css', 'request/index.html', 'request/request.js', 'request/request.css',
   'assets/wrightway_logo_sage_transparent.png', 'assets/icon_192.png', 'assets/icon_512.png', 'assets/icon_512_maskable.png',
   'assets/icon_180_apple.png', 'assets/favicon.ico'];
 
@@ -42,7 +43,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;   // API and Google: network only
   // The public pages (quote accept/, client account portal/) are their own pages: network first, the cached page only offline. Their
   // data comes from the API (cross-origin, untouched above), so no client data is ever in this cache.
-  const pub = req.mode === 'navigate' && /\/(accept|portal)\/(index\.html)?$/.exec(url.pathname);
+  const pub = req.mode === 'navigate' && /\/(accept|portal|request)\/(index\.html)?$/.exec(url.pathname);   // pass 29: + request/ (the public quote form)
   if (pub) {
     const page = pub[1] + '/index.html';
     e.respondWith(fetch(req).then(r => save(new Request(new URL(page, self.registration.scope).href), r))

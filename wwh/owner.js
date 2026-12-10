@@ -18,6 +18,9 @@
   const KINDS =['Recurring', 'OneOff', 'Robot', 'Commercial'];
   const KIND_LABEL = { Recurring: 'Recurring service', OneOff: 'One-off job', Robot: 'Robot rental', Commercial: 'Commercial' };
   const AG_STATUSES = ['Draft', 'Sent', 'Viewed', 'Accepted', 'Signed', 'Active', 'Declined', 'Expired'];
+  // pass 29 (2): only a mower rental is signed; tips on the steps that are not obvious
+  const AG_LABEL = { Signed: 'Signed (mower rental)' };
+  const AG_TIPS = { Accepted: 'Client accepted. Ready to activate.', Signed: 'Mower rental agreement signed by the client. Ready to activate.' };
   const CADENCES = ['', 'weekly', 'biweekly', 'monthly', 'once'];
   const today = () => U.me().today;
   const cents = s => { const t = String(s || '').replace(/[$,\s]/g, ''); if (t === '') return ''; const n = Number(t); return isFinite(n) ? Math.round(n * 100) : NaN; };
@@ -382,9 +385,8 @@
         btn('Add visit…', () => visitPanel(panel, date, reload), 'btn-primary', { id: 'add-visit' }), btn('Add task…', () => taskPanel(panel, date, crew, reload), 'btn-sage', { id: 'add-task' }),
         // pass 17 (contract 7): a site visit (client -> property -> date / time -> purpose -> who) from the same Add row
         // (stopPropagation: the sheet opens inside this click; the page's click-outside handler must not close it straight away)
-        U.siteVisitSheet ? btn('Add site visit…', e => e.stopPropagation() || U.siteVisitSheet({ pick: true, date: date >= today() ? date : today(), purpose: 'Estimate / look at the property' }, () => { A.forceFresh(); reload(); }), 'btn-ghost', { id: 'add-sitevisit' }) : null,
-        // pass 22 (season.js): lengthen / shorten recurring work for a service, a crew or one client
-        U.officeScreens.season && U.can('season_tools') ? U.tip(el('a', { href: '#/season', class: 'btn btn-ghost', id: 'sched-season' }, 'Season…'), 'Lengthen or shorten recurring work (mowing, leaf cleanups) for a service, a crew or one client') : null));
+        U.siteVisitSheet ? btn('Add site visit…', e => e.stopPropagation() || U.siteVisitSheet({ pick: true, date: date >= today() ? date : today(), purpose: 'Estimate / look at the property' }, () => { A.forceFresh(); reload(); }), 'btn-ghost', { id: 'add-sitevisit' }) : null));
+        // pass 29 (2): Season left the Schedule header (and the avatar menu); it lives in Settings → Season
     const moreBtn = btn('More ▾', () => { const open = !more.classList.contains('open'); more.classList.toggle('open', open); moreBtn.setAttribute('aria-expanded', String(open));
       moreBtn.firstChild.textContent = open ? 'Less ▴' : 'More ▾'; store.set('schedMore', open ? '1' : ''); }, 'btn-ghost btn-sm sched-more-btn', { id: 'sched-more-btn', 'aria-expanded': 'false', 'aria-controls': 'sched-more' });
     if (U.waitMoreBadge) U.waitMoreBadge(moreBtn);
@@ -807,31 +809,50 @@
 
   /* ======================= Clients ======================= */
 
-  async function clients() {
-    const q = el('input', { id: 'q', type: 'search', placeholder: 'Name, phone, email or address', autocomplete: 'off' }), out = el('div', {});
-    let t = null, seq = 0;
-    const run = async () => {
-      const my = ++seq; fill(out, el('p', { class: 'muted' }, 'Searching…'));
-      return U.swr([['listClients', { q: q.value.trim(), limit: 50 }]], ([r]) => {
-      if (my !== seq) return;
-      if (!r.ok) return fill(out, errBox(r.error));
-      fill(out, el('p', { class: 'muted' }, r.data.total + ' found'), el('ul', { class: 'stops' }, r.data.clients.map(c => el('li', {},
-        el('a', { class: 'stop', href: '#/client/' + encodeURIComponent(c.client_id) }, el('span', { class: 'stop-main' }, el('strong', {}, c.display_name),
-          el('span', { class: 'muted client-addr' }, c.address || c.billing_city || 'No property yet'), c.phone ? el('span', { class: 'muted small' }, c.phone) : null,
-          c.match_hint ? el('span', { class: 'reasons match-hint' }, 'Matched ' + c.match_hint) : null,
-          c.ai_review === true ? el('span', { class: 'chip chip-ai', 'data-ai': c.client_id }, 'Added by AI — review') : null), chip(c.status))))));   // pass 27
-      });
-    };
-    q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 300); });
-    screen('Clients', el('label', { for: 'q' }, 'Search'), q, out);
-    run();
-  }
+  // pass 29 (§1): the Clients list (tabs, filters, Add client) lives in clientlist.js (U.officeScreens.clients)
 
   const ruleLine = r => [r.frequency + (r.interval_days ? ' (' + r.interval_days + ' d)' : ''), r.weekday, r.crew].filter(Boolean).join(' · ');
-  const visitList = vs => (vs && vs.length ? el('ul', { class: 'plain' }, vs.map(v => el('li', {}, el('a', { href: '#/visit/' + encodeURIComponent(v.visit_id), class: 'row between' },
+  const visitList = vs => (vs && vs.length ? el('ul', { class: 'plain' }, vs.map(v => el('li', { 'data-visit': v.visit_id, 'data-svc': v.service_class || '' }, el('a', { href: '#/visit/' + encodeURIComponent(v.visit_id), class: 'row between' },
     el('span', {}, nice(v.date) + ' · ' + (cleanTitle(v.title) || v.kind)), chip(v.status))))) : el('p', { class: 'muted' }, 'None.'));
   const agList = ags => (ags && ags.length ? el('ul', { class: 'plain' }, ags.map(g => el('li', {}, el('a', { href: '#/estimate/' + encodeURIComponent(g.agreement_id), class: 'row between' },
     el('span', {}, estLabel(g.agreement_id) + ' · ' + (KIND_LABEL[g.kind] || g.kind) + (g.address ? ' · ' + g.address : '') + ' · ' + money(g.subtotal_cents)), chip(g.status))))) : el('p', { class: 'muted' }, 'None yet.'));
+
+  /* pass 29 (owner ask, Builder S §10): the client's service history (open invoices, payments, upcoming and recent visits) with All · Maintenance ·
+   * Other services. The page opens with the plain getClient (fast, no split); a tap on the switch asks getClient {client_id, service} (one call;
+   * All sends service: 'all') and redraws this block only: rows carry service_class, a mixed invoice shows in both views with its two parts, and
+   * payments come with it. */
+  function historyBlock(data0, id) {
+    const box = el('div', { id: 'client-svc-history' });
+    let v = 'all', data = data0, busy = false;
+    const pickView = async k => {
+      if (busy) return;
+      busy = true; box.setAttribute('aria-busy', 'true');
+      const r = await A.fetchFor('getClient', { client_id: id, service: k });
+      busy = false; box.removeAttribute('aria-busy');
+      if (!r.ok) return toast(errMsg(r.error));
+      v = k; data = r.data || {}; draw();
+    };
+    const draw = () => {
+      const show = x => !U.svcShows || U.svcShows(x, v);
+      const inv = (data.open_invoices || []).filter(show), pays = Array.isArray(data.payments) ? data.payments.filter(show) : null;
+      const vis = l => (l || []).filter(show);
+      const word = v === 'all' ? '' : ' (' + U.SVC_LABEL[v].toLowerCase() + ')';
+      fill(box, U.serviceSwitch ? U.serviceSwitch(v, pickView, 'client') : null,
+        el('h2', {}, 'Open invoices' + word), inv.length ? el('ul', { class: 'plain', id: 'client-open-inv' }, inv.map(i => el('li', { 'data-invoice': i.invoice_id, 'data-svc': i.service_class || '' }, el('div', { class: 'row between' },
+          el('strong', {}, i.invoice_num ? 'Invoice #' + i.invoice_num : (i.yb_invoice_num ? 'Yardbook #' + i.yb_invoice_num : 'Invoice #' + i.invoice_id)), el('span', {}, money(i.amount_due_cents !== '' ? i.amount_due_cents : i.total_cents))),
+          el('div', { class: 'muted small' }, i.status + (i.due_date ? ' · due ' + i.due_date : '') + (i.hold_reason ? ' · ' + i.hold_reason : '')),
+          U.svcSplit && U.svcSplit(i) ? el('div', { class: 'small svc-split' }, U.svcSplit(i)) : null)))
+          : el('p', { class: 'muted' }, 'None open.'),
+        pays ? [el('h2', {}, 'Payments' + word), pays.length ? el('ul', { class: 'plain', id: 'client-pays' }, pays.map(p => el('li', { 'data-payment': p.payment_id, 'data-svc': p.service_class || '' }, el('div', { class: 'row between' },
+          el('span', {}, nice(String(p.date || '').slice(0, 10)) + ' · ' + (p.refund ? 'Refund · ' : '') + (p.method || '') + (p.paid_for ? ' · ' + p.paid_for : '')),
+          el('span', {}, money(v !== 'all' && p.view_cents !== undefined ? p.view_cents : p.amount_cents))))))
+          : el('p', { class: 'muted' }, 'None.')] : null,
+        el('h2', {}, 'Upcoming visits' + word), el('div', { id: 'client-up' }, visitList(vis(data.visits_upcoming))),
+        el('h2', {}, 'Recent visits' + word), el('div', { id: 'client-recent' }, visitList(vis(data.visits_recent))));
+    };
+    draw();
+    return box;
+  }
 
   async function clientPage(args) {
     const id = args[0] || '';
@@ -862,14 +883,11 @@
       U.clientWaitBlock ? U.clientWaitBlock({ items: r.data.waitlist, client_id: id, client_name: c.display_name, properties: props, reload: () => clientPage([id]) }) : null,
       el('h2', {}, 'Estimates and agreements'), agList(r.data.agreements),
       billingBlock(c, r.data, () => clientPage([id])),
+      U.statementLink ? U.statementLink(id) : null,   // pass 29 (§6, clientlist.js): the client statement (print / email draft)
+      U.clientNotesBlock ? U.clientNotesBlock({ client_id: id }) : null,   // pass 29 (§5, notes.js): loads when opened (the page stays at 2 calls)
       U.clientNoticeBlock ? U.clientNoticeBlock(c, r.data, () => { A.forceFresh(); clientPage([id]); }) : null,   // pass 14 (notices.js): reminder opt-in
       U.clientQualityBlock ? U.clientQualityBlock(r.data) : null,   // pass 14 (quality.js): callbacks
-      el('h2', {}, 'Open invoices'), inv.length ? el('ul', { class: 'plain' }, inv.map(i => el('li', {}, el('div', { class: 'row between' },
-        el('strong', {}, i.invoice_num ? 'Invoice #' + i.invoice_num : (i.yb_invoice_num ? 'Yardbook #' + i.yb_invoice_num : 'Invoice #' + i.invoice_id)), el('span', {}, money(i.amount_due_cents !== '' ? i.amount_due_cents : i.total_cents))),
-        el('div', { class: 'muted small' }, i.status + (i.due_date ? ' · due ' + i.due_date : '') + (i.hold_reason ? ' · ' + i.hold_reason : '')))))
-        : el('p', { class: 'muted' }, 'None open.'),
-      el('h2', {}, 'Upcoming visits'), visitList(r.data.visits_upcoming),
-      el('h2', {}, 'Recent visits'), visitList(r.data.visits_recent),
+      historyBlock(r.data, id),
       U.clientHubBlocks ? U.clientHubBlocks(r.data, () => { A.forceFresh(); clientPage([id]); }) : null,
       U.chemList && r.data.chem_applications ? [el('h2', {}, 'Chemical applications'), U.chemList(r.data.chem_applications)] : null,   // pass 10   // hub merge: follow-ups, tasks, site visits, messages
       U.clientRobotBlock ? U.clientRobotBlock(r.data, () => { A.forceFresh(); clientPage([id]); }) : null,   // pass 11: robots (uptime, blades, last 20 events) + irrigation
@@ -1071,9 +1089,9 @@
     return U.swr([['listAgreements', status ? { status } : {}]], ([r]) => drawEstimates(r, status));
   }
   function drawEstimates(r, status) {
-    const filters = el('div', { class: 'filters', role: 'group', 'aria-label': 'Status' }, [['', 'All']].concat(AG_STATUSES.map(s => [s, s])).map(([s, t]) =>
-      el('a', { href: '#/estimates' + (s ? '/' + s : ''), class: 'btn btn-sm btn-toggle' + (s === status ? ' on' : ''), 'aria-current': s === status ? 'true' : false },
-        t + (r.ok && s && r.data.counts[s] ? ' ' + r.data.counts[s] : ''))));
+    const filters = el('div', { class: 'filters', role: 'group', 'aria-label': 'Status' }, [['', 'All']].concat(AG_STATUSES.map(s => [s, AG_LABEL[s] || s])).map(([s, t]) =>
+      U.tip(el('a', { href: '#/estimates' + (s ? '/' + s : ''), id: 'est-tab-' + (s || 'all'), class: 'btn btn-sm btn-toggle' + (s === status ? ' on' : ''), 'aria-current': s === status ? 'true' : false },
+        t + (r.ok && s && r.data.counts[s] ? ' ' + r.data.counts[s] : '')), AG_TIPS[s])));
     if (!r.ok) return screen('Estimates', U.can('edit_prices') ? link('New estimate', '#/estimate/new', 'btn btn-primary') : null, filters, errBox(r.error));
     screen('Estimates', U.can('edit_prices') ? link('New estimate', '#/estimate/new', 'btn btn-primary') : null, filters,
       el('p', { class: 'muted' }, r.data.total + (status ? ' ' + status.toLowerCase() : '') + ' estimate(s)'),
@@ -1241,14 +1259,14 @@
         g.decline_reason ? kv('Declined because', g.decline_reason) : null,
         d.link_active ? kv('Link', 'active until ' + fmtWhen(g.expires_at)) : null)];
 
-    let body;
-    const fields = {};
+    let body, pp = null;
+    const fields = {}, ppBox = el('div', { id: 'pp-box', hidden: g.billing_mode !== 'Prepay' || undefined });
     if (can.edit) {
       const kinds = KINDS.map(x => [x, KIND_LABEL[x]]);
       fields.kind = sel('ag-kind', kinds, g.kind, { onchange: () => { dirty = true; } });
       const want = g.kind === 'Robot' ? 'Robot' : 'Standard';
       fields.tier = sel('ag-tier', [['', 'Custom (no tier)']].concat((o ? o.tiers : []).filter(x => x.variant === want || x.tier_id === g.tier_id).map(x => [x.tier_id, x.tier_name])), g.tier_id);
-      fields.billing = sel('ag-billing', (o ? o.billing_modes : [g.billing_mode]), g.billing_mode, { onchange: () => { dirty = true; } });
+      fields.billing = sel('ag-billing', (o ? o.billing_modes : [g.billing_mode]), g.billing_mode, { onchange: () => { dirty = true; ppBox.hidden = fields.billing.value !== 'Prepay'; if (pp && !ppBox.hidden) pp.load(); } });
       fields.template = sel('ag-template', (o ? o.templates : []).map(t => [t.template_id, t.title + ' (v' + t.version + ')']).concat(o && o.templates.some(t => t.template_id === g.template_id) ? [] : [[g.template_id, g.template_id]]), g.template_id, { onchange: () => { dirty = true; } });
       fields.start = el('input', { id: 'ag-start', type: 'date', value: g.start_date || '', onchange: () => { dirty = true; } });
       fields.valid = el('input', { id: 'ag-valid', type: 'date', value: g.valid_until || '', onchange: () => { dirty = true; } });
@@ -1261,13 +1279,14 @@
         if (res.data.warnings && res.data.warnings.length) toast(res.data.warnings.join('; '));
         reload();
       }, 'btn-ghost btn-sm');
-      const ed = lineEditor(lines, o, { cadence: true, onEdit: mark, onDraw: drawTotals, empty: 'No lines yet. Load a tier or add lines.' });
+      const ed = lineEditor(lines, o, { cadence: true, onEdit: () => { mark(); if (pp) pp.redraw(); }, onDraw: () => { drawTotals(); if (pp) pp.redraw(); }, empty: 'No lines yet. Load a tier or add lines.' });
+      if (U.prepayHelper) { pp = U.prepayHelper(o, () => totalsOf(lines, rate, exempt).total, Object.assign({ frequency: freqOfLines(lines) }, g), () => { dirty = true; }); ppBox.append(pp.node); }
       ed.draw();
       // 1.9.0: "Suggested from measurements" chips (property.js); a tap adds the line like a catalog pick
       const sugg = U.propIntel ? U.propIntel.chips(g.property_id, l => { lines.push(l); mark(); ed.draw(); }) : null;
       body = [el('h2', {}, 'Quote'), field('Kind', fields.kind), el('label', { for: 'ag-tier' }, 'Tier'), el('div', { class: 'row' }, fields.tier, loadTier),
         el('h2', {}, 'Lines'), sugg, ed.nodes, totBox, bs ? budgetTable(bs) : null,
-        el('h2', {}, 'Terms'), field('Billing', fields.billing), field('Terms template', fields.template), field('Start date', fields.start),
+        el('h2', {}, 'Terms'), field('Billing', fields.billing), ppBox, field('Terms template', fields.template), field('Start date', fields.start),
         recurringKind(g.kind) ? recommendChips(g.property_id, freqOfLines(lines), d => { fields.start.value = d; dirty = true; }) : null, field('Valid until', fields.valid),
         field('Note to the client (shown on the quote)', fields.note)];
     } else {
@@ -1284,6 +1303,8 @@
       if (bad >= 0) { fill(msg, el('p', { class: 'error', role: 'alert' }, 'Line ' + (bad + 1) + ' needs a name.')); return false; }
       const patch = { kind: fields.kind.value, tier_id: fields.tier.value, billing_mode: fields.billing.value, template_id: fields.template.value,
         start_date: fields.start.value, valid_until: fields.valid.value, quote_note: fields.note.value };
+      // pass 29 (§7): a prepaid season: the season value from the plan's visits x the price per visit (est_annual_cents, what the prepay invoice uses)
+      if (pp && fields.billing.value === 'Prepay' && pp.value() > 0) Object.assign(patch, { est_annual_cents: pp.value(), prepay_plan: pp.plan(), prepay_visits: pp.visits() });
       const res = await A.call('updateAgreement', { agreement_id: id, patch, lines: lines.map(l => ({ item_id: l.item_id, name: String(l.name).trim(), qty: l.qty, price_cents: l.price_cents,
         taxable: l.taxable, cadence: l.cadence, inclusion: l.inclusion })) });
       if (!res.ok) { fill(msg, errBox(res.error)); return false; }
@@ -1585,13 +1606,14 @@
       planned ? el('p', { class: 'muted small' }, (planned).toLocaleString('en-US') + ' planned' + (o.cancelled ? ' · ' + o.cancelled + ' cancelled (not counted)' : '') + '. Still open = the day has passed and it is neither done nor skipped.') : null,
       el('h2', {}, 'Why visits were skipped'),
       rs.length ? el('div', { class: 'hbars', role: 'list', id: 'an-reasons' }, rs.map(x => hbar(x.label || x.reason, x.count, rmax, { cls: 'hbar-skip', text: (Number(x.count) || 0).toLocaleString('en-US'), subText: pctTxt(x.pct_of_planned) + ' of planned', attrs: { 'data-reason': x.reason } })))
-        : el('p', { class: 'muted', id: 'an-reasons-none' }, 'No visits skipped in this period.')];
+        : el('p', { class: 'muted', id: 'an-reasons-none' }, 'No visits skipped in this period.'),
+      U.slowGrowthMonths && a.slow_growth !== undefined ? U.slowGrowthMonths(a.slow_growth) : null];   // pass 29 (§4)
   }
 
   /* ======================= Billing: flags, Approvals, Invoices, invoice detail (session 4) ======================= */
 
   // pass 9: 'yardbook' = the imported Yardbook history (closed invoices), listed by Yardbook invoice date; never in the other tabs
-  const INV_TABS = [['draft', 'Draft/Held'], ['approved', 'Approved/Sending'], ['open', 'Open'], ['processing', 'Processing'], ['paid', 'Paid'], ['other', 'Other'], ['yardbook', 'Yardbook']];
+  const INV_TABS = [['draft', 'Draft/Held'], ['approved', 'Approved/Sending'], ['pending_payment', 'Pending payment'], ['processing', 'Processing'], ['paid', 'Paid'], ['other', 'Other'], ['yardbook', 'Yardbook']];
   const invLabel = i => (i.invoice_num !== '' && i.invoice_num !== undefined ? 'Invoice #' + i.invoice_num : i.yb_invoice_num ? 'Yardbook #' + i.yb_invoice_num : 'Invoice #' + i.invoice_id);
   // pass 16: the server's label ("#9500", "INV-0002", "Yardbook #8120") as a heading: "Invoice #9500", "Invoice #INV-0002"
   const invTitle = l => (/^#/.test(l || '') ? 'Invoice ' + l : /^(Yardbook|YB)/.test(l || '') ? l : 'Invoice #' + (l || ''));
@@ -1786,6 +1808,9 @@
         chLines(chStates(i), 'inv')), el('span', { class: 'row' }, U.testChip(i), chip(i.status))));   // pass 20: email and text apart; pass 28: TEST
   }
   const UNPAID = ['Open', 'Processing', 'Returned'];
+  // pass 29 (2): "Pending payment" = Open + Processing (Processing keeps its own chip and tab); hover tips on the unclear tabs
+  const INV_TIPS = { pending_payment: 'Sent and not paid yet, including bank payments still processing', processing: 'A bank payment is on its way (it can take a few days)',
+    other: 'Cancelled, written off, or returned by the bank' };
 
   /* Pass 28 (Part 3): Invoices → Deleted invoices (Owner): the last 90 days (listDeletedInvoices). Each row opens the invoice (read-only, chip
    * Deleted). No restore in this pass. */
@@ -1797,7 +1822,7 @@
       if (!r.ok) return screen('Deleted invoices', errBox(r.error), back);
       const rows = r.data.invoices || [];
       screen('Deleted invoices', el('p', { class: 'muted small' }, 'Deleted in the last ' + (r.data.days || 90) + ' days. They are left out of every list, total and client page. Numbers are never used again.'),
-        rows.length ? el('ul', { class: 'stops', id: 'del-list' }, rows.map(x => el('li', { 'data-invoice': x.invoice_id }, el('a', { class: 'stop', href: '#/invoice/' + encodeURIComponent(x.invoice_id) },
+        rows.length ? el('ul', { class: 'stops', id: 'del-list' }, rows.map(x => el('li', { 'data-invoice': x.invoice_id }, el('a', { class: 'stop', href: '#/invoice/' + encodeURIComponent(x.invoice_id) + '/deleted' },
           el('span', { class: 'stop-main' }, el('strong', {}, x.client_name || x.client_id), el('span', { class: 'muted' }, invTitle(x.label) + ' · ' + money(x.total_cents) + (x.status_before ? ' · was ' + x.status_before : '')),
             el('span', { class: 'muted small' }, 'Deleted ' + fmtWhen(x.deleted_at) + (x.deleted_by ? ' by ' + x.deleted_by : '') + (x.reason ? ' · ' + x.reason : ''))), chip('Deleted')))))
           : el('p', { class: 'muted', id: 'del-none' }, 'No invoice deleted in the last 90 days.'), back);
@@ -1806,13 +1831,15 @@
 
   async function invoices(args) {
     if (args[0] === 'deleted') return deletedInvoices();
-    const tab = INV_TABS.some(x => x[0] === args[0]) ? args[0] : 'draft', bucket = tab === 'open' && ['0-30', '31-60', '61-90', '90+'].indexOf(args[1]) >= 0 ? args[1] : '', q = el('input', { id: 'inv-q', type: 'search', placeholder: 'Client or invoice #', autocomplete: 'off', value: store.get('invQ') });
+    // pass 29 (§2): 'open' stays a route (the aging links: Open only, by age) and highlights the Pending payment tab
+    const tab = INV_TABS.some(x => x[0] === args[0]) || args[0] === 'open' ? args[0] : 'draft', bucket = tab === 'open' && ['0-30', '31-60', '61-90', '90+'].indexOf(args[1]) >= 0 ? args[1] : '', q = el('input', { id: 'inv-q', type: 'search', placeholder: 'Client or invoice #', autocomplete: 'off', value: store.get('invQ') });
     const out = el('div', {});
     const head = r => [U.can('edit_prices') ? el('a', { href: '#/invoice/new', class: 'btn btn-primary', id: 'inv-new' }, 'New invoice') : null,
       isOwner() ? el('a', { href: '#/recon', class: 'btn btn-ghost', id: 'inv-recon' }, 'Compare with Yardbook') : null,
       isOwner() ? el('a', { href: '#/invoices/deleted', class: 'btn btn-ghost btn-sm', id: 'inv-deleted' }, 'Deleted invoices') : null,
-      el('div', { class: 'filters', role: 'group', 'aria-label': 'Status' }, INV_TABS.map(([k, t]) => el('a', { href: '#/invoices/' + k,
-      class: 'btn btn-sm btn-toggle' + (k === tab ? ' on' : ''), 'aria-current': k === tab ? 'true' : false }, t + (r && r.counts[k] ? ' ' + r.counts[k] : '')))),
+      el('div', { class: 'filters', role: 'group', 'aria-label': 'Status' }, INV_TABS.map(([k, t]) => U.tip(el('a', { href: '#/invoices/' + k, id: 'inv-tab-' + k,
+      class: 'btn btn-sm btn-toggle' + (k === tab || (tab === 'open' && k === 'pending_payment') ? ' on' : ''), 'aria-current': k === tab || (tab === 'open' && k === 'pending_payment') ? 'true' : false },
+      t + (r && r.counts[k] ? ' ' + r.counts[k] : '')), INV_TIPS[k]))),
       r ? agingStrip(r.aging) : null, bucket ? el('p', { class: 'small', id: 'inv-bucket' }, 'Owed ' + bucket + ' days only · ', link('Show all open', '#/invoices/open')) : null,
       el('label', { for: 'inv-q', class: 'visually-hidden' }, 'Search'), q];
     let t = null;
@@ -1857,7 +1884,7 @@
     const no = el('input', { id: 'pay-no', type: 'text', maxlength: '40', inputmode: 'numeric' }), note = el('input', { id: 'pay-note', type: 'text', maxlength: '300' }), msg = el('div', { 'aria-live': 'polite' });
     let save = null;
     panel.hidden = false;
-    fill(panel, el('h2', {}, 'Record a payment'), field('Amount ($)', amt), field('Method', m), field('Date', dt), field('Check number', no), field('Note', note), msg,
+    fill(panel, el('h2', {}, 'Record a payment'), field('Amount ($)', amt), field('Method', m), U.prepayPayNote ? U.prepayPayNote(d, m, amt) : null, field('Date', dt), field('Check number', no), field('Note', note), msg,
       el('div', { class: 'grid2' }, save = btn('Record', () => record(false), 'btn-primary', { id: 'pay-save' }), btn('Cancel', () => { panel.hidden = true; }, 'btn-ghost')));
     // Pass 23b (P6): the server refuses the same payment twice (same invoice, amount, method, check no. / reference, same day) with code
     // 'duplicate'; the message names the one already recorded. "Record anyway" asks once more, then resends with allow_duplicate:true (a new
@@ -1998,7 +2025,19 @@
     const id = args[0] || '';
     if (id === 'new') return newInvoice(args.slice(1));
     screen('Invoice', el('p', { class: 'muted' }, 'Loading…'));
-    return U.swr([['getInvoice', { invoice_id: id }]], ([r]) => drawInvoice(r, id), ADMIN);
+    // pass 29 (28b): a Deleted invoice is not found by id; the Owner's Deleted invoices list opens it read-only with include_deleted
+    if (args[1] === 'deleted' && isOwner()) return U.swr([['getInvoice', { invoice_id: id, include_deleted: true }]], ([r]) => { drawInvoice(r, id); if (U.setBack) U.setBack('#/invoices/deleted'); }, ADMIN);
+    return U.swr([['getInvoice', { invoice_id: id }]], async ([r]) => {
+      // a direct link to a deleted invoice: the Owner is told so (one more call, only on not_found) with the way to the Deleted list; others see not found
+      if (!r.ok && r.error && r.error.code === 'not_found' && isOwner()) {
+        const d = await A.fetchFor('getInvoice', { invoice_id: id, include_deleted: true });
+        if (!location.hash.startsWith('#/invoice/' + encodeURIComponent(id)) && !location.hash.startsWith('#/invoice/' + id)) return;
+        if (d.ok && d.data && ((d.data.invoice || {}).status === 'Deleted' || d.data.display_status === 'Deleted'))
+          return screen('Invoice', el('p', { class: 'note', id: 'inv-deleted-note', role: 'status' }, 'This invoice was deleted' + (d.data.label ? ' (' + invTitle(d.data.label) + ')' : '') + '. It is left out of every list and total.'),
+            el('a', { href: '#/invoices/deleted', class: 'btn btn-ghost', id: 'inv-deleted-link' }, 'Deleted invoices'), link('‹ Invoices', '#/invoices', 'btn btn-ghost'));
+      }
+      return drawInvoice(r, id);
+    }, ADMIN);
   }
   /* Pass 28 (Part 3): the Owner's three invoice actions, apart from the everyday ones. Each opens a panel with what it does in one line and a
    * two-tap confirm that names the client, the invoice number and the amount ("Yes, …"). Office never sees them (the server refuses too).
@@ -2042,14 +2081,16 @@
         field('Why', why), conf, o,
         el('div', { class: 'grid2' }, btn('Delete…', () => twoTap(conf, 'Delete ' + what + '?', 'Yes, delete it', async () => {
           const res = await A.call('deleteInvoice', Object.assign({ invoice_id: i.invoice_id, confirm: true }, why.value.trim() ? { reason: why.value.trim() } : {}));
+          // pass 28c: Stripe had too many payment attempts to check them all
+          if (!res.ok && res.error && res.error.code === 'delete_blocked' && res.error.reason === 'stripe_unknown') { fill(o, el('p', { class: 'error', role: 'alert', id: 'del-unknown' }, 'Couldn\'t read all payment attempts from Stripe. Try again.')); return false; }
           if (!res.ok) { fill(o, errBox(res.error)); return false; }
           const n = Number(res.data.visits_released) || 0;
           toast('Deleted ' + num + (n ? ' · ' + n + ' visit' + (n === 1 ? '' : 's') + ' back to be billed' : ''));
           A.forceFresh(); location.replace(location.href.split('#')[0] + '#/client/' + encodeURIComponent(i.client_id)); return true;
         }, 'btn-danger'), 'btn-amber', { id: 'del-go' }), close()));
     };
-    const refundP = () => {
-      const rows = (d.refundable || []).filter(x => x.remaining_cents > 0), op = 'rf-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const refundP = notIssued => {
+      const rows = (d.refundable || []).filter(x => x.remaining_cents > 0), op = 'rf-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);   // a new op_id per panel
       const o = out(), conf = el('div', {}), body = el('div', {});
       panel.hidden = false;
       const pickP = el('select', { id: 'rf-pay' }, rows.map(x => el('option', { value: x.payment_id }, x.date + ' · ' + x.method + ' · ' + money(x.amount_cents) + (x.refunded_cents ? ' (' + money(x.remaining_cents) + ' left)' : ''))));
@@ -2071,9 +2112,12 @@
             const full = c === p.remaining_cents;
             const res = p.stripe ? await A.call('refundPayment', Object.assign({ payment_id: p.payment_id, reason: note.value.trim(), confirm: true, op_id: op }, full ? {} : { amount_cents: c }))
               : await A.call('recordManualRefund', { payment_id: p.payment_id, amount_cents: c, method: meth.value, note: note.value.trim(), confirm: true });
+            // pass 28c: the earlier tap's request expired without reaching Stripe: nothing was sent; reopen the confirm with a fresh op_id
+            // pass 28d: Stripe refused it straight away (nothing given back): the same, with its own line
+            if (!res.ok && res.error && (res.error.code === 'refund_not_issued' || res.error.code === 'refund_failed')) { refundP(res.error.code); return false; }
             if (!res.ok && res.error && res.error.code === 'use_manual_refund') { p.stripe = false; drawFor(); fill(o, el('p', { class: 'error', role: 'alert' }, 'Record a manual refund instead.')); return false; }
             if (!res.ok) { fill(o, errBox(res.error)); return false; }
-            toast((p.stripe ? 'Refunded ' : 'Refund recorded: ') + money(-Number(res.data.refund.amount_cents)) + (res.data.replayed ? ' (already done)' : '') + (p.stripe ? ' · Stripe sends its own receipt if it is set to' : ''));
+            toast((p.stripe ? (res.data.refund && res.data.refund.label === 'Refund pending' ? 'Refund pending: ' : 'Refunded ') : 'Refund recorded: ') + money(-Number(res.data.refund.amount_cents)) + (res.data.replayed ? ' (already done)' : '') + (p.stripe ? ' · Stripe sends its own receipt if it is set to' : ''));
             reload(); return true;
           }, 'btn-amber');
         };
@@ -2084,7 +2128,8 @@
         amtIn.focus();
       };
       pickP.addEventListener('change', drawFor);
-      fill(panel, el('h2', {}, 'Refund · ' + num), rows.length > 1 ? field('Which payment', pickP) : null, body);
+      fill(panel, el('h2', {}, 'Refund · ' + num), notIssued ? el('p', { class: 'note', id: 'rf-not-issued', role: 'alert' }, notIssued === 'refund_failed' ? 'The earlier refund failed at Stripe. Confirm to try again.' : 'The earlier refund was not issued. Confirm to refund now.') : null,
+        rows.length > 1 ? field('Which payment', pickP) : null, body);
       drawFor();
     };
     const greyed = (label, why, id) => [btn(label, () => {}, 'btn-ghost', { id, 'aria-disabled': 'true', disabled: true, 'aria-describedby': id + '-why' }), el('p', { class: 'muted small why-not', id: id + '-why' }, why)];
@@ -2130,6 +2175,12 @@
           : (d.send && d.send.to && i.status === 'Approved' ? kv('Sends to', d.send.to + ' (when it goes to Stripe)') : null),
         d.send && d.send.texted_at ? kv('Texted to', d.send.phone + ' at ' + fmtWhen(d.send.texted_at) + (d.send.text_count > 1 ? ' · ' + d.send.text_count + ' texts' : '')) : (d.send && d.send.text && i.status === 'Approved' ? kv('Texts', d.send.phone + ' (when it goes to Stripe)') : null),
         i.collection === 'ChargeAutomatically' ? kv('Autopay', 'charged to the saved method') : null),
+      // pass 28e: Stripe shows it paid but the Hub has not confirmed the charges yet (nothing marked paid until it does; retried hourly)
+      d.settle_pending && typeof d.settle_pending === 'object' ? el('div', { class: 'note', id: 'inv-settle-pending', role: 'status' },
+        el('p', {}, 'Stripe shows this paid — confirming with Stripe (try ' + (Number(d.settle_pending.count) || 1) + ')'),
+        d.settle_pending.why ? el('p', { class: 'muted small', id: 'inv-settle-why' }, String(d.settle_pending.why)) : null) : null,
+      d.payable_online === false ? el('p', { class: 'note', id: 'inv-not-online', role: 'status' }, /^Not payable online/.test(String(d.not_payable_online_why || '')) ? String(d.not_payable_online_why) : 'Not payable online' + (d.not_payable_online_why ? ': ' + d.not_payable_online_why : '.')) : null,   // pass 28c
+      Number(d.refund_pending_cents) > 0 ? el('p', { class: 'note small', id: 'inv-refund-pending' }, 'Refund pending: ' + money(d.refund_pending_cents) + ' (not counted until Stripe confirms it).') : null,
       deliveryBlock(d, reload),   // pass 18 (H5, C1); pass 20: email and text apart
       el('div', { class: 'card totals', id: 'inv-totals' }, kv('Subtotal', money(i.subtotal_cents)), Number(i.discount_cents) ? kv('Credits', '-' + money(i.discount_cents)) : null,
         kv(i.stripe_invoice_id ? 'Tax (Stripe)' : 'Tax (estimate)', money(i.tax_cents)), kv('Total', money(i.total_cents)), kv('Paid', money(i.amount_paid_cents || 0)), kv('Balance due', money(i.amount_due_cents))),
@@ -2140,12 +2191,17 @@
       el('h2', {}, 'Lines'), d.lines.length ? lineList : el('p', { class: 'muted' }, 'No lines.'),
       el('h2', {}, 'Visits'), visitList(d.visits),
       el('h2', {}, 'Payments'), d.payments.length ? el('ul', { class: 'plain', id: 'inv-payments' }, d.payments.map(p => el('li', { class: 'row between' },
-        el('span', {}, p.date + ' · ' + (p.reverses_payment_id ? 'Refund (' + p.method + ')' : p.method) + (p.check_no ? ' #' + p.check_no : '') + ' · ' + p.status + (p.note && p.reverses_payment_id ? ' · ' + p.note : '')),
-        el('span', { class: Number(p.amount_cents) < 0 ? 'refund-amt' : false }, money(p.amount_cents))))) : el('p', { class: 'muted' }, 'None yet.'),
+        el('span', {}, p.date + ' · ' + (p.reverses_payment_id ? 'Refund (' + p.method + ')' : p.method) + (p.check_no ? ' #' + p.check_no : '') + ' · ' + payWord(p) + (p.note && p.reverses_payment_id ? ' · ' + p.note : '')),
+        el('span', { class: Number(p.amount_cents) < 0 ? 'refund-amt' + (refundSt(p) !== 'succeeded' && refundSt(p) ? ' refund-off' : '') : false, 'data-refund': refundSt(p) || false }, money(p.amount_cents))))) : el('p', { class: 'muted' }, 'None yet.'),
       el('h2', {}, 'Timeline'), el('ul', { class: 'plain' }, (d.timeline || []).map(t => el('li', {}, el('strong', {}, t.what), ' · ', fmtWhen(t.at), t.by ? ' · ' + t.by : '', t.detail ? el('div', { class: 'muted small' }, t.detail) : null))),
       link('‹ Invoices', '#/invoices', 'btn btn-ghost'));
   }
 
+  // pass 28c: a Stripe refund row's lifecycle (refund_status): pending / requires_action -> "Refund pending" (counts nowhere), succeeded ->
+  // "Refunded", failed / canceled -> "Refund failed" (reversed in place). A blank refund_status = a manual or older refund (settled).
+  const refundSt = p => String((p && p.refund_status) || '');
+  const payWord = p => (p.label ? p.label : !p.reverses_payment_id ? p.status : refundSt(p) === 'pending' || refundSt(p) === 'requires_action' ? 'Refund pending'
+    : refundSt(p) === 'failed' || refundSt(p) === 'canceled' ? 'Refund failed' : refundSt(p) === 'succeeded' ? 'Refunded' : p.status);
   // Client page billing block: mode (save), autopay, terms, collections badge, prepay balance, invoices, Build invoice now.
   function billingBlock(c, d, reload) {
     const owner = isOwner(), mode = sel('bill-mode', [['PerVisit', 'Per visit (invoice when done)'], ['Monthly', 'Monthly (one invoice on the 1st)']], c.billing_mode || 'PerVisit');
@@ -2363,6 +2419,29 @@
   const AK_ROLE_NOTE = { ReadOnly: 'reads only (schedule, clients, visits, estimates, invoices); never writes', Office: 'what Office can do, minus money, sending and pay',
     Owner: 'what the Owner can do, minus money, sending, pay and keys' };
   const copyText = async (txt, input, what) => { try { await navigator.clipboard.writeText(txt); toast(what + ' copied'); } catch (e) { if (input) input.select(); toast('Select it and copy'); } };
+  /* Pass 29 (Codex 12-09c X7, Builder R updateAgentKey {key_id, can_book_on_instruction}): per key, Owner only, off by default. On: when a person
+   * (you or the office) told the AI to book, it books inside the approval window; off: such a booking waits for a person's Approve. */
+  function instrSwitch(k) {
+    const id = 'ak-instr-' + k.key_id, on = k.can_book_on_instruction === true;
+    const inp = el('input', { type: 'checkbox', role: 'switch', id, checked: on || false, 'data-instr': k.key_id });
+    const msg = el('span', { class: 'small', role: 'status', 'aria-live': 'polite', id: id + '-msg' });
+    inp.addEventListener('change', async () => {
+      const want = inp.checked;
+      if (!confirm(want ? 'Let ' + k.label + ' book site visits on its own when you or the office tell it to?\n\nWithout this, those bookings wait for a person to approve them.'
+        : 'Stop ' + k.label + ' from booking on a person\'s instruction?\n\nIts bookings inside the approval window will wait for a person to approve them.')) { inp.checked = !want; return; }
+      inp.disabled = true; msg.className = 'small muted'; msg.textContent = 'Saving…';
+      const r = await A.call('updateAgentKey', { key_id: k.key_id, can_book_on_instruction: want });
+      inp.disabled = false;
+      if (!r.ok) { inp.checked = !want; msg.className = 'small error'; msg.textContent = errMsg(r.error); return; }
+      k.can_book_on_instruction = r.data.can_book_on_instruction === true; inp.checked = k.can_book_on_instruction;
+      msg.className = 'small pos-ok'; msg.textContent = k.can_book_on_instruction ? 'On' : 'Off';
+    });
+    return el('div', { class: 'ak-instr' }, U.tip(el('label', { class: 'check', for: id }, inp, el('span', {}, 'May book on a person\'s instruction')),
+      'When you or the office tell this AI to book a site visit, it books it straight away. Off: it asks for a person\'s Approve first.'),
+      el('p', { class: 'muted small ak-instr-why' }, 'On: a site visit you or the office told it to book is booked at once. Off: it waits for a person to approve it.'),
+      // pass 26e (Builder R's wording for this switch)
+      el('p', { class: 'muted small ak-instr-help' }, 'This key\'s word is taken that a person asked. The Hub does not check it. Each booking it makes this way tells the estimator \'booked on instruction: <note>\', and at most AGENT_INSTRUCTED_DAILY_MAX (3) a day; the rest wait for your Approve.'), msg);
+  }
   function agentBlock() {
     const box = el('div', { class: 'card', id: 'agent-panel' }, el('p', { class: 'muted' }, 'Loading…'));
     const apiUrl = CFG.API_URL || '(mock mode: no API URL)';
@@ -2397,7 +2476,8 @@
         el('ul', { class: 'ak-list', id: 'ak-list' }, r.data.keys.length ? r.data.keys.map(k => el('li', { class: 'ak-row', 'data-key': k.key_id },
           el('div', {}, el('strong', {}, k.label), ' ', el('span', { class: 'chip' + (k.status === 'Revoked' ? ' chip-off' : '') }, k.role + ' · ' + k.status),
             el('div', { class: 'muted small' }, k.key_id + ' · ' + (k.last_used_at ? 'last used ' + fmtWhen(k.last_used_at) + ' · ' + k.calls_today + ' calls today' : 'never used') +
-              ' · cap ' + k.daily_cap + '/day' + (k.expires_at ? ' · expires ' + k.expires_at : ''))),
+              ' · cap ' + k.daily_cap + '/day' + (k.expires_at ? ' · expires ' + k.expires_at : '')),
+            k.status === 'Active' ? instrSwitch(k) : null),
           k.status === 'Active' ? btn('Revoke', async () => {
             if (!confirm('Revoke ' + k.label + ' (' + k.key_id + ')? Anything using it stops working right away.')) return;
             const res = await A.call('revokeAgentKey', { key_id: k.key_id });
@@ -2563,7 +2643,12 @@
       isOwner() ? agentBlock() : null,   // pass 13
       sessionsBlock(),   // pass 16
       geoBlock(),   // pass 24
+      // pass 29 (2): Season (lengthen / shorten recurring work) moved here from the Schedule header and the avatar menu; same screen, same tools
+      U.officeScreens.season ? [el('h2', {}, 'Season'), el('div', { class: 'card', id: 'season-card' },
+        el('p', { class: 'small' }, 'Lengthen or shorten recurring work (mowing, leaf cleanups) for a service, a crew or one client.'),
+        el('a', { href: '#/season', class: 'btn btn-ghost', id: 'set-season' }, 'Open Season'))] : null,
       U.estBookingBlock ? U.estBookingBlock() : null,   // pass 26 (booking.js): loads when opened
+      U.planSettingsBlock ? U.planSettingsBlock() : null,   // pass 29 (§4, §7, fieldops.js): plan counts, prepay discount, hybrid review date; loads when opened
       U.ybRefreshBlock ? U.ybRefreshBlock() : null,   // pass 26 (booking.js): Owner; no call until Dry run
       U.checklistSettingsBlock ? U.checklistSettingsBlock() : null,   // pass 25 (checklist.js): loads when opened
       shopBlock(r.data.shop || {}), marketingBlock(),
@@ -2577,7 +2662,7 @@
   }
 
   Object.assign(U.officeScreens, {
-    dashboard, schedule, today: args => schedule(['day'].concat(args)), visit: visitDetail, clients, client: clientPage, property: propertyPage,
+    dashboard, schedule, today: args => schedule(['day'].concat(args)), visit: visitDetail, client: clientPage, property: propertyPage,
     estimates, estimate: estimateEditor, invoices, invoice: invoiceDetail, approvals, settings, recon
   });
 })();

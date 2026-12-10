@@ -111,7 +111,8 @@
             el('span', { class: 'perm-t' }, el('strong', {}, x.label), help ? el('span', { class: 'muted' }, help) : null,
               el('span', { class: 'muted', 'data-preset': x.key }, 'Preset: ' + (x.preset ? 'on' : 'off') + (custom ? ' · ' : ''), custom ? el('span', { class: 'perm-custom' }, 'custom') : null)),
             el('span', { class: 'perm-ctl' }, flip, custom ? btn('Reset to preset', ev => set({ [x.key]: null }, ev.currentTarget, x.label + ' back to preset'), 'linkbtn', { 'data-reset': x.key }) : null));
-        }));
+        }),
+        e.role === 'Crew' ? placesBlock(e) : null);
     };
     const set = async (ov, b, said) => {
       b.disabled = true;
@@ -125,6 +126,41 @@
     };
     draw();
     return box;
+  }
+
+  /* Pass 29 (2): the Owner sets a crew member's start / end place for them (setMyRoutePlaces {employee_id, start | end}: 'shop' or {lat, lng,
+   * label}). From the PC there is no "where I am": the Owner pastes a map position ("33.21, -97.13", e.g. copied from Google Maps) or picks the shop. */
+  const ownPlace = (e, k) => { const lat = e['route_' + k + '_lat'], lng = e['route_' + k + '_lng'];
+    return lat !== '' && lat !== undefined && lat !== null && isFinite(Number(lat)) && lng !== '' && lng !== undefined && isFinite(Number(lng)) ? { lat: Number(lat), lng: Number(lng), label: e['route_' + k + '_label'] || '' } : null; };
+  const placeText = p => (p ? (p.label ? p.label + ' · ' : '') + p.lat.toFixed(5) + ', ' + p.lng.toFixed(5) : 'The shop');
+  function placesBlock(e) {
+    const row = k => {
+      const id = 'tp-' + e.employee_id + '-' + k, now = el('span', { class: 'muted small', id: id + '-now' }, 'Now: ' + placeText(ownPlace(e, k)));
+      const pos = el('input', { id: id + '-pos', type: 'text', inputmode: 'decimal', placeholder: '33.2148, -97.1331', autocomplete: 'off', 'aria-label': (k === 'start' ? 'Start' : 'End') + ' place for ' + e.name + ': latitude, longitude' });
+      const name = el('input', { id: id + '-label', type: 'text', maxlength: '60', placeholder: k === 'start' ? 'e.g. Home' : 'e.g. Home', autocomplete: 'off', 'aria-label': 'Name of the place (optional)' });
+      const msg = el('span', { class: 'small', id: id + '-msg', role: 'status', 'aria-live': 'polite' });
+      const send = async (value, b, said) => {
+        b.disabled = true; msg.className = 'small muted'; msg.textContent = 'Saving…';
+        const r = await A.call('setMyRoutePlaces', { employee_id: e.employee_id, [k]: value });
+        b.disabled = false;
+        if (!r.ok) { msg.className = 'small error'; msg.textContent = errMsg(r.error); return; }
+        const emp = (r.data && r.data.employee) || {}, pl = emp.places && emp.places[k];
+        const p = pl && pl.from === 'own' ? { lat: Number(pl.lat), lng: Number(pl.lng), label: pl.label || '' } : null;
+        e['route_' + k + '_lat'] = p ? p.lat : ''; e['route_' + k + '_lng'] = p ? p.lng : ''; e['route_' + k + '_label'] = p ? p.label : '';
+        now.textContent = 'Now: ' + placeText(p);
+        msg.className = 'small pos-ok'; msg.textContent = said;
+      };
+      const save = btn('Save', ev => {
+        const m = /^\s*(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/.exec(pos.value);
+        if (!m) { msg.className = 'small error'; msg.textContent = 'Paste a map position like 33.2148, -97.1331 (from Google Maps: right-click the place).'; pos.focus(); return; }
+        const label = name.value.trim() || (k === 'start' ? 'Start' : 'End');
+        send({ lat: Number(m[1]), lng: Number(m[2]), label }, ev.currentTarget, 'Saved: ' + label + '.');
+      }, 'btn-primary btn-sm', { id: id + '-save' });
+      const shop = U.tip(btn('Use the shop', ev => send('shop', ev.currentTarget, 'Saved: the shop.'), 'btn-ghost btn-sm', { id: id + '-shop' }), 'Their route starts / ends at the shop (the default)');
+      return el('div', { class: 'tp-place', 'data-k': k }, el('strong', {}, k === 'start' ? 'Start of day' : 'End of day'), now, el('div', { class: 'row tp-place-in' }, pos, name), el('div', { class: 'row' }, save, shop), msg);
+    };
+    return el('div', { class: 'tp-places', id: 'tp-places-' + e.employee_id }, el('h3', {}, 'Start / end place'),
+      el('p', { class: 'muted small' }, e.name + '\'s route, "Open whole route in Maps" and "Route from here" start and end here. Not set = the shop.'), row('start'), row('end'));
   }
 
   function personForm(e, def, owner) {
