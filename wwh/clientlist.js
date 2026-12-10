@@ -103,8 +103,11 @@
     }
     const run = () => {
       const my = ++seq;
+      // live fix 12-09: a filtered list can take several seconds on a cold server: a "Loading…" line after 400 ms unless the answer came first
+      const slowT = setTimeout(() => { if (my === seq && out.isConnected && !out.querySelector('#cl-loading')) out.prepend(el('p', { class: 'muted small', id: 'cl-loading', role: 'status' }, 'Loading…')); }, 400);
       return U.swr([['listClients', listArgs(tab, q.value.trim(), f)]], ([r]) => {
         if (my !== seq) return;
+        clearTimeout(slowT);
         if (!r.ok) return fill(out, errBox(r.error));
         const d = r.data || {};
         if (d.counts) { counts = d.counts; drawTabs(); }

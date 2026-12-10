@@ -1042,3 +1042,5 @@ main:has(.statement) { max-width: 920px; }
 .cn-vis { gap: 6px; }
 .cn-vis .btn.cn-vis-btn { width: auto; flex: 1 1 0; margin: 0; min-height: 44px; }
 .cn-vis .btn.cn-vis-btn[aria-checked="true"] { background: var(--green); border-color: var(--green); color: #fff; }
+.longwait { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 60; margin: 0; padding: 10px 16px; box-shadow: 0 4px 14px rgba(0,0,0,.18); max-width: 92vw; }
+@media print { .longwait { display: none !important; } }

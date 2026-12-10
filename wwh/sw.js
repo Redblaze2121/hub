@@ -7,7 +7,7 @@
  * first (falling back to the cached copy), never to the app's index.html.
  * Bump VERSION on every deploy that changes a shell file: install re-downloads every shell file past the browser's
  * HTTP cache (cache: 'reload') and activate deletes the old version's cache. */
-const VERSION = 'wwh-shell-v47';   // pass 29 (Clients tabs / filters / Add client, statement, account notes, crew push / rain day, slow growth, hybrid plan, prepay helper, web-form availability)
+const VERSION = 'wwh-shell-v48';   // live fix 12-09 (long calls: refresh dry run survives ~2 min, last dry run, report polling); before: v47 pass 29 (Clients tabs / filters / Add client, statement, account notes, crew push / rain day, slow growth, hybrid plan, prepay helper, web-form availability)
 // was: 'wwh-shell-v46';   // pass 28 (back arrow, per-person switches, invoice cancel / delete / refund, test accounts, skip reasons, Analysis pages, recap preview_ref, refresh drift)
 const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'api.js', 'queue.js', 'app.js', 'crew.js', 'geo.js', 'media.js', 'owner.js', 'propcalc.js', 'property.js', 'team.js', 'hub.js', 'voice.js', 'chem.js', 'robots.js', 'notices.js', 'quality.js', 'season.js', 'waitlist.js', 'checklist.js', 'recap.js', 'booking.js', 'techplus.js', 'leads.js', 'clientlist.js', 'notes.js', 'fieldops.js', 'manifest.webmanifest',
   'accept/index.html', 'accept/accept.js', 'accept/accept.css', 'portal/index.html', 'portal/portal.js', 'portal/portal.css', 'request/index.html', 'request/request.js', 'request/request.css',

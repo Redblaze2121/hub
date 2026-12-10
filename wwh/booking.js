@@ -296,13 +296,42 @@
     if (!yc || !Array.isArray(yc.months) || !yc.months.length) return null;
     const short = {}; (yc.short || []).forEach(x => { short[x.month] = 1; });
     const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], mm = m => M[Number(String(m).slice(5, 7)) - 1] || m;
-    return el('div', { id: id + '-year' }, el('h3', {}, (yc.year || '') + ' visits by month: in the file / in the plan'),
+    return el('div', { id: id + '-year' }, el('h3', {}, (yc.year || '') + ' visits by month: in the file / in the plan / in the Hub now'),
       el('div', { class: 'tablewrap' }, el('table', { class: 'tbl', id: id + '-year-tbl' },
-        el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Month'), el('th', { scope: 'col', class: 'num' }, 'In the file'), el('th', { scope: 'col', class: 'num' }, 'In the plan'))),
+        el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Month'), el('th', { scope: 'col', class: 'num' }, 'In the file'), el('th', { scope: 'col', class: 'num' }, 'In the plan'),
+          el('th', { scope: 'col', class: 'num' }, 'In the Hub now'))),
         el('tbody', {}, yc.months.map(x => el('tr', { class: short[x.month] ? 'low' : false, 'data-month': x.month }, el('td', {}, mm(x.month)), el('td', { class: 'num' }, String(num(x.file))),
-          el('td', { class: 'num' }, String(num(x.plan_yardbook !== undefined ? x.plan_yardbook : x.plan_all)) + (short[x.month] ? ' ⚠' : ''))))),
-        el('tfoot', {}, el('tr', {}, el('td', {}, 'Total'), el('td', { class: 'num' }, String(num(yc.file_total))), el('td', { class: 'num' }, String(num(yc.plan_yardbook_total !== undefined ? yc.plan_yardbook_total : yc.plan_all_total))))))),
+          el('td', { class: 'num' }, String(num(x.plan_yardbook !== undefined ? x.plan_yardbook : x.plan_all)) + (short[x.month] ? ' ⚠' : '')), el('td', { class: 'num' }, x.hub_now === undefined ? '' : String(num(x.hub_now)))))),
+        el('tfoot', {}, el('tr', {}, el('td', {}, 'Total'), el('td', { class: 'num' }, String(num(yc.file_total))), el('td', { class: 'num' }, String(num(yc.plan_yardbook_total !== undefined ? yc.plan_yardbook_total : yc.plan_all_total))),
+          el('td', { class: 'num' }, yc.hub_now_total === undefined ? '' : String(num(yc.hub_now_total))))))),
       yc.note ? el('p', { class: 'small' + (yc.complete === false ? ' note' : ' muted'), id: id + '-year-note' }, String(yc.note)) : null);
+  }
+  // live fix 12-09: the plan's operations per tab (plan.by_tab {Tab: {insert, update, delete, rotate, sort}}) and the rules that end (rules_ending,
+  // the first page; the full list pages with importRefresh {report: true, run_id, list: 'rules_ending'})
+  const OPS = [['insert', 'Add'], ['update', 'Change'], ['delete', 'Delete'], ['rotate', 'New page link'], ['sort', 'Re-sort']];
+  function opsTable(d, id) {
+    const bt = (d.plan && d.plan.by_tab) || (d.counts && d.counts.by_tab) || null;
+    if (!bt || typeof bt !== 'object' || !Object.keys(bt).length) return null;
+    const cols = OPS.filter(([k]) => Object.keys(bt).some(tb => num((bt[tb] || {})[k])));
+    return el('div', { id: id + '-ops' }, el('h3', {}, 'Planned changes per tab'), el('div', { class: 'tablewrap' }, el('table', { class: 'tbl', id: id + '-ops-tbl' },
+      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Tab'), cols.map(([, w]) => el('th', { scope: 'col', class: 'num' }, w)))),
+      el('tbody', {}, Object.keys(bt).map(tb => el('tr', { 'data-tab': tb }, el('td', {}, tb), cols.map(([k]) => el('td', { class: 'num' }, String(num((bt[tb] || {})[k]))))))))));
+  }
+  function rulesEnding(d, id) {
+    const re = Array.isArray(d.rules_ending) ? d.rules_ending : [], n = num(d.rules_ending_total) || re.length;
+    if (!re.length) return null;
+    const row = x => el('li', { 'data-rule': x.rule_id || '' }, [x.title, x.client || x.client_name || x.client_id, x.from ? 'ends from ' + x.from : '', x.why].filter(Boolean).join(' · '));
+    const ul = el('ul', { class: 'plain small', id: id + '-re-list' }, re.map(row));
+    let off = re.length;
+    const more = n > re.length && d.run_id ? btn('Show more', async () => {
+      more.disabled = true;
+      const r = await A.call('importRefresh', { report: true, run_id: d.run_id, list: 'rules_ending', offset: off, limit: 500 });
+      more.disabled = false;
+      if (!r.ok) return toast(errMsg(r.error));
+      (r.data.items || []).forEach(x => ul.append(row(x))); off += (r.data.items || []).length;
+      if (r.data.next_offset === null || r.data.next_offset === undefined) more.remove();
+    }, 'btn-ghost btn-sm', { id: id + '-re-more' }) : null;
+    return el('details', { id: id + '-re' }, el('summary', {}, el('strong', {}, plural(n, 'recurring rule') + ' end'), ' (Yardbook no longer has them)'), ul, more);
   }
   function report(d, id) {
     const tabs = Array.isArray(d.tabs) ? d.tabs : [], t = totals(d), keep = Array.isArray(d.keep_list) ? d.keep_list : [], warns = Array.isArray(d.warnings) ? d.warnings : [];
@@ -323,27 +352,87 @@
       nDel || wd.length ? el('details', { id: id + '-del', class: 'yb-del' }, el('summary', {}, el('strong', {}, plural(nDel, 'planned visit') + (d.dry_run === false ? ' deleted' : ' will be deleted')),
         ' (they no longer fit their rule)'), el('p', { class: 'muted small', id: id + '-del-count' }, wd.length < nDel ? 'Showing ' + wd.length + ' of ' + nDel + '.' : 'All ' + nDel + ' listed.'), delUl, delPager(d, delUl, id)) : null,
       yearTable(d.year_check, id),
+      opsTable(d, id), rulesEnding(d, id),
+      t.kept ? el('p', { class: 'small', id: id + '-kept-n' }, plural(t.kept, 'Hub edit') + ' kept (the Hub value stays).') : null,
       rg && typeof rg === 'object' && (num(rg.rules) || num(rg.inserted) || num(rg.updated)) ? el('p', { class: 'small', id: id + '-regen' }, 'Planned visits: ' + num(rg.inserted) + ' added, ' + num(rg.updated) + ' changed, ' + num(rg.removed_planned) + ' removed for ' + plural(num(rg.rules), 'changed rule') + '; ' + num(rg.held_protected) + ' done or hand-edited kept.') : null,
       warns.length ? el('ul', { class: 'plain', id: id + '-warn' }, warns.map(w => el('li', { class: 'note small' }, String(w)))) : null,
       el('p', { class: 'muted small' }, 'Rows no longer in Yardbook are listed, never deleted. Hub edits kept: changed in the Hub by a person after the first import; the Hub value stays.'),
       keep.length ? el('details', { id: id + '-keep' }, el('summary', {}, 'Never overwritten (' + keep.length + ' Hub-only fields)'), el('ul', { class: 'plain small' }, keep.map(k => el('li', {}, keepText(k))))) : null);
   }
   const ybPollMs = () => Number(window.WWH_YB_POLL_MS) || 20000;   // a test shortens it
+  const ybReportPollMs = () => Number(window.WWH_YB_REPORT_POLL_MS) || 15000;   // live fix 12-09: after a lost dry-run reply (a test shortens it)
   function ybRefreshBlock() {
     if (!isOwner()) return null;
     const out = el('div', { id: 'yb-out', 'aria-live': 'polite' }), res = el('div', { id: 'yb-result', 'aria-live': 'polite' });
     let last = null, timer = null;
+    /* Live fix 12-09: a dry run takes ~2 minutes on live data. While it runs: an elapsed-seconds counter (and api.js's "Still working…" when the
+     * server answers busy). If the call still ends in a timeout / network error, the run usually finished on the server anyway: ask
+     * importRefresh {report:true} every 15 s for up to 5 minutes and show the first dry run newer than the tap. */
+    let tick = null;
+    const stopTick = () => { clearInterval(tick); tick = null; };
+    const waitLine = (what, t0) => {
+      const p = el('p', { class: 'muted small', id: 'yb-reading', role: 'status' }, what, ' ', el('span', { id: 'yb-elapsed' }, '0 s'), el('span', { id: 'yb-still' }));
+      stopTick(); tick = setInterval(() => { const n = document.getElementById('yb-elapsed'); if (!n || !n.isConnected) return stopTick(); n.textContent = Math.round((Date.now() - t0) / 1000) + ' s'; }, 1000);
+      return p;
+    };
+    window.addEventListener('wwh:longwait', e => { const d = (e && e.detail) || {}, n = document.getElementById('yb-still'); if (n && d.fn === 'importRefresh') n.textContent = d.done ? '' : ' · Still working… (this can take a few minutes)'; });
+    /** A dry report on screen: whose, from when, valid until when; Apply only for the person who ran it and before it expires. */
+    function showDry(d, fresh) {
+      last = d || {};
+      const t = totals(last), any = t.new + t.changed + t.removed > 0 || pick(last, 'portal_links_replaced', 'links_replaced') > 0;
+      const meE = String((U.me() && U.me().email) || '').toLowerCase(), mine = !last.actor || String(last.actor).toLowerCase() === meE;
+      const exp = Date.parse(last.expires_at || ''), live = !isFinite(exp) || exp > Date.now();
+      const when = x => (isFinite(Date.parse(x || '')) ? U.fmtWhen(x) : '');
+      const head = last.finished || last.expires_at ? el('p', { class: 'small', id: 'yb-dry-when' }, 'Dry run from ' + (when(last.finished || last.started_at) || '—') + ' — valid until ' + (when(last.expires_at) || '—') +
+        (!mine && last.actor ? ' · run by ' + last.actor : '')) : null;
+      const canApply = mine && live;
+      fill(out, head, report(last, 'yb-dry'),
+        !canApply ? el('p', { class: 'note small', id: 'yb-readonly' }, (live ? 'This dry run was made by someone else. ' : 'This dry run has expired. ') + 'Run a new dry run to apply.')
+          : any ? btn('Apply the refresh…', apply, 'btn-amber', { id: 'yb-apply' }) : el('p', { class: 'small', id: 'yb-nothing' }, 'Nothing to apply: the Hub matches the Yardbook files.'));
+      if (fresh === false && !canApply) last = null;
+    }
+    async function pollReport(t0) {
+      const until = Date.now() + 5 * 60e3;
+      fill(out, waitLine('The dry run is taking long; checking for its report…', t0));
+      while (Date.now() < until) {
+        await new Promise(r => setTimeout(r, ybReportPollMs()));
+        if (!out.isConnected) return stopTick();
+        const r = await A.call('importRefresh', { report: true });
+        const d = r.ok ? r.data || {} : null;
+        if (d && d.status === 'dry_done' && Date.parse(d.finished || '') >= t0 - 5000) { stopTick(); return showDry(d, true); }
+      }
+      stopTick();
+      fill(out, el('p', { class: 'error', role: 'alert', id: 'yb-lost' }, 'No report came back in 5 minutes. Open "Last dry run" in a minute, or run the dry run again.'));
+    }
     const dry = btn('Dry run (changes nothing)', async () => {
       clearTimeout(timer);
-      dry.disabled = true; fill(res); fill(out, el('p', { class: 'muted small', id: 'yb-reading' }, 'Reading the Yardbook files… (this can take a minute)'));
+      const t0 = Date.now();
+      dry.disabled = true; fill(res); fill(out, waitLine('Reading the Yardbook files… (this can take a few minutes)', t0));
       const r = await A.call('importRefresh', { dry_run: true });
       dry.disabled = false;
-      if (!r.ok) return fill(out, errBox(r.error));
-      last = r.data || {};
-      const t = totals(last), any = t.new + t.changed + t.removed > 0 || pick(last, 'portal_links_replaced', 'links_replaced') > 0;
-      fill(out, report(last, 'yb-dry'), any ? btn('Apply the refresh…', apply, 'btn-amber', { id: 'yb-apply' })
-        : el('p', { class: 'small', id: 'yb-nothing' }, 'Nothing to apply: the Hub matches the Yardbook files.'));
+      if (!r.ok) {
+        if (r.error && (r.error.code === 'network' || r.error.code === 'busy' || /timed out/.test(String(r.error.message || '')))) return pollReport(t0);
+        stopTick(); return fill(out, errBox(r.error));
+      }
+      stopTick();
+      showDry(r.data || {}, true);
     }, 'btn-primary', { id: 'yb-dry' });
+    // the last dry run (one call, only when opened): its report with its validity; Apply when it is still valid and yours
+    const lastBox = el('div', { id: 'yb-last-box' });
+    const lastWrap = el('details', { id: 'yb-last', class: 'lazy', ontoggle: async () => {
+      if (!lastWrap.open || lastWrap.dataset.loaded) return;
+      lastWrap.dataset.loaded = '1';
+      fill(lastBox, el('p', { class: 'muted small' }, 'Loading…'));
+      const r = await A.call('importRefresh', { report: true });
+      delete lastWrap.dataset.loaded;
+      if (!r.ok) return fill(lastBox, errBox(r.error));
+      const d = r.data || {};
+      fill(lastBox);
+      if (d.status === 'dry_done') { lastWrap.open = false; return showDry(d, false); }
+      if (d.status === 'none' || d.none) return fill(lastBox, el('p', { class: 'muted small', id: 'yb-last-none' }, 'No dry run yet.'));
+      fill(lastBox, el('p', { class: 'muted small', id: 'yb-last-other' }, 'The newest run is an apply (' + (d.status || '') + '). Its result shows below.'));
+      settle(d, d.backup_file_id || '');
+    } }, el('summary', { id: 'yb-last-sum' }, 'Last dry run'), lastBox);
     function drawDone(d) {
       const at = (d.applied && d.applied.totals) || null;   // pass 29 (26d): what was written comes from this run's receipts
       fill(res, el('p', { class: 'small pos-ok', id: 'yb-state', 'data-state': 'done' }, 'Done: the Hub now has Yardbook\'s rows. Double entry from here on.'),
@@ -446,7 +535,7 @@
     }
     return [el('h2', {}, 'Yardbook refresh'), el('div', { class: 'card', id: 'yb-card' },
       el('p', { class: 'small' }, 'The one final re-import from the full Yardbook backup in the WWH Migration folder. Yardbook wins on what it supplies; map positions, portal, newsletter, billing choices and other Hub-only fields are kept.'),
-      dry, out, res)];
+      dry, lastWrap, out, res)];
   }
 
   /* Pass 29 (Codex 12-09c X7, Builder R calendar_unavailable): a calendar the booking depends on could not be read. Plain words, Retry, and for

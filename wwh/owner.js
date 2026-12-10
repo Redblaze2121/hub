@@ -827,8 +827,11 @@
     const pickView = async k => {
       if (busy) return;
       busy = true; box.setAttribute('aria-busy', 'true');
+      // live fix 12-09: on a cold server this can take ~20 s: say it is working (the rows stay until the new ones come)
+      const sw = box.querySelector('.svc-seg'), wait = el('p', { class: 'muted small', id: 'client-svc-loading', role: 'status' }, 'Loading ' + (U.SVC_LABEL ? U.SVC_LABEL[k] : k).toLowerCase() + '…');
+      if (sw) sw.after(wait); else box.prepend(wait);
       const r = await A.fetchFor('getClient', { client_id: id, service: k });
-      busy = false; box.removeAttribute('aria-busy');
+      busy = false; box.removeAttribute('aria-busy'); wait.remove();
       if (!r.ok) return toast(errMsg(r.error));
       v = k; data = r.data || {}; draw();
     };

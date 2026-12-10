@@ -315,6 +315,17 @@
     render();   // refetch the current screen (even a fresh cached copy); a successful call updates "Updated …"
   }
   window.addEventListener('wwh:apiok', () => { lastFresh = Date.now(); hideNotice(); drawSync(); });
+  // live fix 12-09: a long call (a Yardbook refresh dry run, a season apply …) still running on the server: one line on screen, no error
+  const LONG_WORDS = 'Still working… (this can take a few minutes)';
+  const longWaits = {};
+  window.addEventListener('wwh:longwait', e => {
+    const d = (e && e.detail) || {};
+    if (d.done) delete longWaits[d.opId]; else longWaits[d.opId] = d.elapsed_s || 0;
+    let n = document.getElementById('longwait');
+    if (!Object.keys(longWaits).length) { if (n) n.remove(); return; }
+    if (!n) { n = el('p', { id: 'longwait', class: 'note small longwait', role: 'status', 'aria-live': 'polite' }); document.body.append(n); }
+    n.textContent = LONG_WORDS;
+  });
   function showNotice(text) { notice.textContent = text; notice.hidden = false; }
   function hideNotice() { notice.hidden = true; notice.textContent = ''; }
   setInterval(() => { if (me) drawSync(); }, 30000);

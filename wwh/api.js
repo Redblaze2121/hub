@@ -46,7 +46,14 @@
     updateAgentKey: 1 };
   // Pass 18 (M17): no call waits forever. A read gives up after 20 s, an upload (a photo, a video part, Finish) after 60 s; a mutation that
   // timed out goes again with the same opId (the server's op memo answers the first one's result). Tests shorten these.
-  const TIMEOUTS = { read: 20000, upload: 60000 };
+  // live fix 12-09 (Builder S's cold live timings: getClient {service} 15–25 s, a statement 10–20 s, an Analysis page 5–12 s, a filtered client list
+  // 4–8 s): an ordinary call now waits 60 s (was 20 s). Saved copies still draw first, so a warm screen stays instant.
+  const TIMEOUTS = { read: 60000, upload: 60000, long: 330000, longTotal: 360000, busyRetry: 10000 };
+  /* Live fix (12-09 night): calls that can legitimately run for minutes on live data (the Yardbook refresh dry run took ~115 s; a season or
+   * map-position apply, an import, a long statement). They get TIMEOUTS.long; a timeout or `busy` (the server's op memo: "this request is
+   * still running") asks again with the SAME opId every TIMEOUTS.busyRetry until the reply comes, up to TIMEOUTS.longTotal in all, and says
+   * so on screen ('wwh:longwait' {fn, opId, elapsed_s}: "Still working… (this can take a few minutes)") instead of showing the error. */
+  const LONG = { importRefresh: 1, seasonAdjust: 1, regeocode: 1, adminImport: 1, getClientStatement: 1 };
   const UPLOADS = { uploadPhoto: 1, uploadMedia: 1, uploadMediaChunk: 1, uploadMediaFinish: 1, beginMediaUpload: 1 };
   const REFRESH_CODES = { unauthorized_token: 1, unauthorized_missing: 1 };
   const NET_RETRY_MS = [1000, 3000, 8000];
@@ -228,7 +235,7 @@
   async function post(body) {
     const sized = (o, n) => { if (o && typeof o === 'object') Object.defineProperty(o, '__bytes', { value: n, enumerable: false }); return o; };
     // pass 18 (M17): a timer per request. The real fetch is aborted; the mock's late answer is ignored the same way.
-    const ms = UPLOADS[body.fn] ? TIMEOUTS.upload : TIMEOUTS.read, ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const ms = UPLOADS[body.fn] ? TIMEOUTS.upload : LONG[body.fn] ? TIMEOUTS.long : TIMEOUTS.read, ctl = typeof AbortController === 'function' ? new AbortController() : null;
     let timer = null;
     const late = new Promise((ok, no) => { timer = setTimeout(() => { if (ctl) ctl.abort(); no(new Error('timed out after ' + Math.round(ms / 1000) + ' s')); }, ms); });
     late.catch(() => {});
@@ -279,6 +286,8 @@
     const g0 = opts && typeof opts.authGen === 'number' ? opts.authGen : authGen;   // pass 18 (H9): the queue pins its flush's generation
     if (g0 !== authGen) return changed(opId);
     let tries = 0, refreshed = false, sessDropped = false;
+    const tLong = Date.now(), longOk = () => LONG[fn] && Date.now() - tLong < TIMEOUTS.longTotal;
+    const longWait = async () => { emit('wwh:longwait', { fn, opId, elapsed_s: Math.round((Date.now() - tLong) / 1000) }); await sleep(TIMEOUTS.busyRetry); };
     for (;;) {
       let idToken = '', sessionToken = '';
       if (fn !== 'ping') {
@@ -294,6 +303,7 @@
       let res;
       try { res = await post(Object.assign({ fn, args: args || {}, idToken, opId }, sessionToken ? { sessionToken } : {})); } catch (e) {
         if (g0 !== authGen) return changed(opId);
+        if (/timed out/.test(String(e && e.message)) && longOk() && navigator.onLine) { await longWait(); continue; }   // the server may still be working: same opId
         if (MUTATING[fn] && tries < NET_RETRY_MS.length && navigator.onLine) { await sleep(NET_RETRY_MS[tries++]); continue; }
         return fail('network', 'network: ' + e.message, { opId, network: true });
       }
@@ -304,9 +314,11 @@
         if (MUTATING[fn] && (res.__http === 429 || res.__http >= 500) && tries < NET_RETRY_MS.length) { await sleep(NET_RETRY_MS[tries++]); continue; }
         return fail('server', 'Server error (HTTP ' + res.__http + (res.__notJson ? ', not JSON' : '') + ')', { opId, http: res.__http });
       }
+      if (LONG[fn] && Date.now() - tLong > TIMEOUTS.busyRetry) emit('wwh:longwait', { fn, opId, done: true });
       if (res.ok && !(opts && opts.quiet)) emit('wwh:apiok', { fn });
       if (!res.ok) {
         res.error = normErr(res.error);
+        if (res.error.code === 'busy' && longOk()) { await longWait(); continue; }   // still running on the server (same opId): wait, do not show it
         // pass 16: a dead session goes back to Google; pass 18 (M22): and what this person had saved goes (revoked remotely, role changed)
         if (sessionToken && SESSION_DEAD[res.error.code] && !sessDropped) { sessDropped = true; setSession(null); await purge(); continue; }
         if (REFRESH_CODES[res.error.code] && !refreshed) { refreshed = true; setTokenExpired(); continue; }
